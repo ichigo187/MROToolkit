@@ -28,31 +28,32 @@
             <SolidColorBrush x:Key="TextBrush" Color="#F3F5F8" />
             <SolidColorBrush x:Key="MutedBrush" Color="#9BA6B5" />
             <SolidColorBrush x:Key="TrackBrush" Color="#35FFFFFF" />
-            <SolidColorBrush x:Key="ToggleSwitchFillOff" Color="#FF323232" />
-            <SolidColorBrush x:Key="ToggleSwitchFillOffPointerOver" Color="#FF3E3E3E" />
-            <SolidColorBrush x:Key="ToggleSwitchFillOffPressed" Color="#FF3E3E3E" />
-            <SolidColorBrush x:Key="ToggleSwitchFillOffDisabled" Color="#FF525252" />
-            <SolidColorBrush x:Key="ToggleSwitchStrokeOff" Color="#FFA1A1A1" />
-            <SolidColorBrush x:Key="ToggleSwitchStrokeOffPointerOver" Color="#FFA1A1A1" />
-            <SolidColorBrush x:Key="ToggleSwitchStrokeOffPressed" Color="#FFA1A1A1" />
-            <SolidColorBrush x:Key="ToggleSwitchStrokeOffDisabled" Color="#FF323232" />
-            <SolidColorBrush x:Key="ToggleSwitchKnobFillOff" Color="#FFD0D0D0" />
-            <SolidColorBrush x:Key="ToggleSwitchKnobFillOffPointerOver" Color="#FFD0D0D0" />
-            <SolidColorBrush x:Key="ToggleSwitchKnobFillOffPressed" Color="#FFD0D0D0" />
-            <SolidColorBrush x:Key="ToggleSwitchKnobFillOffDisabled" Color="#FF323232" />
+            <SolidColorBrush x:Key="ToggleSwitchFillOff" Color="#19000000" />
+            <SolidColorBrush x:Key="ToggleSwitchFillOffPointerOver" Color="#0BFFFFFF" />
+            <SolidColorBrush x:Key="ToggleSwitchFillOffPressed" Color="#12FFFFFF" />
+            <SolidColorBrush x:Key="ToggleSwitchFillOffDisabled" Color="#00FFFFFF" />
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOff" Color="#8BFFFFFF" />
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOffPointerOver" Color="#8BFFFFFF" />
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOffPressed" Color="#8BFFFFFF" />
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOffDisabled" Color="#28FFFFFF" />
+            <SolidColorBrush x:Key="ToggleSwitchKnobFillOff" Color="#C5FFFFFF" />
+            <SolidColorBrush x:Key="ToggleSwitchKnobFillOffPointerOver" Color="#C5FFFFFF" />
+            <SolidColorBrush x:Key="ToggleSwitchKnobFillOffPressed" Color="#C5FFFFFF" />
+            <SolidColorBrush x:Key="ToggleSwitchKnobFillOffDisabled" Color="#5DFFFFFF" />
             <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="{StaticResource AccentColor}" />
-            <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="{StaticResource AccentColor}" />
-            <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="{StaticResource AccentColor}" />
-            <SolidColorBrush x:Key="ToggleSwitchFillOnDisabled" Color="#FF525252" />
+            <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="{StaticResource AccentColor}" Opacity="0.9" />
+            <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="{StaticResource AccentColor}" Opacity="0.8" />
+            <SolidColorBrush x:Key="ToggleSwitchFillOnDisabled" Color="#28FFFFFF" />
             <SolidColorBrush x:Key="ToggleSwitchStrokeOn" Color="{StaticResource AccentColor}" />
-            <SolidColorBrush x:Key="ToggleSwitchStrokeOnPointerOver" Color="{StaticResource AccentColor}" />
-            <SolidColorBrush x:Key="ToggleSwitchStrokeOnPressed" Color="{StaticResource AccentColor}" />
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOnPointerOver" Color="{StaticResource AccentColor}" Opacity="0.9" />
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOnPressed" Color="{StaticResource AccentColor}" Opacity="0.8" />
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOnDisabled" Color="#28FFFFFF" />
             <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="#FF000000" />
             <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPointerOver" Color="#FF000000" />
             <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPressed" Color="#FF000000" />
-            <SolidColorBrush x:Key="ToggleSwitchKnobFillOnDisabled" Color="#FF323232" />
+            <SolidColorBrush x:Key="ToggleSwitchKnobFillOnDisabled" Color="#77000000" />
             <SolidColorBrush x:Key="ToggleSwitchContentForeground" Color="#FFFFFFFF" />
-            <SolidColorBrush x:Key="ToggleSwitchContentForegroundDisabled" Color="#FF828282" />
+            <SolidColorBrush x:Key="ToggleSwitchContentForegroundDisabled" Color="#5DFFFFFF" />
             <SolidColorBrush x:Key="ToggleSwitchFocusBrush" Color="#FFFFFFFF" />
             <LinearGradientBrush x:Key="InputBoxBorderBrush" StartPoint="0,0" EndPoint="0,1">
                 <GradientStop Color="#12FFFFFF" Offset="0" />
@@ -688,23 +689,23 @@
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
                     <Grid x:Name="PART_Track" Grid.Column="0" Width="40" Height="20" VerticalAlignment="Center">
-                        <Border x:Name="Track" CornerRadius="10"
-                                Background="{DynamicResource ToggleSwitchFillOff}"
-                                BorderBrush="{DynamicResource ToggleSwitchStrokeOff}"
-                                BorderThickness="1" />
-                        <Ellipse x:Name="PART_Knob" Width="20" Height="20"
-                                 Fill="{DynamicResource ToggleSwitchKnobFillOff}"
-                                 HorizontalAlignment="Left" VerticalAlignment="Center"
-                                 RenderTransformOrigin="0.5,0.5">
-                            <Ellipse.RenderTransform>
+                        <Rectangle x:Name="Track" Width="40" Height="20" RadiusX="10" RadiusY="10"
+                                   Fill="{DynamicResource ToggleSwitchFillOff}"
+                                   Stroke="{DynamicResource ToggleSwitchStrokeOff}"
+                                   StrokeThickness="1" />
+                        <Rectangle x:Name="PART_Knob" Width="20" Height="20" RadiusX="10" RadiusY="10"
+                                   Fill="{DynamicResource ToggleSwitchKnobFillOff}"
+                                   HorizontalAlignment="Left" VerticalAlignment="Center"
+                                   RenderTransformOrigin="0.5,0.5">
+                            <Rectangle.RenderTransform>
                                 <TransformGroup>
                                     <ScaleTransform ScaleX="0.6" ScaleY="0.6" />
                                     <TranslateTransform X="0" />
                                 </TransformGroup>
-                            </Ellipse.RenderTransform>
-                        </Ellipse>
+                            </Rectangle.RenderTransform>
+                        </Rectangle>
                     </Grid>
-                    <ContentPresenter x:Name="ContentPresenter" Grid.Column="1" Margin="6,0,0,0"
+                    <ContentPresenter x:Name="ContentPresenter" Grid.Column="1" Margin="8,0,0,0"
                                       VerticalAlignment="Center" HorizontalAlignment="Left"
                                       Content="{TemplateBinding Content}"
                                       ContentTemplate="{TemplateBinding ContentTemplate}"
@@ -722,28 +723,62 @@
                         <MultiTrigger.Conditions>
                             <Condition Property="IsMouseOver" Value="True" />
                             <Condition Property="IsChecked" Value="False" />
+                            <Condition Property="IsPressed" Value="False" />
                             <Condition Property="IsEnabled" Value="True" />
                         </MultiTrigger.Conditions>
-                        <Setter TargetName="Track" Property="Background" Value="{DynamicResource ToggleSwitchFillOffPointerOver}" />
-                        <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource ToggleSwitchStrokeOffPointerOver}" />
+                        <Setter TargetName="Track" Property="Fill" Value="{DynamicResource ToggleSwitchFillOffPointerOver}" />
+                        <Setter TargetName="Track" Property="Stroke" Value="{DynamicResource ToggleSwitchStrokeOffPointerOver}" />
                         <Setter TargetName="PART_Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOffPointerOver}" />
+                    </MultiTrigger>
+                    <MultiTrigger>
+                        <MultiTrigger.Conditions>
+                            <Condition Property="IsMouseOver" Value="True" />
+                            <Condition Property="IsPressed" Value="True" />
+                            <Condition Property="IsChecked" Value="False" />
+                            <Condition Property="IsEnabled" Value="True" />
+                        </MultiTrigger.Conditions>
+                        <Setter TargetName="Track" Property="Fill" Value="{DynamicResource ToggleSwitchFillOffPressed}" />
+                        <Setter TargetName="Track" Property="Stroke" Value="{DynamicResource ToggleSwitchStrokeOffPressed}" />
+                        <Setter TargetName="PART_Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOffPressed}" />
                     </MultiTrigger>
                     <MultiTrigger>
                         <MultiTrigger.Conditions>
                             <Condition Property="IsChecked" Value="True" />
                             <Condition Property="IsEnabled" Value="True" />
                         </MultiTrigger.Conditions>
-                        <Setter TargetName="Track" Property="Background" Value="{DynamicResource ToggleSwitchFillOn}" />
-                        <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource ToggleSwitchStrokeOn}" />
+                        <Setter TargetName="Track" Property="Fill" Value="{DynamicResource ToggleSwitchFillOn}" />
+                        <Setter TargetName="Track" Property="Stroke" Value="{DynamicResource ToggleSwitchStrokeOn}" />
                         <Setter TargetName="PART_Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOn}" />
+                    </MultiTrigger>
+                    <MultiTrigger>
+                        <MultiTrigger.Conditions>
+                            <Condition Property="IsMouseOver" Value="True" />
+                            <Condition Property="IsPressed" Value="False" />
+                            <Condition Property="IsChecked" Value="True" />
+                            <Condition Property="IsEnabled" Value="True" />
+                        </MultiTrigger.Conditions>
+                        <Setter TargetName="Track" Property="Fill" Value="{DynamicResource ToggleSwitchFillOnPointerOver}" />
+                        <Setter TargetName="Track" Property="Stroke" Value="{DynamicResource ToggleSwitchStrokeOnPointerOver}" />
+                        <Setter TargetName="PART_Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOnPointerOver}" />
+                    </MultiTrigger>
+                    <MultiTrigger>
+                        <MultiTrigger.Conditions>
+                            <Condition Property="IsMouseOver" Value="True" />
+                            <Condition Property="IsPressed" Value="True" />
+                            <Condition Property="IsChecked" Value="True" />
+                            <Condition Property="IsEnabled" Value="True" />
+                        </MultiTrigger.Conditions>
+                        <Setter TargetName="Track" Property="Fill" Value="{DynamicResource ToggleSwitchFillOnPressed}" />
+                        <Setter TargetName="Track" Property="Stroke" Value="{DynamicResource ToggleSwitchStrokeOnPressed}" />
+                        <Setter TargetName="PART_Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOnPressed}" />
                     </MultiTrigger>
                     <MultiTrigger>
                         <MultiTrigger.Conditions>
                             <Condition Property="IsChecked" Value="True" />
                             <Condition Property="IsEnabled" Value="False" />
                         </MultiTrigger.Conditions>
-                        <Setter TargetName="Track" Property="Background" Value="{DynamicResource ToggleSwitchFillOnDisabled}" />
-                        <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource ToggleSwitchStrokeOffDisabled}" />
+                        <Setter TargetName="Track" Property="Fill" Value="{DynamicResource ToggleSwitchFillOnDisabled}" />
+                        <Setter TargetName="Track" Property="Stroke" Value="{DynamicResource ToggleSwitchStrokeOnDisabled}" />
                         <Setter TargetName="PART_Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOnDisabled}" />
                         <Setter Property="Foreground" Value="{DynamicResource ToggleSwitchContentForegroundDisabled}" />
                     </MultiTrigger>
@@ -752,8 +787,8 @@
                             <Condition Property="IsChecked" Value="False" />
                             <Condition Property="IsEnabled" Value="False" />
                         </MultiTrigger.Conditions>
-                        <Setter TargetName="Track" Property="Background" Value="{DynamicResource ToggleSwitchFillOffDisabled}" />
-                        <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource ToggleSwitchStrokeOffDisabled}" />
+                        <Setter TargetName="Track" Property="Fill" Value="{DynamicResource ToggleSwitchFillOffDisabled}" />
+                        <Setter TargetName="Track" Property="Stroke" Value="{DynamicResource ToggleSwitchStrokeOffDisabled}" />
                         <Setter TargetName="PART_Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOffDisabled}" />
                         <Setter Property="Foreground" Value="{DynamicResource ToggleSwitchContentForegroundDisabled}" />
                     </MultiTrigger>
@@ -767,21 +802,21 @@
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
                     <Grid x:Name="PART_Track" Grid.Column="0" Width="24" Height="14" VerticalAlignment="Center">
-                        <Border x:Name="Track" CornerRadius="7"
-                                Background="{DynamicResource ToggleSwitchFillOff}"
-                                BorderBrush="{DynamicResource ToggleSwitchStrokeOff}"
-                                BorderThickness="1" />
-                        <Ellipse x:Name="PART_Knob" Width="14" Height="14"
-                                 Fill="{DynamicResource ToggleSwitchKnobFillOff}"
-                                 HorizontalAlignment="Left" VerticalAlignment="Center"
-                                 RenderTransformOrigin="0.5,0.5">
-                            <Ellipse.RenderTransform>
+                        <Rectangle x:Name="Track" Width="24" Height="14" RadiusX="7" RadiusY="7"
+                                   Fill="{DynamicResource ToggleSwitchFillOff}"
+                                   Stroke="{DynamicResource ToggleSwitchStrokeOff}"
+                                   StrokeThickness="1" />
+                        <Rectangle x:Name="PART_Knob" Width="14" Height="14" RadiusX="7" RadiusY="7"
+                                   Fill="{DynamicResource ToggleSwitchKnobFillOff}"
+                                   HorizontalAlignment="Left" VerticalAlignment="Center"
+                                   RenderTransformOrigin="0.5,0.5">
+                            <Rectangle.RenderTransform>
                                 <TransformGroup>
                                     <ScaleTransform ScaleX="0.6" ScaleY="0.6" />
                                     <TranslateTransform X="0" />
                                 </TransformGroup>
-                            </Ellipse.RenderTransform>
-                        </Ellipse>
+                            </Rectangle.RenderTransform>
+                        </Rectangle>
                     </Grid>
                     <ContentPresenter x:Name="ContentPresenter" Grid.Column="1" Margin="6,0,0,0"
                                       VerticalAlignment="Center" HorizontalAlignment="Left"
@@ -801,28 +836,62 @@
                         <MultiTrigger.Conditions>
                             <Condition Property="IsMouseOver" Value="True" />
                             <Condition Property="IsChecked" Value="False" />
+                            <Condition Property="IsPressed" Value="False" />
                             <Condition Property="IsEnabled" Value="True" />
                         </MultiTrigger.Conditions>
-                        <Setter TargetName="Track" Property="Background" Value="{DynamicResource ToggleSwitchFillOffPointerOver}" />
-                        <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource ToggleSwitchStrokeOffPointerOver}" />
+                        <Setter TargetName="Track" Property="Fill" Value="{DynamicResource ToggleSwitchFillOffPointerOver}" />
+                        <Setter TargetName="Track" Property="Stroke" Value="{DynamicResource ToggleSwitchStrokeOffPointerOver}" />
                         <Setter TargetName="PART_Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOffPointerOver}" />
+                    </MultiTrigger>
+                    <MultiTrigger>
+                        <MultiTrigger.Conditions>
+                            <Condition Property="IsMouseOver" Value="True" />
+                            <Condition Property="IsPressed" Value="True" />
+                            <Condition Property="IsChecked" Value="False" />
+                            <Condition Property="IsEnabled" Value="True" />
+                        </MultiTrigger.Conditions>
+                        <Setter TargetName="Track" Property="Fill" Value="{DynamicResource ToggleSwitchFillOffPressed}" />
+                        <Setter TargetName="Track" Property="Stroke" Value="{DynamicResource ToggleSwitchStrokeOffPressed}" />
+                        <Setter TargetName="PART_Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOffPressed}" />
                     </MultiTrigger>
                     <MultiTrigger>
                         <MultiTrigger.Conditions>
                             <Condition Property="IsChecked" Value="True" />
                             <Condition Property="IsEnabled" Value="True" />
                         </MultiTrigger.Conditions>
-                        <Setter TargetName="Track" Property="Background" Value="{DynamicResource ToggleSwitchFillOn}" />
-                        <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource ToggleSwitchStrokeOn}" />
+                        <Setter TargetName="Track" Property="Fill" Value="{DynamicResource ToggleSwitchFillOn}" />
+                        <Setter TargetName="Track" Property="Stroke" Value="{DynamicResource ToggleSwitchStrokeOn}" />
                         <Setter TargetName="PART_Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOn}" />
+                    </MultiTrigger>
+                    <MultiTrigger>
+                        <MultiTrigger.Conditions>
+                            <Condition Property="IsMouseOver" Value="True" />
+                            <Condition Property="IsPressed" Value="False" />
+                            <Condition Property="IsChecked" Value="True" />
+                            <Condition Property="IsEnabled" Value="True" />
+                        </MultiTrigger.Conditions>
+                        <Setter TargetName="Track" Property="Fill" Value="{DynamicResource ToggleSwitchFillOnPointerOver}" />
+                        <Setter TargetName="Track" Property="Stroke" Value="{DynamicResource ToggleSwitchStrokeOnPointerOver}" />
+                        <Setter TargetName="PART_Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOnPointerOver}" />
+                    </MultiTrigger>
+                    <MultiTrigger>
+                        <MultiTrigger.Conditions>
+                            <Condition Property="IsMouseOver" Value="True" />
+                            <Condition Property="IsPressed" Value="True" />
+                            <Condition Property="IsChecked" Value="True" />
+                            <Condition Property="IsEnabled" Value="True" />
+                        </MultiTrigger.Conditions>
+                        <Setter TargetName="Track" Property="Fill" Value="{DynamicResource ToggleSwitchFillOnPressed}" />
+                        <Setter TargetName="Track" Property="Stroke" Value="{DynamicResource ToggleSwitchStrokeOnPressed}" />
+                        <Setter TargetName="PART_Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOnPressed}" />
                     </MultiTrigger>
                     <MultiTrigger>
                         <MultiTrigger.Conditions>
                             <Condition Property="IsChecked" Value="True" />
                             <Condition Property="IsEnabled" Value="False" />
                         </MultiTrigger.Conditions>
-                        <Setter TargetName="Track" Property="Background" Value="{DynamicResource ToggleSwitchFillOnDisabled}" />
-                        <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource ToggleSwitchStrokeOffDisabled}" />
+                        <Setter TargetName="Track" Property="Fill" Value="{DynamicResource ToggleSwitchFillOnDisabled}" />
+                        <Setter TargetName="Track" Property="Stroke" Value="{DynamicResource ToggleSwitchStrokeOnDisabled}" />
                         <Setter TargetName="PART_Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOnDisabled}" />
                         <Setter Property="Foreground" Value="{DynamicResource ToggleSwitchContentForegroundDisabled}" />
                     </MultiTrigger>
@@ -831,8 +900,8 @@
                             <Condition Property="IsChecked" Value="False" />
                             <Condition Property="IsEnabled" Value="False" />
                         </MultiTrigger.Conditions>
-                        <Setter TargetName="Track" Property="Background" Value="{DynamicResource ToggleSwitchFillOffDisabled}" />
-                        <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource ToggleSwitchStrokeOffDisabled}" />
+                        <Setter TargetName="Track" Property="Fill" Value="{DynamicResource ToggleSwitchFillOffDisabled}" />
+                        <Setter TargetName="Track" Property="Stroke" Value="{DynamicResource ToggleSwitchStrokeOffDisabled}" />
                         <Setter TargetName="PART_Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOffDisabled}" />
                         <Setter Property="Foreground" Value="{DynamicResource ToggleSwitchContentForegroundDisabled}" />
                     </MultiTrigger>

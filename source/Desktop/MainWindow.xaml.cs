@@ -379,6 +379,16 @@ public partial class MainWindow : Window
             color = ip3.Ready ? "#4ADE80" : "#F59E0B";
             tip = ip3.Tip;
         }
+        else if (probe != null && WpfBackend.IsBaolongdaBackend(probe))
+        {
+            bool mailboxReady = _owner?.Services?.BackendStatus.Connected ?? probe.Connected;
+            text = mailboxReady ? WpfStrings.BackendNonGcuReady : WpfStrings.BackendNonGcuNotReady;
+            color = mailboxReady ? "#4ADE80" : "#F59E0B";
+            tip = mailboxReady
+                ? WpfStrings.L("宝龙达 WMI 信箱已连接（MICommonInterface / MiInterface）", "Baolongda WMI mailbox connected (MICommonInterface / MiInterface)")
+                : WpfStrings.L("宝龙达 WMI 信箱未就绪：root\\WMI:MICommonInterface 未注册或 MiInterface 不可用；此时不做任何 EC 写入",
+                    "Baolongda WMI mailbox not ready: root\\WMI:MICommonInterface is not registered or MiInterface is unavailable; no EC writes are attempted");
+        }
         else if (connected || nonGcu)
         {
             // EC/本地后端要靠 ACPIDriver 才能读写；驱动没装时不能显示「已就绪」。

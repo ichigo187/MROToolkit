@@ -4,30 +4,30 @@
 
 [Setup]
 AppName=MROToolkit
-AppVerName=MROToolkit 0.1.1alpha13
+AppVerName=MROToolkit 0.1.1alpha14
 AppId={{8F4E2C71-9B3A-4D6E-A1C2-7E5B9D0F3A64}
-AppVersion=0.1.1alpha13
+AppVersion=0.1.1alpha14
 AppPublisher=MROToolkit contributors
 AppCopyright=Copyright (C) 2026 L-Mechrevo contributors. GPL-3.0-only.
 LicenseFile=..\source\LICENSES\GPL-3.0.txt
 DefaultDirName={autopf}\MROToolkit
 DefaultGroupName=MROToolkit
 #ifdef NOGCU
-OutputBaseFilename=MRT-0.1.1alpha13-setup
+OutputBaseFilename=MRT-0.1.1alpha14-setup
 #else
 #ifdef NOGCU_PAYLOAD
-OutputBaseFilename=MRT-0.1.1alpha13-nopayload-setup
+OutputBaseFilename=MRT-0.1.1alpha14-nopayload-setup
 #else
-OutputBaseFilename=MRT-0.1.1alpha13-full-setup
+OutputBaseFilename=MRT-0.1.1alpha14-full-setup
 #endif
 #endif
 OutputDir=..\dist\update
 UninstallDisplayIcon={app}\MROToolkit.exe
 SetupIconFile=files\favicon.ico
-VersionInfoVersion=0.1.1.17
-VersionInfoProductVersion=0.1.1.17
-VersionInfoProductTextVersion=0.1.1alpha13
-UninstallDisplayName=MROToolkit 0.1.1alpha13
+VersionInfoVersion=0.1.1.18
+VersionInfoProductVersion=0.1.1.18
+VersionInfoProductTextVersion=0.1.1alpha14
+UninstallDisplayName=MROToolkit 0.1.1alpha14
 Compression=lzma2
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible

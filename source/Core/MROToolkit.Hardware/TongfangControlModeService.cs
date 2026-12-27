@@ -89,9 +89,13 @@ public static class TongfangControlModeService
     /// <summary>固定 TongfangEC、不提供 TongfangGCU 选择的平台。</summary>
     internal static bool UsesDirectControlByDefault(MachineIdentity identity) => PolicyFor(identity).FixedEc;
 
-    /// <summary>模式名：配置、界面、日志、诊断统一使用这一组名称。</summary>
+    /// <summary>内部模式名：配置、路由、日志与诊断使用这一组标识。</summary>
     internal static string ToName(TongfangControlMode mode) =>
         mode == TongfangControlMode.TongfangEC ? "TongfangEC" : "TongfangGCU";
+
+    /// <summary>面向界面的模式名称；内部配置与路由仍使用 <see cref="ToName"/>。</summary>
+    internal static string ToDisplayName(TongfangControlMode mode) =>
+        mode == TongfangControlMode.TongfangEC ? "EC 模式" : "GCU 模式";
 
     /// <summary>解析模式名（纯函数）：TongfangEC / TongfangGCU，兼容 ec / gcu 简写。</summary>
     internal static bool TryParseMode(string? text, out TongfangControlMode mode)
@@ -358,7 +362,7 @@ public static class TongfangControlModeService
                 // TongfangEC 下 GCU 服务停机并把启动类型改为禁用，开机不再自启。
                 var takeover = Helpers.OfficialConsoleIsolation.EnsureEcModeIsolation();
                 try { bool notify = TongfangEcControl.TryEnableHotkeyNotify(); Logger.WriteLine("[hotkey] 切 TongfangEC ⇒ AP 位调用结果=" + notify); } catch { }
-                return (true, "已切换 TongfangEC · " + takeover.Detail);
+                return (true, "已切换到 " + ToDisplayName(mode) + " · " + takeover.Detail);
             }
 
             ClearActive();
@@ -383,9 +387,9 @@ public static class TongfangControlModeService
             // 回 TongfangGCU：已开启隔离时只关官方界面进程，服务保持运行。
             try { MROToolkit.Helpers.OfficialConsoleIsolation.EnsureGcuModeUiIsolation(); } catch { }
             RefreshIsolationGuard();
-            if (!autoStartReady) return (false, "已选择 TongfangGCU，但未能将 GCU 服务设为自动启动。");
-            if (!ready) return (false, "已选择 TongfangGCU，GCU 服务已设为自动启动，但端口尚未就绪。");
-            return (true, "TongfangGCU 的 GCU 服务已自动启动并就绪");
+            if (!autoStartReady) return (false, "未能将 GCU 服务设为自动启动，无法切换到 GCU 模式。");
+            if (!ready) return (false, "GCU 服务已设为自动启动，但端口尚未就绪，无法切换到 GCU 模式。");
+            return (true, "已切换到 GCU 模式，服务已自动启动并就绪");
         }
         catch (Exception ex)
         {

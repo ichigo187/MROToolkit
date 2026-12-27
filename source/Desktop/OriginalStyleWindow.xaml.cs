@@ -1307,14 +1307,23 @@ public partial class OriginalStyleWindow : Window
         };
     }
 
+    private static int KeyboardBrightnessMaxForOsd()
+    {
+        return Math.Max(1, WpfBackend.KeyboardBrightnessMax());
+    }
+
     internal static string LightLevelText(string topic, int light, bool white)
     {
         if (white)
         {
             return Math.Clamp(light, 1, 2) + "/2";
         }
-        if (string.Equals(topic, "Keyboard/Ctrl", StringComparison.Ordinal)
-            || IsGradeLightTopicForOsd(topic))
+        if (string.Equals(topic, "Keyboard/Ctrl", StringComparison.Ordinal))
+        {
+            int max = KeyboardBrightnessMaxForOsd();
+            return light > 4 ? Math.Clamp(light, 0, 100) + "%" : Math.Clamp(light, 0, max) + "/" + max;
+        }
+        if (IsGradeLightTopicForOsd(topic))
         {
             // HID 单键键盘亮度是连续的 ⇒ 大于 4 的一律按百分比显示，不出现「87/4」。
             return light > 4 ? Math.Clamp(light, 0, 100) + "%" : Math.Clamp(light, 0, 4) + "/4";
@@ -5156,17 +5165,23 @@ internal (bool Enabled, (string Label, object? Tag)[] Options, int Selected) Wid
             _lastBrightnessHotkeyTick = now;
             var hw = _backendProbe?.Hw;
             bool nucCycle = _services?.Gpu.SupportsNucGpuMode == true && hw?.IsNucX15Family != true;
+            bool white = IsWhiteBacklightForOsd();
+            int brightnessMax = white ? 4 : KeyboardBrightnessMaxForOsd();
             int current = hw?.KeyboardBrightness ?? -1;
-            int hwLevel = current <= 4 ? current : (current < 0 ? 1 : Math.Clamp((int)Math.Round(current / 25.0), 0, 4));
+            int hwLevel = current <= 4
+                ? current
+                : (current < 0 ? 1 : Math.Clamp((int)Math.Round(current * brightnessMax / 100.0), 0, brightnessMax));
+            hwLevel = Math.Clamp(hwLevel, 0, brightnessMax);
             //  HID 写入后 hw.KeyboardBrightness 不一定会立刻回读；
             // 若每次都从硬件值重算，会 100%→0 反复横跳，表现为永远 0/4。
             // 用 MRT 上一次实际下发的档位作为循环基准。
             int level = _lastKbdHotkeyLevel >= 0 ? _lastKbdHotkeyLevel : hwLevel;
+            level = Math.Clamp(level, 0, brightnessMax);
             if (nucCycle)
             {
                 // NUC/UMI 的 Fn+F8 是单键循环，固件可能固定发 177；
                 // 若再按“177=减一”处理，亮度到 0 后会永远卡在 0。
-                int max = IsWhiteBacklightForOsd() ? 2 : 4;
+                int max = white ? 2 : 4;
                 level = (level + 1) % (max + 1);
                 Logger.WriteError("[kbd-osd] ACPI code=" + code + " NUC 循环 " + level + "/" + max);
             }
@@ -5176,11 +5191,11 @@ internal (bool Enabled, (string Label, object? Tag)[] Options, int Selected) Wid
             }
             else if (code == 178)
             {
-                level = Math.Min(4, level + 1);
+                level = Math.Min(brightnessMax, level + 1);
             }
             else
             {
-                level = (level + 1) % 5;
+                level = (level + 1) % (brightnessMax + 1);
             }
             ApplyKeyboardBrightnessHotkey(level);
         }
@@ -5194,6 +5209,7 @@ internal (bool Enabled, (string Label, object? Tag)[] Options, int Selected) Wid
     {
         if (MROToolkit.Desktop.Services.TopLapRgbHostService.IsKeyboardLightingTopLapRgbSelected) return;
         bool white = IsWhiteBacklightForOsd();
+        int brightnessMax = white ? 4 : KeyboardBrightnessMaxForOsd();
         // 白光键盘（EC 0x78C）只有关/暗/亮三态：按寄存器真实档位循环，不用软件计数器。
         // 按键本身会先写一次寄存器（早于 ACPI 通知），软件计数会和硬件错开，
         // 错开之后就会把"暗"写成"亮"，看起来像亮度键失灵。
@@ -5222,8 +5238,8 @@ internal (bool Enabled, (string Label, object? Tag)[] Options, int Selected) Wid
                 + " → 下一档=" + next + " ⇒ " + ecWhiteOk);
             return;
         }
-        // 按键本身是 0..4；白光具体有几档由后端声明决定，这里只做按键范围裁剪。
-        int clamped = Math.Clamp(level, 0, white ? 4 : 4);
+        // 按键上报值按当前后端的亮度上限裁剪；白光仍按 0..4 映射到关/暗/亮。
+        int clamped = Math.Clamp(level, 0, brightnessMax);
         _lastKbdHotkeyLevel = clamped;
         if (showOsd) ShowKeyboardBrightnessOsd(clamped);
         try
@@ -5232,27 +5248,27 @@ internal (bool Enabled, (string Label, object? Tag)[] Options, int Selected) Wid
             {
                 // EC 模式的单区/白光：没有 GCU 代写亮度，直接写 EC。
                 bool ecOk = ApplyEcHotkeyBrightness(clamped);
-                Logger.WriteError("[kbd-osd] ACPI 亮度走 EC " + clamped + (white ? "/2" : "/4") + " ⇒ " + ecOk);
+                Logger.WriteError("[kbd-osd] ACPI 亮度走 EC " + clamped + (white ? "/2" : "/" + brightnessMax) + " ⇒ " + ecOk);
                 return;
             }
             var rgb = MROToolkit.Desktop.Services.WpfBackend.EnsurePerKeyRgb();
             if (rgb != null)
             {
-                rgb.Brightness = clamped * 25;
+                rgb.Brightness = Math.Clamp((int)Math.Round(clamped * 100.0 / brightnessMax), 0, 100);
                 rgb.ApplyBrightnessToDevice();
                 if (rgb.ActiveMode >= 0)
                 {
                     rgb.ApplyMode(rgb.ActiveMode);
                 }
                 rgb.SaveConfig();
-                Logger.WriteError("[kbd-osd] ACPI 亮度实际下发 " + clamped + "/4");
+                Logger.WriteError("[kbd-osd] ACPI 亮度实际下发 " + clamped + "/" + brightnessMax);
                 return;
             }
             var service = _backendProbe?.Service;
             if (service != null)
             {
                 _ = service.SetKeyboardBrightnessPreservingEffect(clamped);
-                Logger.WriteError("[kbd-osd] ACPI 亮度走 GCU " + clamped + "/4");
+                Logger.WriteError("[kbd-osd] ACPI 亮度走 GCU " + clamped + "/" + brightnessMax);
             }
         }
         catch (Exception ex)
@@ -5307,15 +5323,24 @@ internal (bool Enabled, (string Label, object? Tag)[] Options, int Selected) Wid
 
     private void ShowKeyboardBrightnessOsd(int level)
     {
-        int clamped = Math.Clamp(level, 0, 4);
-        _lastKeyboardBrightnessOsd = clamped;
         bool white = IsWhiteBacklightForOsd();
-        // 白光只有关/暗/亮三态，而亮度键是 0~4 档：1~2 都算"暗"、3~4 都算"亮"。
-        // 直接把 0~4 夹到 0~2 会把"暗"显示成 2/2（实际只有 1 档）。
-        int whiteShown = (clamped <= 0) ? 0 : ((clamped >= 3) ? 2 : 1);
+        if (white)
+        {
+            int whiteClamped = Math.Clamp(level, 0, 4);
+            _lastKeyboardBrightnessOsd = whiteClamped;
+            // 白光只有关/暗/亮三态，而亮度键是 0~4 档：1~2 都算"暗"、3~4 都算"亮"。
+            int whiteShown = (whiteClamped <= 0) ? 0 : ((whiteClamped >= 3) ? 2 : 1);
+            OsdService.Show(LightChannelGlyph("Keyboard/Ctrl"), WpfStrings.OsdLighting,
+                whiteShown + "/2");
+            Logger.WriteError("[kbd-osd] ACPI 亮度 → " + whiteShown + "/2");
+            return;
+        }
+        int max = KeyboardBrightnessMaxForOsd();
+        int clamped = Math.Clamp(level, 0, max);
+        _lastKeyboardBrightnessOsd = clamped;
         OsdService.Show(LightChannelGlyph("Keyboard/Ctrl"), WpfStrings.OsdLighting,
-            white ? whiteShown + "/2" : clamped + "/4");
-        Logger.WriteError("[kbd-osd] ACPI 亮度 → " + clamped + "/4");
+            clamped + "/" + max);
+        Logger.WriteError("[kbd-osd] ACPI 亮度 → " + clamped + "/" + max);
     }
 
     /// <summary>
@@ -5571,10 +5596,11 @@ internal (bool Enabled, (string Label, object? Tag)[] Options, int Selected) Wid
         // 亮度 0 也是有效状态：键盘灯被 Fn 键关掉。
         // hw.KeyboardBrightness 在不同后端可能是 0..4，也可能是 0..100；
         // 先统一折算为灯效档位，否则 25/50/75 会被 LightLevelText 压成 4。
-        int level = brightness <= 4
-            ? brightness
-            : Math.Clamp((int)Math.Round(brightness / 25.0), 0, 4);
         bool white = IsWhiteBacklightForOsd();
+        int brightnessMax = white ? 4 : KeyboardBrightnessMaxForOsd();
+        int level = brightness <= 4
+            ? Math.Clamp(brightness, 0, brightnessMax)
+            : Math.Clamp((int)Math.Round(brightness * brightnessMax / 100.0), 0, brightnessMax);
         OsdService.Show(LightChannelGlyph("Keyboard/Ctrl"), WpfStrings.OsdLighting,
             LightLevelText("Keyboard/Ctrl", level, white));
         Logger.WriteError("[kbd-osd] Fn 亮度变化 " + previous + " -> " + brightness + " ⇒ OSD");
@@ -11945,7 +11971,6 @@ hasKeyboard = false;
         LightSyncEffectCombo.Visibility = visibility;
         LightSyncEditButton.Visibility = visibility;
     }
-
 
     private byte? _listedKeyboardFirmware;
 

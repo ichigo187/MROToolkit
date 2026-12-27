@@ -188,6 +188,9 @@
                                     <TextBlock Text="{TemplateBinding Tag}" FontFamily="Segoe MDL2 Assets" FontSize="14" VerticalAlignment="Center" />
                                     <ContentPresenter Grid.Column="1" VerticalAlignment="Center" />
                                 </Grid>
+                                <Ellipse x:Name="UpdateDot" Width="8" Height="8" Fill="#EF4444"
+                                         HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,8,0"
+                                         Visibility="Collapsed" IsHitTestVisible="False" />
                             </Grid>
                         </Border>
                         <ControlTemplate.Triggers>
@@ -202,6 +205,9 @@
                                 <Setter TargetName="CategoryBackground" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
                                 <Setter TargetName="CategoryBackground" Property="BorderThickness" Value="1" />
                             </Trigger>
+                            <DataTrigger Binding="{Binding Path=(local:SettingsWindow.ShowUpdateDot), RelativeSource={RelativeSource TemplatedParent}}" Value="True">
+                                <Setter TargetName="UpdateDot" Property="Visibility" Value="Visible" />
+                            </DataTrigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -234,7 +240,7 @@
                     <ListBoxItem Content="{x:Static loc:WpfStrings.SettingsCategoryKeysTray}" Tag="&#xE765;" />
                     <ListBoxItem Content="{x:Static loc:WpfStrings.SettingsCategorySensorsOverlay}" Tag="&#xE8A7;" />
                     <ListBoxItem Content="{x:Static loc:WpfStrings.SettingsCategoryAdvanced}" Tag="&#xE90F;" />
-                    <ListBoxItem Content="{x:Static loc:WpfStrings.SettingsCategoryUpdates}" Tag="&#xE895;" />
+                    <ListBoxItem x:Name="UpdatesNavItem" Content="{x:Static loc:WpfStrings.SettingsCategoryUpdates}" Tag="&#xE895;" />
                 </ListBox>
             </DockPanel>
         </Border>

@@ -93,7 +93,7 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 		bool tongfang1020EcLocal = hw.IsTongfang1020EcLocal;
 		// 宝龙达 30 系保持原「只读缓存」判据（行为逐位不变）
 		bool smuReady = ((hw.IsBaolongda30Series || MROToolkit.Hardware.CustomModeRoute.DeclaredSmu) && SmuAvailability.IsReadyCached) || (smuCustomApu && SmuAvailability.IsReady);
-		// 风扇曲线入口：GCU 回传过风扇表、无界 SMU、五点表、或同方 EC 直连（曲线走当前设备风扇表，不需要 GCU 在线）。
+		// 风扇曲线入口：宝龙达 WMI 闭环、GCU 回传过风扇表、无界 SMU、五点表、或同方 EC 直连（曲线走当前设备风扇表，不需要 GCU 在线）。
 		// 原来只判前三条 ⇒ EC 直连机器在 GCU 不可用后入口直接消失（曲线其实写得进去）。
 		//  不能用 hw.IsConnected：它判的是 GCU/MQTT 连着，EC 直控机器恰好是 false。
 		bool fanCurveEcLocal = !hw.UsesBaolongda && MROToolkit.Hardware.TongfangControlModeService.IsEcMode
@@ -101,8 +101,12 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 		bool fanCurveDeclared = !MROToolkit.Hardware.DeclarationRuntime.Flag("fanCurve", "disabled");
 		bool fanCurveGcu = hw.IsTongfangFamily && hw.IsGcuConnected
 			&& FeatureGate.ResolveSupportOrLegacy(FeatureId.FanCurve, hw, hw.FanCurveSeen);
+		bool fanCurveBaolongda = hw.UsesBaolongda
+			&& FeatureGate.ResolveSupportOrLegacy(FeatureId.FanCurve, hw, legacySupport: true);
 		bool fanCurveSupported = fanCurveDeclared
-			&& (hw.IsNucUmiFamily
+			&& (hw.UsesBaolongda
+				? fanCurveBaolongda
+				: hw.IsNucUmiFamily
 				? FeatureGate.ResolveSupportOrLegacy(FeatureId.FanCurve, hw, legacySupport: true)
 				: hw.IsTongfangFamily && hw.IsGcuConnected
 				? fanCurveGcu
@@ -110,6 +114,7 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 		string fanGateText = "[fan] 曲线入口判定：声明未禁用=" + fanCurveDeclared + " · GCU 风扇表=" + hw.FanCurveSeen
 			+ " · GCU 曲线能力=" + fanCurveGcu + " · 无界SMU=" + hw.WujieSmuApu + " · 五点表=" + MROToolkit.Hardware.EcFanFivePoint.InUse
 			+ " · NUC/UMI=" + hw.IsNucUmiFamily
+			+ " · 宝龙达=" + fanCurveBaolongda
 			+ " · EC模式=" + MROToolkit.Hardware.TongfangControlModeService.IsEcMode
 			+ " · EC可访问=" + MROToolkit.Hardware.AcpiDriverEc.IsAvailable()
 			+ " · 非宝龙达=" + !hw.UsesBaolongda

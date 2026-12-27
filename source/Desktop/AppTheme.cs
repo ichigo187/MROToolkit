@@ -179,12 +179,14 @@ internal static class AppTheme
     private static void ApplyToggleAccent(ResourceDictionary resources, Color color)
     {
         SolidColorBrush brush = new(color);
+        SolidColorBrush pointerOver = new(color) { Opacity = 0.9 };
+        SolidColorBrush pressed = new(color) { Opacity = 0.8 };
         resources["ToggleSwitchFillOn"] = brush;
-        resources["ToggleSwitchFillOnPointerOver"] = brush;
-        resources["ToggleSwitchFillOnPressed"] = brush;
+        resources["ToggleSwitchFillOnPointerOver"] = pointerOver;
+        resources["ToggleSwitchFillOnPressed"] = pressed;
         resources["ToggleSwitchStrokeOn"] = brush;
-        resources["ToggleSwitchStrokeOnPointerOver"] = brush;
-        resources["ToggleSwitchStrokeOnPressed"] = brush;
+        resources["ToggleSwitchStrokeOnPointerOver"] = pointerOver;
+        resources["ToggleSwitchStrokeOnPressed"] = pressed;
         resources["CheckBoxCheckedHoverBrush"] = new SolidColorBrush(color) { Opacity = 0.9 };
         resources["CheckBoxCheckedPressedBrush"] = new SolidColorBrush(color) { Opacity = 0.8 };
     }
@@ -203,48 +205,50 @@ internal static class AppTheme
     {
         if (dark)
         {
-            resources["ToggleSwitchFillOff"] = Brush("#FF323232");
-            resources["ToggleSwitchFillOffPointerOver"] = Brush("#FF3E3E3E");
-            resources["ToggleSwitchFillOffPressed"] = Brush("#FF3E3E3E");
-            resources["ToggleSwitchFillOffDisabled"] = Brush("#FF525252");
-            resources["ToggleSwitchFillOnDisabled"] = Brush("#FF525252");
-            resources["ToggleSwitchStrokeOff"] = Brush("#FFA1A1A1");
-            resources["ToggleSwitchStrokeOffPointerOver"] = Brush("#FFA1A1A1");
-            resources["ToggleSwitchStrokeOffPressed"] = Brush("#FFA1A1A1");
-            resources["ToggleSwitchStrokeOffDisabled"] = Brush("#FF323232");
-            resources["ToggleSwitchKnobFillOff"] = Brush("#FFD0D0D0");
-            resources["ToggleSwitchKnobFillOffPointerOver"] = Brush("#FFD0D0D0");
-            resources["ToggleSwitchKnobFillOffPressed"] = Brush("#FFD0D0D0");
-            resources["ToggleSwitchKnobFillOffDisabled"] = Brush("#FF323232");
+            resources["ToggleSwitchFillOff"] = Brush("#19000000");
+            resources["ToggleSwitchFillOffPointerOver"] = Brush("#0BFFFFFF");
+            resources["ToggleSwitchFillOffPressed"] = Brush("#12FFFFFF");
+            resources["ToggleSwitchFillOffDisabled"] = Brush("#00FFFFFF");
+            resources["ToggleSwitchFillOnDisabled"] = Brush("#28FFFFFF");
+            resources["ToggleSwitchStrokeOff"] = Brush("#8BFFFFFF");
+            resources["ToggleSwitchStrokeOffPointerOver"] = Brush("#8BFFFFFF");
+            resources["ToggleSwitchStrokeOffPressed"] = Brush("#8BFFFFFF");
+            resources["ToggleSwitchStrokeOffDisabled"] = Brush("#28FFFFFF");
+            resources["ToggleSwitchStrokeOnDisabled"] = Brush("#28FFFFFF");
+            resources["ToggleSwitchKnobFillOff"] = Brush("#C5FFFFFF");
+            resources["ToggleSwitchKnobFillOffPointerOver"] = Brush("#C5FFFFFF");
+            resources["ToggleSwitchKnobFillOffPressed"] = Brush("#C5FFFFFF");
+            resources["ToggleSwitchKnobFillOffDisabled"] = Brush("#5DFFFFFF");
             resources["ToggleSwitchKnobFillOn"] = Brush("#FF000000");
             resources["ToggleSwitchKnobFillOnPointerOver"] = Brush("#FF000000");
             resources["ToggleSwitchKnobFillOnPressed"] = Brush("#FF000000");
-            resources["ToggleSwitchKnobFillOnDisabled"] = Brush("#FF323232");
+            resources["ToggleSwitchKnobFillOnDisabled"] = Brush("#77000000");
             resources["ToggleSwitchContentForeground"] = Brush("#FFFFFFFF");
-            resources["ToggleSwitchContentForegroundDisabled"] = Brush("#FF828282");
+            resources["ToggleSwitchContentForegroundDisabled"] = Brush("#5DFFFFFF");
             resources["ToggleSwitchFocusBrush"] = Brush("#FFFFFFFF");
         }
         else
         {
-            resources["ToggleSwitchFillOff"] = Brush("#FFFDFDFD");
-            resources["ToggleSwitchFillOffPointerOver"] = Brush("#FFF0F0F0");
-            resources["ToggleSwitchFillOffPressed"] = Brush("#FFF0F0F0");
-            resources["ToggleSwitchFillOffDisabled"] = Brush("#FFE9E9E9");
-            resources["ToggleSwitchFillOnDisabled"] = Brush("#FFE9E9E9");
-            resources["ToggleSwitchStrokeOff"] = Brush("#FF8D8D8D");
-            resources["ToggleSwitchStrokeOffPointerOver"] = Brush("#FF8D8D8D");
-            resources["ToggleSwitchStrokeOffPressed"] = Brush("#FF8D8D8D");
-            resources["ToggleSwitchStrokeOffDisabled"] = Brush("#FFC8C8C8");
-            resources["ToggleSwitchKnobFillOff"] = Brush("#FF5D5D5D");
-            resources["ToggleSwitchKnobFillOffPointerOver"] = Brush("#FF5D5D5D");
-            resources["ToggleSwitchKnobFillOffPressed"] = Brush("#FF5D5D5D");
-            resources["ToggleSwitchKnobFillOffDisabled"] = Brush("#FF969696");
+            resources["ToggleSwitchFillOff"] = Brush("#06000000");
+            resources["ToggleSwitchFillOffPointerOver"] = Brush("#0F000000");
+            resources["ToggleSwitchFillOffPressed"] = Brush("#18000000");
+            resources["ToggleSwitchFillOffDisabled"] = Brush("#00FFFFFF");
+            resources["ToggleSwitchFillOnDisabled"] = Brush("#37000000");
+            resources["ToggleSwitchStrokeOff"] = Brush("#72000000");
+            resources["ToggleSwitchStrokeOffPointerOver"] = Brush("#72000000");
+            resources["ToggleSwitchStrokeOffPressed"] = Brush("#72000000");
+            resources["ToggleSwitchStrokeOffDisabled"] = Brush("#51000000");
+            resources["ToggleSwitchStrokeOnDisabled"] = Brush("#37000000");
+            resources["ToggleSwitchKnobFillOff"] = Brush("#9E000000");
+            resources["ToggleSwitchKnobFillOffPointerOver"] = Brush("#9E000000");
+            resources["ToggleSwitchKnobFillOffPressed"] = Brush("#9E000000");
+            resources["ToggleSwitchKnobFillOffDisabled"] = Brush("#5C000000");
             resources["ToggleSwitchKnobFillOn"] = Brush("#FFFFFFFF");
             resources["ToggleSwitchKnobFillOnPointerOver"] = Brush("#FFFFFFFF");
             resources["ToggleSwitchKnobFillOnPressed"] = Brush("#FFFFFFFF");
-            resources["ToggleSwitchKnobFillOnDisabled"] = Brush("#FF969696");
-            resources["ToggleSwitchContentForeground"] = Brush("#FF000000");
-            resources["ToggleSwitchContentForegroundDisabled"] = Brush("#FFA1A1A1");
+            resources["ToggleSwitchKnobFillOnDisabled"] = Brush("#A3FFFFFF");
+            resources["ToggleSwitchContentForeground"] = Brush("#E4000000");
+            resources["ToggleSwitchContentForegroundDisabled"] = Brush("#5C000000");
             resources["ToggleSwitchFocusBrush"] = Brush("#FF000000");
         }
     }

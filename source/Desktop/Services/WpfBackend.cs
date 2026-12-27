@@ -407,7 +407,7 @@ internal static bool XingyaoSetKeyboardSleepTimeout(bool alwaysOn, out string de
     /// <summary>当前控制模式（TongfangEC / TongfangGCU）；不适用时为 null。</summary>
     internal static TongfangControlMode? ControlMode => TongfangControlModeService.CurrentMode;
 
-    /// <summary>当前控制模式名（TongfangEC / TongfangGCU），界面/日志/诊断统一使用。</summary>
+    /// <summary>当前控制模式内部名（TongfangEC / TongfangGCU），日志与诊断使用。</summary>
     internal static string ControlModeName => TongfangControlModeService.CurrentModeName;
 
     internal static bool IsTongfang1020Family => BackendRouter.CurrentIdentity.Tongfang1020Family;
@@ -1928,8 +1928,24 @@ internal static bool XingyaoSetKeyboardSleepTimeout(bool alwaysOn, out string de
 
     internal static bool IsGcuServiceInstalled => SupportsGcuControlMode && MechrevoHw.IsGcuServiceInstalled;
 
-    /// <summary>键盘档位上限（宝龙达有效上限与常规 4 档的取舍由 Core 决定）。</summary>
-    internal static int KeyboardBrightnessMax() => MechrevoHw.EffectiveKeyboardBrightnessMax();
+    /// <summary>键盘档位上限：优先读取当前控制后端的键盘灯声明。</summary>
+    internal static int KeyboardBrightnessMax()
+    {
+        FeatureDecision decision = FeatureGate.Get(FeatureId.KeyboardLight, HwOrProgram);
+        int declared = decision.KeyboardLighting?.BrightnessMax ?? 0;
+        return declared > 0 ? declared : MechrevoHw.EffectiveKeyboardBrightnessMax();
+    }
+
+    /// <summary>键盘亮度最小值：后端声明 0 表示关灯时，亮度滑块从 1 开始。</summary>
+    internal static int KeyboardBrightnessMin()
+    {
+        FeatureDecision decision = FeatureGate.Get(FeatureId.KeyboardLight, HwOrProgram);
+        if (decision.KeyboardLighting != null)
+        {
+            return decision.KeyboardLighting.BrightnessZeroIsOff ? 1 : 0;
+        }
+        return MechrevoHw.EffectiveKeyboardBrightnessMin();
+    }
 
     /// <summary>EC 键盘通道的判据与下发（与 GCU 通道相互独立）。</summary>
     internal static bool EcKbdActive => TongfangEcKeyboard.Active;

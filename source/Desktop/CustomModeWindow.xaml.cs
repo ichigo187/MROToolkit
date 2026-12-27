@@ -1082,6 +1082,7 @@ public partial class CustomModeWindow : Window
         GpuTgpRow.Visibility = (apuOrNoDgpu || gen40FixedCtgp || intelXingyaoMsr || !tgpAdjustable)
             ? Visibility.Collapsed : Visibility.Visible;
         FanCard.Visibility = !emdoorSoftware && WpfBackend.ShowFanCard
+            && FanSensitivityRow.Visibility == Visibility.Visible
             ? Visibility.Visible : Visibility.Collapsed;
         StapmTimeRow.Visibility = (smuPowerRows && !wujieApu && PawnIO.CpuInfo.IsAMD) ? Visibility.Visible : Visibility.Collapsed;
         SmuSlowLimitRow.Visibility = (smuPowerRows && !wujieApu && PawnIO.CpuInfo.IsAMD) ? Visibility.Visible : Visibility.Collapsed;

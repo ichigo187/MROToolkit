@@ -42,8 +42,8 @@ public static class WpfStrings
         "iNKORE-NET/UI.WPF.Modern — NavigationView 选择指示动画与 Fluent 控件样式参考",
         "iNKORE-NET/UI.WPF.Modern — NavigationView selection indicator animation and Fluent control style reference");
     public static string WpfUiReference => L(
-        "lepoco/wpfui — 透明标题栏、窗口按钮命中测试与 Windows 11 贴靠布局参考（MIT）",
-        "lepoco/wpfui — Transparent title bar, caption hit testing and Windows 11 Snap Layouts reference (MIT)");
+        "lepoco/wpfui — 透明标题栏、窗口按钮命中测试、部分控件样式与 Windows 11 贴靠布局参考（MIT）",
+        "lepoco/wpfui — Transparent title bar, caption hit testing, selected control styles and Windows 11 Snap Layouts reference (MIT)");
     public static string LightingDirection => Get("LightingDirection");
     public static string LightingLeftRight => Get("LightingLeftRight");
     public static string LightingRightLeft => Get("LightingRightLeft");

@@ -5169,45 +5169,48 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 	}
 
 	/// <summary>
-	///  （键盘灯「亮度不对」修正）：界面亮度（ <c>0~4</c>，<b>0 ＝ 关</b>）
-	/// → 宝龙达硬件级（ <c>0~3</c>，<b>0 ＝ 灭</b>） 的唯一换算入口。
+	/// 界面亮度 → 宝龙达硬件级（0=关灯，1~3=亮度档）的唯一换算入口。
 	/// <para> <b>为什么必须由它统一换算</b>：硬件 0 就是灭灯（ 参考实现界面原文
 	/// 「背光亮度设置为 0 时将关闭键盘灯光」）⇒ 若沿用旧调用方的 <c>light0to4 - 1</c>，
 	///  界面第 1 档（ 用户想要"最暗"）会算出硬件 <c>0</c> ⇒ 变成关灯
 	/// （ 那正是"亮度不能调节"的一个真实成因 ）。
 	/// ⇒ 本换算保证：<b>0 ⇒ 0（灭）· 正数 ⇒ 夹到 1~3，绝不映射成 0</b>。</para>
 	/// </summary>
-	internal static byte BaolongdaBrightnessFromUi(int ui0to4)
+	internal static byte BaolongdaBrightnessFromUi(int uiLevel)
 	{
-		if (ui0to4 <= 0)
+		if (uiLevel <= 0)
 		{
 			return 0;
 		}
-		// 现在上限 = 运行时自校准值（探测失败才退回声明常量，当前声明值也是 3）
-		return (byte)Math.Clamp(ui0to4, 1, EffectiveKeyboardBrightnessMax());
+		return (byte)Math.Clamp(uiLevel, 1, EffectiveKeyboardBrightnessMax());
 	}
-	// 当前设备键盘灯亮度上限（硬件级）—— UI 滑块与所有下发夹取共用这一个来源。
+	// 键盘灯亮度上限（硬件级）—— 控制层下发夹取使用；UI 优先读取后端声明。
 	internal static int EffectiveKeyboardBrightnessMax()
 	{
+		MechrevoHw? hw = Program.hw;
 		// 厂商信箱白光键盘：档数只由声明给（当前设备没有 EC 亮度寄存器，也不按单区 RGB 的 0~4 档算）。
 		if (MROToolkit.Hardware.EcKeyboardLight.IsWmiWhite)
 		{
 			int wmiLevels = MROToolkit.Hardware.EcKeyboardLight.DeclaredLevelsFromManifest;
 			return wmiLevels > 0 ? wmiLevels : 3;
 		}
-		// 声明了亮暗档数的机型以声明为准（例如只有开/关的白光机，界面不该再给出两个亮度）。
-		int declaredLevels = MROToolkit.Hardware.EcKeyboardLight.DeclaredLevels;
-		if (declaredLevels > 0)
+		// 宝龙达使用自己的声明，不读取同方 EC 白光键盘的档位声明。
+		if (hw?.UsesBaolongda == true)
 		{
-			return declaredLevels;
+			return Math.Max(1, BaolongdaProfile.BrightnessMax(hw.DgpuGeneration));
 		}
-		MechrevoHw hw = Program.hw;
-		KeyboardLightingCalibration caps = hw?.KeyboardLightingCaps;
-		if (caps != null && caps.BrightnessProbed)
+		// 同方 EC 白光键盘：档数由白光键盘自身声明。
+		if (MROToolkit.Hardware.EcKeyboardLight.IsWhiteOnly)
 		{
-			return Math.Max(1, caps.BrightnessMax);
+			return Math.Max(1, MROToolkit.Hardware.EcKeyboardLight.DeclaredLevels);
 		}
-		return Math.Max(1, BaolongdaProfile.BrightnessMax(hw?.DgpuGeneration ?? DgpuGenerationKind.Unknown));
+		return 4;
+	}
+
+	internal static int EffectiveKeyboardBrightnessMin()
+	{
+		MechrevoHw? hw = Program.hw;
+		return hw?.UsesBaolongda == true ? 1 : 0;
 	}
 	// 键盘灯亮度上限探测 —— 打开键盘灯设置时调用一次，结果缓存。
 	internal KeyboardLightingCalibration EnsureKeyboardLightingCalibration()
@@ -9020,7 +9023,7 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 			// 只有支持 TongfangGCU 且当前处于 TongfangGCU 时才建立/重建 GCU 会话；本地后端在上方已提前返回。
 			if (!SupportsGcuControlMode || TongfangControlModeService.IsEcMode)
 			{
-				string reason = !SupportsGcuControlMode ? "机型不支持 TongfangGCU 控制模式" : "当前为 TongfangEC 控制模式";
+				string reason = !SupportsGcuControlMode ? "机型不支持 GCU 模式" : "当前为 EC 模式";
 				Logger.WriteLineIfChanged("mqtt-connect-route-denied", "[mqtt-route] 跳过 GCU 连接：" + reason);
 				return false;
 			}
@@ -12215,7 +12218,7 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 		}
 		if (!SupportsGcuControlMode || TongfangControlModeService.IsEcMode)
 		{
-			string reason = !SupportsGcuControlMode ? "机型不支持 TongfangGCU 控制模式" : "当前为 TongfangEC 控制模式";
+			string reason = !SupportsGcuControlMode ? "机型不支持 GCU 模式" : "当前为 EC 模式";
 			Logger.WriteLineIfChanged("mqtt-route-denied-" + topic,
 				"[mqtt-route] 禁止发布 topic=" + topic + "：" + reason);
 			throw new MqttPublishFailedException(topic, "MQTT 路由禁止：" + reason);

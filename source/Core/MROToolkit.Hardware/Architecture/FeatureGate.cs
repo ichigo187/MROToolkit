@@ -174,7 +174,8 @@ internal static class FeatureGate
 					BackendChannel.None, "该功能尚未纳入后端声明", Array.Empty<string>());
 			}
             FeatureDecision decided = new FeatureDecision(feature, featureDeclaration.State, backend,
-				featureDeclaration.Channel, featureDeclaration.Reason, featureDeclaration.Sources);
+				featureDeclaration.Channel, featureDeclaration.Reason, featureDeclaration.Sources,
+				featureDeclaration.KeyboardLighting);
 
             // 后端声明 Unknown 时，先看本地通道探测（同一功能可能由本地 HID/EC 通道提供）。
             if (decided.State == FeatureAvailability.Unknown)
@@ -182,8 +183,13 @@ internal static class FeatureGate
                 bool? local = LocalChannelEvidenceProvider?.Invoke(feature);
                 if (local == true)
                 {
-                    return new FeatureDecision(feature, FeatureAvailability.Supported, backend,
-                        BackendChannel.LocalHid, "本地通道探测可用", new[] { "local:probe" });
+                    return decided with
+                    {
+                        State = FeatureAvailability.Supported,
+                        Channel = BackendChannel.LocalHid,
+                        Reason = "本地通道探测可用",
+                        Sources = new[] { "local:probe" }
+                    };
                 }
             }
             return decided;

@@ -11,10 +11,10 @@
     <AssemblyName>MROToolkit</AssemblyName>
     <Product>MROToolkit</Product>
     <Description>MROToolkit</Description>
-    <Version>0.1.1-alpha13</Version>
+    <Version>0.1.1-alpha14</Version>
     <AssemblyVersion>0.1.1.0</AssemblyVersion>
-    <FileVersion>0.1.1.17</FileVersion>
-    <InformationalVersion>0.1.1alpha13</InformationalVersion>
+    <FileVersion>0.1.1.18</FileVersion>
+    <InformationalVersion>0.1.1alpha14</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <RootNamespace>MROToolkit.Desktop</RootNamespace>
     <StartupObject>MROToolkit.Desktop.App</StartupObject>

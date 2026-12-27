@@ -87,6 +87,12 @@ jobs:
             @{ Src = "TopLapRgb.Host.dll"; Dst = "TopLapRgb/TopLapRgb.Host.dll" },
             @{ Src = "TopLapRgb.Platform.Windows.dll"; Dst = "TopLapRgb/TopLapRgb.Platform.Windows.dll" },
             @{ Src = "TopLapRgb/devices.json"; Dst = "TopLapRgb/devices.json" },
+            @{ Src = "Vortice.Direct3D11.dll"; Dst = "Vortice.Direct3D11.dll" },
+            @{ Src = "Vortice.DirectX.dll"; Dst = "Vortice.DirectX.dll" },
+            @{ Src = "Vortice.DXGI.dll"; Dst = "Vortice.DXGI.dll" },
+            @{ Src = "Vortice.Mathematics.dll"; Dst = "Vortice.Mathematics.dll" },
+            @{ Src = "SharpGen.Runtime.dll"; Dst = "SharpGen.Runtime.dll" },
+            @{ Src = "SharpGen.Runtime.COM.dll"; Dst = "SharpGen.Runtime.COM.dll" },
             @{ Src = "Microsoft.Web.WebView2.Core.dll"; Dst = "Microsoft.Web.WebView2.Core.dll" },
             @{ Src = "Microsoft.Web.WebView2.WinForms.dll"; Dst = "Microsoft.Web.WebView2.WinForms.dll" },
             @{ Src = "Microsoft.Web.WebView2.Wpf.dll"; Dst = "Microsoft.Web.WebView2.Wpf.dll" },
@@ -126,6 +132,23 @@ jobs:
 
           $zip = "ci-out/MRT-$version-update.zip"
           Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -CompressionLevel Optimal -Force
+          $zipItem = Get-Item -LiteralPath $zip
+          $zipSha = (Get-FileHash -LiteralPath $zipItem.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $appInfo = [System.Diagnostics.FileVersionInfo]::GetVersionInfo("ci-publish/MROToolkit.dll")
+          $versionMetadata = [ordered]@{
+            version = $version
+            tag = "v$version"
+            artifact = [ordered]@{
+              name = $zipItem.Name
+              size = [long]$zipItem.Length
+              sha256 = $zipSha
+            }
+            app = [ordered]@{
+              fileVersion = $appInfo.FileVersion
+              informationalVersion = $appInfo.ProductVersion
+            }
+          }
+          $versionMetadata | ConvertTo-Json -Depth 5 | Set-Content -Path "ci-out/version.json" -Encoding utf8
           Get-FileHash $zip -Algorithm SHA256 | Format-List
 
       - name: Install Inno Setup
@@ -164,6 +187,7 @@ jobs:
           name: MRT-${{ steps.version.outputs.version }}-ci
           path: |
             ci-out/*.zip
+            ci-out/version.json
             installer-src/Output/*.exe
           if-no-files-found: error
           retention-days: 14

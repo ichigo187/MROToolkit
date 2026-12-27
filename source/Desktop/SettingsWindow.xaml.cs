@@ -30,6 +30,15 @@ public partial class SettingsWindow : Window
     private bool _controlModeSwitching;
     private bool _isolated;
 
+    public static readonly DependencyProperty ShowUpdateDotProperty =
+        DependencyProperty.RegisterAttached("ShowUpdateDot", typeof(bool), typeof(SettingsWindow), new PropertyMetadata(false));
+
+    public static bool GetShowUpdateDot(DependencyObject element) =>
+        (bool)element.GetValue(ShowUpdateDotProperty);
+
+    public static void SetShowUpdateDot(DependencyObject element, bool value) =>
+        element.SetValue(ShowUpdateDotProperty, value);
+
     public SettingsWindow(OriginalStyleWindow owner)
         : this(owner, embedded: false)
     {
@@ -251,8 +260,9 @@ public partial class SettingsWindow : Window
 
 	private void RefreshUpdateNotice(bool available)
 	{
-		SettingsUpdateNotice.Visibility = available && !UpdatePolicy.TemporarilyHidden
-			? Visibility.Visible : Visibility.Collapsed;
+		bool show = available && !UpdatePolicy.TemporarilyHidden;
+		SettingsUpdateNotice.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+		SetShowUpdateDot(UpdatesNavItem, show);
 	}
 
 	private void KbdKindCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)

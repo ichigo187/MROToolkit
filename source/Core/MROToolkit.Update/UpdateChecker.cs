@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
@@ -61,13 +63,25 @@ internal static class UpdateChecker
 	}
 
 	internal const string RepositoryUrl = "https://github.com/xmsjx/MROToolkit";
-	private const string SecondaryRepositoryUrl = "https://github.com/xmsjx/L-Mechrevo-Next";
+	internal const string GhProxyPrefix = "https://gh-proxy.com/";
+	internal const int UpdateSourceGitHub = 0;
+	internal const int UpdateSourceMirror = 1;
+	private const string UpdateSourcePreferenceKey = "update_source_mode";
 	private const string LegacyPrimaryReleasesApi = "https://api.github.com/repos/LiangyuLu-lly/L-Mechrevo/releases";
+	private const string LegacyForkReleasesApi = "https://api.github.com/repos/xmsjx/L-Mechrevo-Next/releases";
 	internal const string GitHubReleasesApi = "https://api.github.com/repos/xmsjx/MROToolkit/releases?per_page=30";
-	internal const string ForkReleasesApi = "https://api.github.com/repos/xmsjx/L-Mechrevo-Next/releases?per_page=30";
+
+	internal static bool PreferMirror =>
+		AppConfig.Get(UpdateSourcePreferenceKey, UpdateSourceGitHub) == UpdateSourceMirror;
+
+	internal static void SetPreferMirror(bool preferMirror)
+	{
+		AppConfig.Set(UpdateSourcePreferenceKey, preferMirror ? UpdateSourceMirror : UpdateSourceGitHub);
+		AppConfig.Flush();
+	}
 
 	/// <summary>从 GitHub Releases 读取最新应用包（排除 GCU 服务包等非应用发布）。</summary>
-	internal static async Task<UpdateInfo?> CheckSourcesAsync(bool force = false, string? versionOverride = null)
+	internal static async Task<UpdateInfo?> CheckSourcesAsync(bool force = false, string? versionOverride = null, bool? preferMirror = null)
 	{
 		EnsureSourceConfig();
 		// 配置文件里指定了自定义服务器就只用它（界面不显示，改配置文件即可）。
@@ -81,31 +95,21 @@ internal static class UpdateChecker
 			if (customInfo != null) UpdateAvailabilityChanged?.Invoke(customInfo.UpdateAvailable);
 			return customInfo;
 		}
-		bool checkDue = force || ShouldAutoCheckNow(DateTime.UtcNow);
-		UpdateInfo? primary = await CheckGitHubAsync(force, versionOverride).ConfigureAwait(false);
-		if (primary?.UpdateAvailable == true)
-		{
-			UpdateAvailabilityChanged?.Invoke(true);
-			return primary;
-		}
-		if (!checkDue && primary != null)
-		{
-			UpdateAvailabilityChanged?.Invoke(false);
-			return primary;
-		}
-		UpdateInfo? secondary = await CheckForkAsync(force: true, versionOverride).ConfigureAwait(false);
-		UpdateInfo? result = secondary?.UpdateAvailable == true ? secondary : primary ?? secondary;
-		if (result != null) UpdateAvailabilityChanged?.Invoke(result.UpdateAvailable);
-		Logger.WriteLine("更新检查：主源=" + (primary?.LatestVersion ?? "(无)") + " 副源=" + (secondary?.LatestVersion ?? "(无)") + " ⇒ 采用=" + (result?.LatestVersion ?? "(无)"));
-		return result;
+		UpdateInfo? primary = await CheckGitHubAsync(force, versionOverride, preferMirror).ConfigureAwait(false);
+		if (primary != null) UpdateAvailabilityChanged?.Invoke(primary.UpdateAvailable);
+		return primary;
 	}
 
-	internal static Task<UpdateInfo?> CheckGitHubAsync(bool force = false, string? versionOverride = null)
-		=> CheckGitHubReleasesAsync(PrimaryReleasesApi, "主源", force, versionOverride, useCache: true);
+	internal static Task<UpdateInfo?> CheckGitHubAsync(bool force = false, string? versionOverride = null, bool? preferMirror = null)
+		=> CheckGitHubReleasesAsync(PrimaryReleasesApi, "主源", force, versionOverride, useCache: true, preferMirror ?? PreferMirror);
 
-	/// <summary>副源：L-Mechrevo-Next 发布仓库。</summary>
-	private static Task<UpdateInfo?> CheckForkAsync(bool force, string? versionOverride)
-		=> CheckGitHubReleasesAsync(SecondaryReleasesApi, "副源", force, versionOverride, useCache: false);
+	internal static string BuildMirrorUrl(string url) => GhProxyPrefix + url;
+
+	internal static string[] BuildCheckCandidates(string apiUrl, bool preferMirror)
+	{
+		string mirror = BuildMirrorUrl(apiUrl);
+		return preferMirror ? new[] { mirror, apiUrl } : new[] { apiUrl, mirror };
+	}
 
 	/// <summary>补齐默认更新源，并迁移旧的默认主源。</summary>
 	private static void EnsureSourceConfig()
@@ -117,19 +121,15 @@ internal static class UpdateChecker
 			AppConfig.Set("update_source_primary", RepositoryUrl + "/releases");
 			changed = true;
 		}
-		if (string.IsNullOrWhiteSpace(AppConfig.GetString("update_source_secondary")))
-		{
-			AppConfig.Set("update_source_secondary", SecondaryRepositoryUrl + "/releases");
-			changed = true;
-		}
 		if (changed) AppConfig.Flush();
 	}
 
 	private static bool IsLegacyPrimarySource(string? configured)
 	{
 		string resolved = ResolveReleasesApi(configured, GitHubReleasesApi);
-		return string.Equals(resolved.Split('?', 2)[0].TrimEnd('/'), LegacyPrimaryReleasesApi,
-			StringComparison.OrdinalIgnoreCase);
+		string normalized = resolved.Split('?', 2)[0].TrimEnd('/');
+		return string.Equals(normalized, LegacyPrimaryReleasesApi, StringComparison.OrdinalIgnoreCase)
+			|| string.Equals(normalized, LegacyForkReleasesApi, StringComparison.OrdinalIgnoreCase);
 	}
 
 	/// <summary>主源地址：配置文件可改，默认 MROToolkit Releases。</summary>
@@ -141,10 +141,6 @@ internal static class UpdateChecker
 			return IsLegacyPrimarySource(configured) ? GitHubReleasesApi : ResolveReleasesApi(configured, GitHubReleasesApi);
 		}
 	}
-
-	/// <summary>副源地址：配置文件可改，默认 L-Mechrevo-Next Releases。</summary>
-	internal static string SecondaryReleasesApi
-		=> ResolveReleasesApi(AppConfig.GetString("update_source_secondary"), ForkReleasesApi);
 
 	/// <summary>把配置文件里的仓库地址（或 API 地址）统一成 releases API。</summary>
 	private static string ResolveReleasesApi(string? configured, string fallback)
@@ -162,7 +158,7 @@ internal static class UpdateChecker
 		return tail.Length == 0 ? fallback : "https://api.github.com/repos/" + tail + "/releases?per_page=30";
 	}
 
-	private static async Task<UpdateInfo?> CheckGitHubReleasesAsync(string apiUrl, string source, bool force, string? versionOverride, bool useCache)
+	private static async Task<UpdateInfo?> CheckGitHubReleasesAsync(string apiUrl, string source, bool force, string? versionOverride, bool useCache, bool preferMirror)
 	{
 		await Gate.WaitAsync().ConfigureAwait(continueOnCapturedContext: false);
 		try
@@ -176,19 +172,30 @@ internal static class UpdateChecker
 				return cached;
 			}
 			string version = versionOverride ?? Program.ReleaseVersion;
-			string json;
-			try
+			string? json = null;
+			Exception? lastError = null;
+			foreach (string candidateUrl in BuildCheckCandidates(apiUrl, preferMirror))
 			{
-				using HttpRequestMessage request = new(HttpMethod.Get, apiUrl);
-				request.Headers.UserAgent.ParseAdd("MROToolkit/" + Program.ReleaseLabel);
-				request.Headers.Accept.ParseAdd("application/vnd.github+json");
-				using HttpResponseMessage response = await UpdateHttp.Check.SendAsync(request).ConfigureAwait(continueOnCapturedContext: false);
-				response.EnsureSuccessStatusCode();
-				json = await response.Content.ReadAsStringAsync().ConfigureAwait(continueOnCapturedContext: false);
+				try
+				{
+					using HttpRequestMessage request = new(HttpMethod.Get, candidateUrl);
+					request.Headers.UserAgent.ParseAdd("MROToolkit/" + Program.ReleaseLabel);
+					request.Headers.Accept.ParseAdd("application/vnd.github+json");
+					using HttpResponseMessage response = await UpdateHttp.Check.SendAsync(request).ConfigureAwait(continueOnCapturedContext: false);
+					response.EnsureSuccessStatusCode();
+					json = await response.Content.ReadAsStringAsync().ConfigureAwait(continueOnCapturedContext: false);
+					Logger.WriteLine(source + "更新检测线路：" + (candidateUrl.StartsWith(GhProxyPrefix, StringComparison.OrdinalIgnoreCase) ? "镜像站" : "GitHub 主站"));
+					break;
+				}
+				catch (Exception ex)
+				{
+					lastError = ex;
+					Logger.WriteLine(source + "更新检测线路失败：" + candidateUrl + " ⇒ " + ex.GetType().Name + " " + ex.Message);
+				}
 			}
-			catch (Exception ex)
+			if (json == null)
 			{
-				Logger.WriteLine(source + "更新检测失败（静默跳过）：" + ex.GetType().Name + " " + ex.Message);
+				Logger.WriteLine(source + "更新检测失败（静默跳过）：" + lastError?.GetType().Name + " " + lastError?.Message);
 				return null;
 			}
 			UpdateInfo? info;
@@ -203,6 +210,29 @@ internal static class UpdateChecker
 				Logger.WriteLine(source + "更新检测失败：没有可用的应用 Release");
 				return null;
 			}
+			if (!string.IsNullOrWhiteSpace(info.VersionMetadataUrl))
+			{
+				string? metadataJson = await FetchVersionMetadataAsync(info.VersionMetadataUrl!, source, preferMirror).ConfigureAwait(continueOnCapturedContext: false);
+				if (metadataJson == null)
+				{
+					Logger.WriteLine(source + "更新检测：version.json 读取失败，回退 Release 标签信息");
+					if (!info.HasVerifiablePackage || !UpdatePolicy.IsAcceptablePackageSize(info.Size))
+					{
+						Logger.WriteLine(source + "更新检测：缺少可验证的更新包大小或 SHA-256，拒绝该 Release");
+						return null;
+					}
+				}
+				else
+				{
+					UpdateInfo? verified = ApplyVersionMetadata(info, metadataJson);
+					if (verified == null)
+					{
+						Logger.WriteLine(source + "更新检测：version.json 校验失败，拒绝该 Release");
+						return null;
+					}
+					info = verified;
+				}
+			}
 			if (useCache)
 			{
 				cached = info;
@@ -215,6 +245,53 @@ internal static class UpdateChecker
 		{
 			Gate.Release();
 		}
+	}
+
+	private static async Task<string?> FetchVersionMetadataAsync(string url, string source, bool preferMirror)
+	{
+		if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
+		{
+			Logger.WriteLine(source + "更新检测：version.json 地址无效");
+			return null;
+		}
+		foreach (Uri candidate in UpdateInstaller.BuildDownloadCandidates(uri, preferMirror))
+		{
+			if (!UpdatePolicy.IsAcceptableDownloadUri(candidate) || !UpdatePolicy.IsAllowedDownloadHost(candidate))
+			{
+				Logger.WriteLine(source + " version.json 线路被拒：" + candidate.AbsoluteUri);
+				continue;
+			}
+			using CancellationTokenSource timeout = new CancellationTokenSource(UpdateChecker.HttpTimeout);
+			try
+			{
+				using HttpResponseMessage response = await UpdateHttp.DownloadFollowingRedirectsAsync(candidate, timeout.Token).ConfigureAwait(continueOnCapturedContext: false);
+				response.EnsureSuccessStatusCode();
+				long? contentLength = response.Content.Headers.ContentLength;
+				if (contentLength.HasValue && contentLength.Value > 65536)
+				{
+					throw new InvalidDataException("version.json 超过 64 KiB");
+				}
+				await using Stream stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(continueOnCapturedContext: false);
+				using MemoryStream buffer = new MemoryStream();
+				byte[] chunk = new byte[4096];
+				int read;
+				while ((read = await stream.ReadAsync(chunk.AsMemory(0, chunk.Length), timeout.Token).ConfigureAwait(continueOnCapturedContext: false)) > 0)
+				{
+					if (buffer.Length + read > 65536)
+					{
+						throw new InvalidDataException("version.json 超过 64 KiB");
+					}
+					buffer.Write(chunk, 0, read);
+				}
+				Logger.WriteLine(source + " version.json 线路：" + (candidate.Host.Equals("gh-proxy.com", StringComparison.OrdinalIgnoreCase) ? "镜像站" : candidate.Host));
+				return Encoding.UTF8.GetString(buffer.ToArray());
+			}
+			catch (Exception ex)
+			{
+				Logger.WriteLine(source + " version.json 线路失败：" + candidate.Host + " ⇒ " + ex.GetType().Name + " " + ex.Message);
+			}
+		}
+		return null;
 	}
 
 	/// <summary>取 -beta 后的发布版本号；以后主版本号可移除，不再依赖 0.293.x。</summary>
@@ -281,7 +358,7 @@ internal static class UpdateChecker
 		name != null && name.StartsWith("MRT-", StringComparison.OrdinalIgnoreCase)
 		&& name.EndsWith("-setup.exe", StringComparison.OrdinalIgnoreCase);
 
-	private static UpdateInfo? ParseGitHubReleases(string? json, string currentVersion)
+	internal static UpdateInfo? ParseGitHubReleases(string? json, string currentVersion)
 	{
 		if (string.IsNullOrWhiteSpace(json)) return null;
 		JArray releases;
@@ -298,6 +375,8 @@ internal static class UpdateChecker
 			if (string.IsNullOrWhiteSpace(tag)) continue;
 			string normalized = tag!.TrimStart('v', 'V');
 			if (!UpdatePolicy.IsSaneVersion(normalized)) continue;
+			// 仅接受 MRT 的版本标签，忽略旧项目的 beta 迁移发布。
+			if (normalized.StartsWith("beta", StringComparison.OrdinalIgnoreCase)) continue;
 			JArray? assets = release["assets"] as JArray;
 			// MRT 从 0.1.0 重新编号，只比较 MRT 应用包。
 			bool hasUsableAsset = assets?.OfType<JObject>().Any(a =>
@@ -323,6 +402,8 @@ internal static class UpdateChecker
 			.FirstOrDefault(a => IsMrtUpdateAsset(Clean(a.Value<string>("name"))));
 		JObject? setupAsset = allAssets?.OfType<JObject>()
 			.FirstOrDefault(a => IsMrtSetupAsset(Clean(a.Value<string>("name"))));
+		JObject? versionMetadataAsset = allAssets?.OfType<JObject>()
+			.FirstOrDefault(a => string.Equals(Clean(a.Value<string>("name")), "version.json", StringComparison.OrdinalIgnoreCase));
 		// 优先更新包；没有更新包才回退安装包。
 		JObject? chosenAsset = updateAsset ?? setupAsset;
 		string? setupName = Clean(setupAsset?.Value<string>("name"));
@@ -348,10 +429,74 @@ internal static class UpdateChecker
 		string? notes = Clean(newest.Value<string>("body"));
 		string? date = Clean(newest.Value<string>("published_at"));
 		bool available = IsNewerGitHub(latest, currentVersion);
+		string? versionMetadataUrl = Clean(versionMetadataAsset?.Value<string>("browser_download_url"));
 		return new UpdateInfo(currentVersion, latest, "github", false, available, date, notes,
 			chosenName, size, sha256, downloadUrl, page, null,
 			null, null, null, null,
-			setupName, setupUrl, setupSize, setupSha);
+			setupName, setupUrl, setupSize, setupSha, versionMetadataUrl);
+	}
+
+	internal static UpdateInfo? ApplyVersionMetadata(UpdateInfo info, string? json)
+	{
+		if (string.IsNullOrWhiteSpace(json)) return null;
+		JObject metadata;
+		try { metadata = JObject.Parse(json); }
+		catch { return null; }
+
+		string? version = Clean(metadata.Value<string>("version"));
+		if (string.IsNullOrWhiteSpace(version)) return null;
+		version = version!.Trim().TrimStart('v', 'V');
+		if (!UpdatePolicy.IsSaneVersion(version)) return null;
+
+		string? tag = Clean(metadata.Value<string>("tag"));
+		if (!string.IsNullOrWhiteSpace(tag))
+		{
+			string normalizedTag = tag!.Trim().TrimStart('v', 'V');
+			if (!UpdatePolicy.IsSaneVersion(normalizedTag) || UpdateVersion.Compare(normalizedTag, version) != 0)
+			{
+				return null;
+			}
+		}
+
+		if (metadata["artifact"] is not JObject artifact) return null;
+		string? artifactName = Clean(artifact.Value<string>("name"));
+		long? artifactSize = artifact.Value<long?>("size");
+		string? artifactSha = Clean(artifact.Value<string>("sha256"));
+		if (string.IsNullOrWhiteSpace(artifactName)
+			|| !UpdatePolicy.IsAcceptablePackageSize(artifactSize)
+			|| !UpdatePolicy.IsValidSha256(artifactSha))
+		{
+			return null;
+		}
+		if (!string.IsNullOrWhiteSpace(info.FileName)
+			&& !string.Equals(info.FileName, artifactName, StringComparison.OrdinalIgnoreCase))
+		{
+			return null;
+		}
+		if (info.Size.HasValue && info.Size.Value != artifactSize!.Value) return null;
+		if (!string.IsNullOrWhiteSpace(info.Sha256)
+			&& !string.Equals(info.Sha256, artifactSha, StringComparison.OrdinalIgnoreCase))
+		{
+			return null;
+		}
+
+		if (metadata["app"] is JObject app)
+		{
+			string? appVersion = Clean(app.Value<string>("informationalVersion"));
+			if (!string.IsNullOrWhiteSpace(appVersion) && UpdateVersion.Compare(appVersion, version) != 0)
+			{
+				return null;
+			}
+		}
+
+		return info with
+		{
+			LatestVersion = version,
+			UpdateAvailable = IsNewerGitHub(version, info.CurrentVersion),
+			FileName = artifactName,
+			Size = artifactSize,
+			Sha256 = artifactSha
+		};
 	}
 
 	internal static async Task<UpdateInfo?> CheckAsync(bool force = false, string? versionOverride = null)

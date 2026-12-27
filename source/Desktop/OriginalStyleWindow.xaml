@@ -83,7 +83,7 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <Style x:Key="RowSwitch" TargetType="CheckBox" BasedOn="{StaticResource SwitchBox}">
+        <Style x:Key="RowSwitch" TargetType="CheckBox" BasedOn="{StaticResource CompactToggleSwitch}">
             <Setter Property="FontSize" Value="12" />
             <Setter Property="Margin" Value="0,6,0,0" />
         </Style>
@@ -766,7 +766,7 @@
                                 </ComboBox>
                             </StackPanel>
                             <CheckBox x:Name="Ip3BacklightAlwaysSwitch" Content="{x:Static loc:WpfStrings.QuickBacklightAlways}"
-                                      Style="{StaticResource SwitchBox}" FontSize="11" HorizontalAlignment="Right"
+                                      Style="{StaticResource HeaderSwitch}" FontSize="11" HorizontalAlignment="Right"
                                       VerticalAlignment="Center" Visibility="Collapsed" Click="Ip3BacklightAlwaysSwitch_Click" />
                         </Grid>
                         <StackPanel x:Name="LightingBody">

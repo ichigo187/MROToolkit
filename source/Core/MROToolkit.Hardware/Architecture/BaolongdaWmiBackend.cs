@@ -110,6 +110,13 @@ WmiMailbox
             hingeLight4 = new FeatureDeclaration(FeatureAvailability.Unsupported, BackendChannel.None,
                 "该模具无铰链灯", new string[0]);
         }
+        // 宝龙达 30/40 系统一 0~3：0=关灯，1~3=亮度档。
+        keyboardLight4 = keyboardLight4 with
+        {
+            KeyboardLighting = new KeyboardLightingDeclaration(
+                MROToolkit.Hardware.BaolongdaProfile.KeyboardBrightnessMax,
+                BrightnessZeroIsOff: true)
+        };
         FeatureDeclaration syncLight4 = probe.SyncCapability
             ? new FeatureDeclaration(FeatureAvailability.Supported, BackendChannel.WmiMailbox, "能力位上报同步灯", new[] { "registry:Capabilities.SyncLight" })
             : new FeatureDeclaration(FeatureAvailability.Unknown, BackendChannel.None, "能力位未上报同步灯", new string[0]);

@@ -179,7 +179,8 @@ public partial class LightEditorWindow : Window
                     // HID 单键键盘：滑块与内部值都按 0..100 连续走。
                     _lightMax = 100;
                 }
-                LightSlider.Minimum = !_hidContinuousLight && (_nucSingleZone || WpfBackend.IsSingleZoneRgbKeyboard()) ? 1 : 0;
+                LightSlider.Minimum = !_hidContinuousLight
+                    && (WpfBackend.KeyboardBrightnessMin() > 0 || _nucSingleZone || WpfBackend.IsSingleZoneRgbKeyboard()) ? 1 : 0;
                 LightSlider.Maximum = _lightMax;
             }
         }

@@ -22,6 +22,13 @@ internal sealed class Ip3WmiBackend : IBackendModule
             [FeatureId.ChargeLimit] = Wmi(false, ""),
             [FeatureId.ControlModeSwitch] = Wmi(false, "")
         };
+        if (features[FeatureId.KeyboardLight].State == FeatureAvailability.Supported)
+        {
+            features[FeatureId.KeyboardLight] = features[FeatureId.KeyboardLight] with
+            {
+                KeyboardLighting = new KeyboardLightingDeclaration(2, BrightnessZeroIsOff: true)
+            };
+        }
         return DeclarationGate.Wrap(new BackendFeatureDeclaration(Kind, features));
     }
 

@@ -143,18 +143,16 @@ internal static class BaolongdaProfile
 	// ④ 键盘灯（功能号 16/17/18）
 
 
+	/// <summary>宝龙达键盘灯亮度上限：0=关灯，1~3=亮度档。</summary>
+	internal const int KeyboardBrightnessMax = 3;
+
 	/// <summary>
-	///  键盘灯亮度上限（ 界面判据）—— 按 GPU 代数（ 唯一的分叉点 ）。
-	/// <para> 依据：40 系原厂把枚举定义到 `Level_4` 且实际使用 0~4；30 系只确认到 0~3
-	/// ⇒ Gen40/Gen50 = 4 · 其余 = 3。</para>
-	/// <para> 30 系仍属保守取值（待真机确认 30 系是否也支持 4）。</para>
+	///  键盘灯亮度上限（界面判据）。
+	/// <para> 宝龙达 30/40 系均为 0~3：0=关灯，1~3=亮度档。</para>
 	/// </summary>
 	internal static int BrightnessMax(DgpuGenerationKind generation)
 	{
-		//  （当前设备实测纠正）：40 系键盘亮度只有 0/1/2/3 四档（最大 = 3）
-		//    原来这里给 Gen40/50 返回 4 ⇒ UI 能拖到「4」但固件不支持 ⇒ 表现为「最大亮度不能用」
-		//    现在统一 3（与 30 系一致）；若将来某机型实测有第 5 档，再用运行时探测替换本常量
-		return 3;
+		return KeyboardBrightnessMax;
 	}
 
 	/// <summary>

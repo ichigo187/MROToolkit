@@ -7,7 +7,8 @@ internal sealed record FeatureDecision(
 	BackendKind Backend,
 	BackendChannel Channel,
 	string Reason,
-	string[] Sources)
+	string[] Sources,
+	KeyboardLightingDeclaration? KeyboardLighting = null)
 {
 	internal bool IsSupported => State == FeatureAvailability.Supported;
 }

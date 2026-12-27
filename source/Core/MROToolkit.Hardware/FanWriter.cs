@@ -162,6 +162,8 @@ internal static class FanWriter
 				}
 				_controlChannel = FanWriteChannel.None;
 			}
+			FanWriteChannel vendorFallback = FanWriteChannel.None;
+			string vendorFallbackDetail = "";
 			detail = "没有可读接管位的 EC 通道";
 			foreach (FanWriteChannel channel in ControlCandidates(allowAcpiEc: !forBoost))
 			{
@@ -175,25 +177,34 @@ internal static class FanWriter
 				string mask = "目标回读未通过，未申请接管";
 				bool requestAccepted = false;
 				bool ok = targetsOk && TrySetManualMaskOn(channel, manual: true, out mask, out requestAccepted);
-				detail = "通道=" + ChannelName(channel) + " · " + targets + " · " + mask;
+				string channelDetail = "通道=" + ChannelName(channel) + " · " + targets + " · " + mask;
 				if (ok)
 				{
+					detail = channelDetail;
 					_preferred = channel;
 					return FanApplyResult.TakeoverVerified;
 				}
-				// 厂商窗口的接管位回读可能不一致；目标回读通过即先接管，效果由转速与后续重申核实。
+				// 厂商窗口接管位回读未确认时继续尝试下一通道；全部失败才保留按目标回读接管的兼容结果。
 				if (channel == FanWriteChannel.VendorEc && targetsOk && requestAccepted)
 				{
-					_preferred = channel;
-					return FanApplyResult.TargetsVerified;
+					vendorFallback = channel;
+					vendorFallbackDetail = channelDetail;
+					detail = channelDetail;
+					continue;
 				}
 				bool released = TryReleaseOn(channel, out string release);
 				if (released)
 				{
 					_controlChannel = FanWriteChannel.None;
 				}
-				detail += " · 回退确认=" + released + " · " + release;
-				return FanApplyResult.Failed;
+				detail = channelDetail + " · 回退确认=" + released + " · " + release;
+			}
+			if (vendorFallback != FanWriteChannel.None)
+			{
+				_controlChannel = vendorFallback;
+				_preferred = vendorFallback;
+				detail = vendorFallbackDetail + " · 其他通道未确认，按目标回读继续接管";
+				return FanApplyResult.TargetsVerified;
 			}
 			return FanApplyResult.Failed;
 		}
@@ -644,7 +655,6 @@ internal static class FanWriter
 		if (BaolongdaVendorEc.IsBaolongdaMold && BaolongdaVendorEc.EnsureReady())
 		{
 			yield return FanWriteChannel.VendorEc;
-			yield break;
 		}
 		yield return FanWriteChannel.SmuEcLpc;
 		if (allowAcpiEc)
