@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Globalization;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -5487,18 +5487,6 @@ public Task<bool> SetKeyboardEffect(string effect, int light = 4, int speed = 1,
 				Logger.WriteError("[light] GCU 灯带处于占位状态（未识别到灯带设备）⇒ 跳过效果下发：" + topic);
 				return false;
 			}
-			// TopLapRGB 宿主接管键盘期间跳过旧固件下发；返回 true 让上层静默视为成功。
-			if (LegacyLightingGate.DisableLegacyKeyboardRendering
-				&& topic.StartsWith(MqttTopics.KeyboardPrefix, StringComparison.OrdinalIgnoreCase))
-			{
-				return true;
-			}
-			if (LegacyLightingGate.DisableLegacyAuxLighting
-				&& (string.Equals(topic, MqttTopics.LightbarCtrl, StringComparison.OrdinalIgnoreCase)
-					|| string.Equals(topic, MqttTopics.LogoLightCtrl, StringComparison.OrdinalIgnoreCase)))
-			{
-				return true;
-			}
 			//  （宝龙达 · 灯光效果）：把颜色 ／ 亮度 ／ 效果这条也分派给非 GCU 后端
 			//     三个调用点（ SettingsForm ／ Program ／ LightForm ）都直接调本方法
 			//    ⇒ 它原来直发 MQTT ⇒ 宝龙达上换颜色 ／ 调亮度发不出去
@@ -6240,12 +6228,6 @@ public Task<bool> SetKeyboardEffect(string effect, int light = 4, int speed = 1,
 			Logger.WriteLineIfChanged("conservative-light-power",
 				"[light] 未适配机型保守模式 ⇒ 不发布灯光电源 (" + topic + ")");
 			return false;
-		}
-		if (LegacyLightingGate.DisableLegacyAuxLighting
-			&& (string.Equals(topic, MqttTopics.LightbarCtrl, StringComparison.OrdinalIgnoreCase)
-				|| string.Equals(topic, MqttTopics.LogoLightCtrl, StringComparison.OrdinalIgnoreCase)))
-		{
-			return true;
 		}
 		//
 		//    根因（ 真机诊断包实证）：本方法直发 MQTT ⇒ 宝龙达没有 GCU ⇒

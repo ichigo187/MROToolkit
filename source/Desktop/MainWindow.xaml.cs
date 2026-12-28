@@ -4285,7 +4285,7 @@ public partial class MainWindow : Window
             }
             else if (topic == LightingTopics.Keyboard)
             {
-                // 原生能力暂不可用时保留键盘灯光来源入口，接管能力由点击后的握手确认。
+                // 原生能力暂不可用时保留键盘灯光通道，等待设备就绪后再加载效果。
                 availableChannels.Add((topic, title, Array.Empty<(string, string)>(), false, false));
             }
         }
@@ -4456,16 +4456,6 @@ public partial class MainWindow : Window
             VerticalAlignment = VerticalAlignment.Center
         };
         editor.BindPowerIndicator(power);
-        bool topLapLogoLocked = editor.IsTopLapRgbLocked;
-        power.IsEnabled = !topLapLogoLocked;
-        power.ToolTip = topLapLogoLocked ? WpfStrings.TopLapRgbAuxLockedHint : null;
-        ToolTipService.SetShowOnDisabled(power, topLapLogoLocked);
-        editor.TopLapRgbLockChanged += locked =>
-        {
-            power.IsEnabled = !locked;
-            power.ToolTip = locked ? WpfStrings.TopLapRgbAuxLockedHint : null;
-            ToolTipService.SetShowOnDisabled(power, locked);
-        };
         power.Click += (_, _) => editor.SetPower(power.IsChecked == true);
         StackPanel header = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         header.Children.Add(new TextBlock { Text = title, Style = (Style)FindResource("CardTitle"), VerticalAlignment = VerticalAlignment.Center });
@@ -4627,11 +4617,6 @@ public partial class MainWindow : Window
     {
         // BuildLightingCards 内部会先清空，重复调用安全
         BuildLightingCards();
-    }
-
-    internal void RefreshKeyboardLightingSourceUi()
-    {
-        if (_lightingView != null) RebuildLightingCards();
     }
 
     private void WideDock_Click(object sender, RoutedEventArgs e)

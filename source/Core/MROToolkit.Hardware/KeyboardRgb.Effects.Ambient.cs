@@ -1,4 +1,4 @@
-using MROToolkit.Contracts;
+﻿using MROToolkit.Contracts;
 using MROToolkit.Hardware.KeyboardWelcome;
 using MROToolkit.Helpers;
 using System;
@@ -157,7 +157,7 @@ public partial class KeyboardRgb
 		bool initialized = false;
 		if (!capture.Ready)
 		{
-			if (!LegacyLightingGate.DisableLegacyKeyboardRendering) _stream?.SetFeature(new byte[512]);
+			_stream?.SetFeature(new byte[512]);
 			return;
 		}
 		int radius = Math.Clamp(AmbientBlur, 1, 8);
@@ -230,14 +230,14 @@ public partial class KeyboardRgb
 		}
 		if (spectrum == null)
 		{
-			if (!LegacyLightingGate.DisableLegacyKeyboardRendering) _stream?.SetFeature(new byte[512]);
+			_stream?.SetFeature(new byte[512]);
 			return;
 		}
 		using (spectrum)
 		{
 			if (!spectrum.IsActive)
 			{
-				if (!LegacyLightingGate.DisableLegacyKeyboardRendering) _stream?.SetFeature(new byte[512]);
+				_stream?.SetFeature(new byte[512]);
 				return;
 			}
 			double[] columns = Keymap.Select(item => GetKeyX(item)).Distinct().OrderBy(item => item).ToArray();

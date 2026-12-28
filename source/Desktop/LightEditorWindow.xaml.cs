@@ -6,29 +6,11 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using MROToolkit;
 using MROToolkit.Desktop.Services;
-
 using MROToolkit.Desktop.Resources;
 namespace MROToolkit.Desktop;
 
 public partial class LightEditorWindow : Window
 {
-    private async void TopLapRgb_Click(object sender, RoutedEventArgs e)
-    {
-        TopLapRgbButton.IsEnabled = false;
-        try
-        {
-            if (await TopLapRgbHostService.OpenFromKeyboardEditorAsync(this))
-            {
-                _powerOwner?.RefreshKeyboardLightingSourceUi();
-                Close();
-            }
-        }
-        finally
-        {
-            TopLapRgbButton.IsEnabled = true;
-        }
-    }
-
     private readonly string _topic;
     private OriginalStyleWindow? _powerOwner;
     private bool _powerEditPending;
@@ -76,11 +58,6 @@ public partial class LightEditorWindow : Window
     private readonly ComboBox _directionCombo = new();
     private bool _inline;
     private bool _pendingAutoApply;
-    private bool _topLapRgbLocked;
-
-    internal event Action<bool>? TopLapRgbLockChanged;
-    internal bool IsTopLapRgbLocked => _topLapRgbLocked;
-
     public LightEditorWindow(string topic, string title, (string Effect, string Name)[] effects, bool whiteBacklightOnly = false,
         Func<string, string, int, int, int, bool, Task<bool>>? applyIntent = null)
     {
@@ -90,7 +67,6 @@ public partial class LightEditorWindow : Window
         _colorPicker.ColorChanged += OnColorPickerChanged;
         ColorPickerHost.Children.Add(_colorPicker);
         bool keyboard = string.Equals(topic, LightingTopics.Keyboard, StringComparison.Ordinal);
-        TopLapRgbButton.Visibility = keyboard ? Visibility.Visible : Visibility.Collapsed;
         bool welcomeSupported = !keyboard || (!whiteBacklightOnly && WpfBackend.SupportsFirmwareWelcome);
         WelcomeAutoCheck.IsChecked = MROToolkit.AppConfig.Is("welcome_auto");
         WelcomeAutoCheck.IsEnabled = welcomeSupported;
@@ -375,13 +351,7 @@ public partial class LightEditorWindow : Window
             _closed = true;
             _applyTimer.Stop();
             _speedApplyTimer.Stop();
-            TopLapRgbHostService.StateChanged -= OnTopLapRgbHostStateChanged;
         };
-        if (string.Equals(_topic, LightingTopics.Logo, StringComparison.Ordinal))
-        {
-            TopLapRgbHostService.StateChanged += OnTopLapRgbHostStateChanged;
-            RefreshTopLapRgbLock();
-        }
         // 拖动中只改数字，松手才下发：轮播每次重启都从第一个颜色开始，拖动时不能反复重启。
         SpeedSlider.AddHandler(System.Windows.Controls.Primitives.Thumb.DragStartedEvent,
             new System.Windows.Controls.Primitives.DragStartedEventHandler((_, _) =>
@@ -407,7 +377,6 @@ public partial class LightEditorWindow : Window
             rootElement.VerticalAlignment = VerticalAlignment.Top;
         }
         TitleText.Visibility = Visibility.Collapsed;
-        TopLapRgbButton.Visibility = Visibility.Collapsed;
         HintText.Visibility = Visibility.Collapsed;
         PowerRow.Visibility = Visibility.Collapsed;
         EditorFooter.Visibility = Visibility.Collapsed;
@@ -476,10 +445,6 @@ public partial class LightEditorWindow : Window
 
     internal void SetPower(bool on)
     {
-        if (_topLapRgbLocked)
-        {
-            return;
-        }
         if (PowerOn != on)
         {
             PowerCheck.IsChecked = on;
@@ -487,49 +452,8 @@ public partial class LightEditorWindow : Window
         }
     }
 
-    private void OnTopLapRgbHostStateChanged()
-    {
-        if (!Dispatcher.CheckAccess())
-        {
-            Dispatcher.BeginInvoke(new Action(OnTopLapRgbHostStateChanged));
-            return;
-        }
-        RefreshTopLapRgbLock();
-    }
-
-    private void RefreshTopLapRgbLock()
-    {
-        bool locked = string.Equals(_topic, LightingTopics.Logo, StringComparison.Ordinal)
-            && TopLapRgbHostService.OwnsLogoLight;
-        if (_topLapRgbLocked == locked) return;
-        _topLapRgbLocked = locked;
-        EditorRows.IsEnabled = !locked;
-        PowerRow.IsEnabled = !locked;
-        EditorFooter.IsEnabled = !locked;
-        ToolTip = locked ? WpfStrings.TopLapRgbAuxLockedHint : null;
-        string? tip = locked ? WpfStrings.TopLapRgbAuxLockedHint : null;
-        EditorRows.ToolTip = tip;
-        PowerRow.ToolTip = tip;
-        EditorFooter.ToolTip = tip;
-        ToolTipService.SetShowOnDisabled(EditorRows, locked);
-        ToolTipService.SetShowOnDisabled(PowerRow, locked);
-        ToolTipService.SetShowOnDisabled(EditorFooter, locked);
-        if (locked)
-        {
-            _applyTimer.Stop();
-            _speedApplyTimer.Stop();
-            _pendingAutoApply = false;
-        }
-        else
-        {
-            UpdateEditorPowerUi();
-        }
-        TopLapRgbLockChanged?.Invoke(locked);
-    }
-
     private void ApplyPowerChange()
     {
-        if (_topLapRgbLocked) return;
         _applyTimer.Stop();
         _speedApplyTimer.Stop();
         _ = ApplyCoreAsync(fromAuto: true);
@@ -571,7 +495,7 @@ public partial class LightEditorWindow : Window
 
     private void ScheduleAutoApply()
     {
-        if (_closed || _topLapRgbLocked || _suppressAutoApply || (!IsLoaded && !_inline))
+        if (_closed || _suppressAutoApply || (!IsLoaded && !_inline))
         {
             return;
         }
@@ -582,7 +506,7 @@ public partial class LightEditorWindow : Window
     /// <summary>速度滑块专用防抖：拖动中不下发，松手后 550ms 再下发一次。</summary>
     private void ScheduleSpeedApply()
     {
-        if (_closed || _topLapRgbLocked || _suppressAutoApply || (!IsLoaded && !_inline))
+        if (_closed || _suppressAutoApply || (!IsLoaded && !_inline))
         {
             return;
         }
@@ -1102,11 +1026,6 @@ public partial class LightEditorWindow : Window
     {
         if (_closed)
         {
-            return false;
-        }
-        if (_topLapRgbLocked)
-        {
-            if (!fromAuto) StatusText.Text = WpfStrings.TopLapRgbAuxLockedHint;
             return false;
         }
         if (_applying)

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Threading.Tasks;
 using MROToolkit;
 using MROToolkit.Hardware;
@@ -791,11 +791,6 @@ internal static bool XingyaoSetKeyboardSleepTimeout(bool alwaysOn, out string de
     {
         try
         {
-            if (TopLapRgbHostService.IsKeyboardLightingTopLapRgbSelected)
-            {
-                Logger.WriteLine("[light-restore] 键盘灯效来源=TopLapRGB ⇒ 跳过 MRT HID 重放");
-                return false;
-            }
             // 开机重放要能真的发帧 ⇒ 用 EnsurePerKeyRgb（顺带补一次连接），不是只读的 Rgb 快照。
             KeyboardRgb? kb = EnsurePerKeyRgb();
             if (kb is not { IsConnected: true })
@@ -1274,7 +1269,6 @@ internal static bool XingyaoSetKeyboardSleepTimeout(bool alwaysOn, out string de
     {
         try
         {
-            if (TopLapRgbHostService.IsKeyboardLightingTopLapRgbSelected) return false;
             KeyboardRgb? kb = rgb;
             return kb != null && kb.ReconnectForResumeReplay();
         }

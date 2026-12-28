@@ -848,8 +848,7 @@ public partial class HidKeyboardWindow : Window
 
     private void ScheduleApply()
     {
-        if (_closed || _initializing || _syncDepth > 0
-            || TopLapRgbHostService.IsKeyboardLightingTopLapRgbSelected)
+        if (_closed || _initializing || _syncDepth > 0)
         {
             return;
         }
@@ -860,12 +859,6 @@ public partial class HidKeyboardWindow : Window
     private async Task ApplyChangesAsync()
     {
         if (_closed) return;
-        if (TopLapRgbHostService.IsKeyboardLightingTopLapRgbSelected)
-        {
-            Logger.WriteErrorIfChanged("hid-toplaprgb-editor-skip",
-                "[hid-fx] 键盘灯效来源=TopLapRGB ⇒ 跳过编辑器 HID 下发");
-            return;
-        }
         if (_applying)
         {
             _applyPending = true;

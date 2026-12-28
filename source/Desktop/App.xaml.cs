@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Globalization;
 using System.Threading;
@@ -376,17 +376,6 @@ public partial class App : Application
         // 后端控制组件的就绪分解：服务键在但载荷缺失时，写失败要给可执行的提示，而不是让人反复点。
         // 门控的本地通道证据：后端声明 Unknown 时，本地 HID/EC 通道可用即视为支持。
         MROToolkit.Desktop.Services.WpfBackend.AttachLocalChannelEvidence();
-        _ = System.Threading.Tasks.Task.Run(async () =>
-        {
-            try
-            {
-                await System.Threading.Tasks.Task.Delay(5000);
-            }
-            catch (Exception ex)
-            {
-                Logger.WriteLine("[toplaprgb] 启动分流异常：" + ex.GetType().Name + " " + ex.Message);
-            }
-        });
         MROToolkit.Mode.PerfModeRunner.RejectedDetailProvider = () =>
             MROToolkit.Desktop.Services.WpfBackend.GcuPayloadMissing
                 ? "未安装或缺少控制组件（载荷缺失），请重装控制组件后再试"

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Threading.Tasks;
 using MROToolkit;
 using MROToolkit.Contracts;
@@ -173,12 +173,6 @@ internal static class LightingStartupRestore
 
     internal static async Task RestoreKeyboardAsync(MechrevoHw hw)
     {
-        if (MROToolkit.Desktop.Services.TopLapRgbHostService.IsKeyboardLightingTopLapRgbSelected)
-        {
-            // TopLapRGB 接管键盘灯时由它负责恢复灯效，这里不再下发原生键盘电源/帧。
-            Logger.WriteLine("[light-restore] 键盘：TopLapRGB 接管中 ⇒ 跳过 MRT 原生键盘恢复");
-            return;
-        }
         if (KeyboardChannelPolicy.IsHidKeyboard(hw))
         {
             // 设备一就绪就重放，不再固定干等 5 秒：每 200ms 试一次连接，最多 5 秒兜底。
@@ -195,11 +189,6 @@ internal static class LightingStartupRestore
         {
             // EC 单区只需等灯控初始化。
             await Task.Delay(3000).ConfigureAwait(false);
-        }
-        if (MROToolkit.Desktop.Services.TopLapRgbHostService.IsKeyboardLightingTopLapRgbSelected)
-        {
-            Logger.WriteLine("[light-restore] 键盘：等待期间已切换到 TopLapRGB ⇒ 跳过原生键盘恢复");
-            return;
         }
         if (!LightingSettingsStore.TryLoad(KeyboardTopic, out LightChannelSettings saved))
         {
