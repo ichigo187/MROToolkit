@@ -20,8 +20,7 @@
             <TextBlock Text="{x:Static loc:WpfStrings.FeedbackWindow_Text_2}"
                        Style="{DynamicResource MutedText}" Margin="0,6,0,8" TextWrapping="Wrap" />
         </StackPanel>
-        <Border Grid.Row="1" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource CardBorderBrush}"
-                BorderThickness="1" CornerRadius="10" Padding="12">
+        <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0" Padding="12">
             <StackPanel>
                 <TextBlock x:Name="VersionText" FontWeight="SemiBold" />
                 <TextBlock x:Name="DeviceText" Style="{DynamicResource MutedText}" Margin="0,6,0,0" TextWrapping="Wrap" />

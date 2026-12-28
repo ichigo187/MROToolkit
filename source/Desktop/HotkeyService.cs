@@ -29,7 +29,7 @@ internal sealed class HotkeyService : IDisposable
         new(4, "mode_custom", WpfStrings.HotkeyActionCustom, ModControl | ModAlt, 0x34),
         new(5, "overlay", WpfStrings.HotkeyActionOverlay, ModControl | ModAlt, 0x4F),
         new(6, "settings", WpfStrings.HotkeyActionSettings, ModControl | ModAlt, 0x53),
-        new(7, "show_main", WpfStrings.HotkeyActionShowMain, ModControl | ModAlt, 0x4D),
+        new(7, "show_main", WpfStrings.HotkeyActionShowMain, ModControl | ModAlt, 0x44),
         new(ToggleFanBoostId, "fanboost", WpfStrings.HotkeyActionFanBoost, ModControl | ModShift, 'Q')
     };
 

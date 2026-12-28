@@ -32,6 +32,12 @@ internal sealed class BackendProbe : IDisposable
     // 刚下发成功的目标值：短期优先于硬件回读，避免状态刷新比写入先到而把开关弹回去。
     private readonly Dictionary<string, (bool Value, long At)> _quickOptimistic = new(StringComparer.OrdinalIgnoreCase);
     private const int QuickOptimisticMs = 2500;
+    private readonly object _fanBoostStateGate = new();
+    private bool? _fanBoostTarget;
+    internal long FanBoostRevision => Interlocked.Read(ref _fanBoostRevision);
+    private long _fanBoostRevision;
+    private CancellationTokenSource? _fanBoostRequest;
+    private readonly SemaphoreSlim _fanBoostQueue = new(1, 1);
 
     internal BackendProbe()
     {
@@ -819,6 +825,8 @@ internal sealed class BackendProbe : IDisposable
 
     internal async Task<bool> SwitchQuickAsync(string key, bool on)
     {
+        if (key.Equals("fanboost", StringComparison.OrdinalIgnoreCase) && _hw is { UsesBaolongda: true } hw)
+            return await SwitchBaolongdaBoostAsync(hw, on).ConfigureAwait(false);
         if (IsIp3Mold)
         {
             key = key.ToLowerInvariant();
@@ -852,6 +860,56 @@ internal sealed class BackendProbe : IDisposable
             }
         }
         return ok;
+    }
+
+    private async Task<bool> SwitchBaolongdaBoostAsync(MechrevoHw hw, bool on)
+    {
+        using var request = new CancellationTokenSource();
+        lock (_fanBoostStateGate)
+        {
+            Interlocked.Increment(ref _fanBoostRevision);
+            _fanBoostRequest?.Cancel();
+            _fanBoostRequest = request;
+            _fanBoostTarget = on;
+        }
+        await _fanBoostQueue.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (request.IsCancellationRequested || _disposed) return false;
+            bool ok = await Task.Run(() => hw.TrySetFanBoostViaBackend(on, out bool confirmed, request.Token)
+                && confirmed).ConfigureAwait(false);
+            if (request.IsCancellationRequested) return false;
+            if (ok && MechrevoHw.FanBoostActive == on)
+            {
+                try
+                {
+                    AppConfig.Set("fanboost_quick", on ? 1 : 0);
+                    AppConfig.Flush();
+                }
+                catch (Exception ex)
+                {
+                    Logger.WriteLine("[fan] 强冷记忆写入失败 · " + ex.Message);
+                }
+            }
+            return ok;
+        }
+        catch (Exception ex)
+        {
+            Logger.WriteError("[fan] 强冷操作失败 · " + ex.Message);
+            return false;
+        }
+        finally
+        {
+            lock (_fanBoostStateGate)
+            {
+                if (_fanBoostRequest == request)
+                {
+                    _fanBoostTarget = null;
+                    _fanBoostRequest = null;
+                }
+            }
+            _fanBoostQueue.Release();
+        }
     }
 
     private async Task<bool> SwitchQuickCoreAsync(string key, bool on)
@@ -1867,6 +1925,11 @@ internal sealed class BackendProbe : IDisposable
 
     internal bool QuickState(string key)
     {
+        // 强冷升速期间显示最新请求，结束后直接使用已确认状态，绕过通用定时缓存。
+        if (key.Equals("fanboost", StringComparison.OrdinalIgnoreCase) && _hw?.UsesBaolongda == true)
+        {
+            lock (_fanBoostStateGate) return _fanBoostTarget ?? MechrevoHw.FanBoostActive;
+        }
         if (_hw?.IsEmdoorEwmiMachine == true && key is ("fnkey" or "winkey" or "touchpad"))
             return _hw.QuickSwitches.TryGetValue(key, out bool emdoorState) && emdoorState;
         if (IsIp3Mold)
@@ -2039,7 +2102,6 @@ internal sealed class BackendProbe : IDisposable
         }
         if (string.Equals(key, "fanboost", StringComparison.OrdinalIgnoreCase))
         {
-            if (_hw.UsesBaolongda) return MechrevoHw.FanBoostActive;
             if (_hw.IsNucUmiFamily)
             {
                 // NUC/UMI 强冷状态来自 EC 0x751，由 TongfangEcQuickSwitches.Sync 回填。
@@ -2277,6 +2339,7 @@ internal sealed class BackendProbe : IDisposable
             return;
         }
         _disposed = true;
+        lock (_fanBoostStateGate) _fanBoostRequest?.Cancel();
         try
         {
             _hw?.Dispose();

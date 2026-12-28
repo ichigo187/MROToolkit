@@ -233,7 +233,7 @@ internal static class AdlPowerReader
 			}
 			int cpuTemperature = ReadPmLogValue(output.Sensors, CpuTemperature, 119);
 			int gpuPower = ReadPmLogValue(output.Sensors, GfxPower, 150);
-			int cpuPower = ReadPmLogValue(output.Sensors, CpuPower, 150);
+			int cpuPower = ReadPmLogValue(output.Sensors, CpuPower, 300);
 			if (requireApu && cpuTemperature == 0 && cpuPower == 0)
 				continue;
 			PmLogSensor activity = output.Sensors[GfxActivity];

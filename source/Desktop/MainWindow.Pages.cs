@@ -51,7 +51,7 @@ public partial class MainWindow
     private StackPanel ScreenFeaturesPanel = null!;
     private Border ScreenEffectCard = null!;
     private CheckBox ScreenEffectToggle = null!;
-    private WrapPanel ScreenEffectOptionsPanel = null!;
+    private Panel ScreenEffectOptionsPanel = null!;
     private StackPanel ScreenEffectEditorPanel = null!;
     private Button ScreenPageEventControl2 = null!;
     private StackPanel ScreenEffectSliderPanel = null!;

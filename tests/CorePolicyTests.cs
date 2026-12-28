@@ -11,6 +11,21 @@ namespace MROToolkit.Tests;
 
 public class CorePolicyTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FullSpeedRequiresTwoConsecutiveNearTargetSamplesOnBothFans(bool verified)
+    {
+        var response = new BaolongdaFanBoostResponse(6000, 2151, 2173, verified, requireFullSpeed: true);
+        Assert.False(response.Observe(true, 2481, 2507));
+        Assert.False(response.Observe(true, 4286, 4278));
+        Assert.False(response.Observe(true, 5800, 4300));
+        Assert.False(response.Observe(true, 5800, 5800));
+        Assert.False(response.Observe(false, 5800, 5800));
+        Assert.False(response.Observe(true, 5780, 5800));
+        Assert.True(response.Observe(true, 5800, 5790));
+    }
+
     [Fact]
     public void IccGammaRampReadsVcgtTable()
     {

@@ -1326,7 +1326,7 @@ public partial class CustomModeWindow : Window
             if (MROToolkit.Desktop.Services.WpfBackend.TccMinimum < 0
                 || MROToolkit.Desktop.Services.WpfBackend.TccMaximum <= MROToolkit.Desktop.Services.WpfBackend.TccMinimum)
             {
-                SetSliderRange(TccSlider, 75, 100);
+                SetSliderRange(TccSlider, 60, 100);
             }
         }
         bool nucDirectUi = (MROToolkit.Desktop.Services.WpfBackend.MachineIsNucUmiFamily)
@@ -1360,7 +1360,7 @@ public partial class CustomModeWindow : Window
             if (Pl1Slider.Maximum <= Pl1Slider.Minimum) SetSliderRange(Pl1Slider, 5, 200);
             if (Pl2Slider.Maximum <= Pl2Slider.Minimum) SetSliderRange(Pl2Slider, 5, 250);
             if (Pl4Slider.Maximum <= Pl4Slider.Minimum) SetSliderRange(Pl4Slider, 5, 250);
-            if (TccSlider.Maximum <= TccSlider.Minimum) SetSliderRange(TccSlider, 75, 100);
+            if (TccSlider.Maximum <= TccSlider.Minimum) SetSliderRange(TccSlider, 60, 100);
             if (GpuTgpSlider.Maximum <= GpuTgpSlider.Minimum) SetSliderRange(GpuTgpSlider, 60, 175);
             if (DbSlider.Maximum <= DbSlider.Minimum) SetSliderRange(DbSlider, 0, 30);
             if (FanDelaySlider.Maximum <= FanDelaySlider.Minimum) SetSliderRange(FanDelaySlider, 100, 127000);

@@ -192,6 +192,7 @@ internal sealed class ColorSelectionSurface : FrameworkElement
 {
     private static readonly BitmapSource Spectrum = CreateSpectrum();
     private readonly bool _brightnessOnly;
+    private readonly bool _horizontalBar;
     private double _hue;
     private double _saturation;
     private double _horizontal;
@@ -199,9 +200,10 @@ internal sealed class ColorSelectionSurface : FrameworkElement
 
     internal event Action<double, double>? Selected;
 
-    internal ColorSelectionSurface(bool brightnessOnly)
+    internal ColorSelectionSurface(bool brightnessOnly, bool horizontalBar = false)
     {
         _brightnessOnly = brightnessOnly;
+        _horizontalBar = horizontalBar;
         Focusable = true;
         Cursor = Cursors.Cross;
     }
@@ -210,7 +212,7 @@ internal sealed class ColorSelectionSurface : FrameworkElement
     {
         _hue = hue;
         _saturation = saturation;
-        _horizontal = hue / 360;
+        _horizontal = _horizontalBar ? value : hue / 360;
         _vertical = _brightnessOnly ? 1 - value : 1 - saturation;
         InvalidateVisual();
     }
@@ -219,6 +221,18 @@ internal sealed class ColorSelectionSurface : FrameworkElement
     {
         base.OnRender(drawing);
         Rect bounds = new(0, 0, ActualWidth, ActualHeight);
+        if (_horizontalBar)
+        {
+            drawing.DrawRectangle(Brushes.Transparent, null, bounds);
+            double width = Math.Max(0, ActualWidth - 16);
+            double center = ActualHeight / 2;
+            var gradient = new LinearGradientBrush(Colors.Black, FromHsv(_hue, _saturation, 1), 0);
+            drawing.DrawRoundedRectangle(gradient, new Pen(Brushes.Gray, 0.5), new Rect(2, center - 6, width + 12, 12), 6, 6);
+            var point = new Point(8 + _horizontal * width, center);
+            drawing.DrawEllipse(Brushes.White, new Pen(Brushes.Gray, 1), point, 8, 8);
+            drawing.DrawEllipse(new SolidColorBrush(FromHsv(_hue, _saturation, _horizontal)), null, point, 5, 5);
+            return;
+        }
         if (_brightnessOnly)
         {
             LinearGradientBrush gradient = new(FromHsv(_hue, _saturation, 1), Colors.Black, new Point(0, 0), new Point(0, 1));
@@ -229,11 +243,14 @@ internal sealed class ColorSelectionSurface : FrameworkElement
         }
         else
         {
+            drawing.PushClip(new RectangleGeometry(bounds, 4, 4));
             drawing.DrawImage(Spectrum, bounds);
-            Point marker = new(Math.Clamp(_horizontal * ActualWidth, 3, Math.Max(3, ActualWidth - 3)),
-                Math.Clamp(_vertical * ActualHeight, 3, Math.Max(3, ActualHeight - 3)));
-            drawing.DrawEllipse(null, new Pen(Brushes.Black, 3), marker, 3, 3);
-            drawing.DrawEllipse(null, new Pen(Brushes.White, 1), marker, 3, 3);
+            drawing.Pop();
+            Point marker = new(Math.Clamp(_horizontal * ActualWidth, 8, Math.Max(8, ActualWidth - 8)),
+                Math.Clamp(_vertical * ActualHeight, 8, Math.Max(8, ActualHeight - 8)));
+            drawing.DrawEllipse(new SolidColorBrush(FromHsv(_hue, _saturation, 1)), new Pen(Brushes.Black, 3), marker, 6, 6);
+            drawing.DrawEllipse(null, new Pen(Brushes.White, 2), marker, 6, 6);
+            return;
         }
         drawing.DrawRectangle(null, new Pen(Brushes.Gray, 1), bounds);
     }
@@ -287,7 +304,8 @@ internal sealed class ColorSelectionSurface : FrameworkElement
 
     private void SelectAt(Point point)
     {
-        _horizontal = Math.Clamp(point.X / Math.Max(1, ActualWidth), 0, 1);
+        double inset = _horizontalBar ? 8 : 0;
+        _horizontal = Math.Clamp((point.X - inset) / Math.Max(1, ActualWidth - 2 * inset), 0, 1);
         _vertical = Math.Clamp(point.Y / Math.Max(1, ActualHeight), 0, 1);
         Selected?.Invoke(_horizontal, _vertical);
     }

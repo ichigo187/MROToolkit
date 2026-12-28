@@ -16,6 +16,29 @@
         UseLayoutRounding="True"
         Icon="{DynamicResource AppIcon}">
     <Window.Resources>
+        <Style x:Key="ColorPickerButton" TargetType="Button">
+            <Setter Property="Width" Value="32" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="Margin" Value="0,0,8,0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="ToolTip" Value="{x:Static loc:WpfStrings.SettingsWindow_Content_20}" />
+            <Setter Property="AutomationProperties.Name" Value="{x:Static loc:WpfStrings.SettingsWindow_Content_20}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="Transparent" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="5" Padding="3">
+                            <Border Background="{TemplateBinding Background}" CornerRadius="4" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" /></Trigger>
+                <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" /></Trigger>
+                <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4" /></Trigger>
+            </Style.Triggers>
+        </Style>
         <Style TargetType="ComboBoxItem">
             <Setter Property="Padding" Value="8,6" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
@@ -93,11 +116,7 @@
             <Setter Property="FontSize" Value="11" />
         </Style>
 <!-- 复用主窗口的 RoundCombo / HeaderSwitch 样式 -->
-        <Style x:Key="Card" TargetType="Border">
-            <Setter Property="Background" Value="{DynamicResource CardBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="10" />
+        <Style x:Key="Card" TargetType="Border" BasedOn="{StaticResource Card}">
             <Setter Property="Padding" Value="12" />
             <Setter Property="Margin" Value="0,0,0,8" />
         </Style>
@@ -112,25 +131,9 @@
             <Setter Property="Margin" Value="0,4,0,0" />
             <Setter Property="TextWrapping" Value="Wrap" />
         </Style>
-        <Style x:Key="FlatButton" TargetType="Button">
-            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
-            <Setter Property="Background" Value="{DynamicResource ControlBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
+        <Style x:Key="FlatButton" TargetType="Button" BasedOn="{StaticResource FlatButton}">
             <Setter Property="Padding" Value="12,6" />
             <Setter Property="Margin" Value="0,0,6,0" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Border>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
         </Style>
         <Style x:Key="SliderDefaultButton" TargetType="Button" BasedOn="{StaticResource FlatButton}">
             <Setter Property="Content" Value="{x:Static loc:WpfStrings.DefaultButton}" />
@@ -139,35 +142,9 @@
             <Setter Property="Margin" Value="8,0,0,0" />
             <Setter Property="MinWidth" Value="44" />
         </Style>
-        <Style x:Key="ChoiceButton" TargetType="ToggleButton">
-            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
-            <Setter Property="Background" Value="{DynamicResource ControlBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
+        <Style x:Key="ChoiceButton" TargetType="ToggleButton" BasedOn="{StaticResource SegmentButton}">
             <Setter Property="Padding" Value="12,6" />
             <Setter Property="Margin" Value="0,0,6,0" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ToggleButton">
-                        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ControlHoverBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#22FFFFFF" />
-                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
-                                <Setter TargetName="Bd" Property="BorderThickness" Value="2" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
         </Style>
         <Style x:Key="SettingsCategoryItem" TargetType="ListBoxItem">
             <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
@@ -185,7 +162,8 @@
                                         HorizontalAlignment="Left" Background="{DynamicResource AccentBrush}" Visibility="Collapsed" />
                                 <Grid Margin="{TemplateBinding Padding}">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="24" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                    <TextBlock Text="{TemplateBinding Tag}" FontFamily="Segoe MDL2 Assets" FontSize="14" VerticalAlignment="Center" />
+                                    <Path Data="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" Fill="{TemplateBinding Foreground}"
+                                          Width="15" Height="15" Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Center" />
                                     <ContentPresenter Grid.Column="1" VerticalAlignment="Center" />
                                 </Grid>
                                 <Ellipse x:Name="UpdateDot" Width="8" Height="8" Fill="#EF4444"
@@ -195,10 +173,10 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="CategoryBackground" Property="Background" Value="{DynamicResource ControlHoverBrush}" />
+                                <Setter TargetName="CategoryBackground" Property="Background" Value="{DynamicResource NavHoverBrush}" />
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="CategoryBackground" Property="Background" Value="{DynamicResource ControlBrush}" />
+                                <Setter TargetName="CategoryBackground" Property="Background" Value="{DynamicResource NavSelectionBrush}" />
                                 <Setter TargetName="SelectionIndicator" Property="Visibility" Value="Visible" />
                             </Trigger>
                             <Trigger Property="IsKeyboardFocusWithin" Value="True">
@@ -235,12 +213,12 @@
                          ScrollViewer.VerticalScrollBarVisibility="Auto"
                          AutomationProperties.Name="{x:Static loc:WpfStrings.InlineOverlayTitle_Text}"
                          SelectionChanged="SettingsNavigation_SelectionChanged">
-                    <ListBoxItem Content="{x:Static loc:WpfStrings.SettingsCategoryGeneral}" Tag="&#xE713;" />
-                    <ListBoxItem Content="{x:Static loc:WpfStrings.SettingsCategoryAppearance}" Tag="&#xE790;" />
-                    <ListBoxItem Content="{x:Static loc:WpfStrings.SettingsCategoryKeysTray}" Tag="&#xE765;" />
-                    <ListBoxItem Content="{x:Static loc:WpfStrings.SettingsCategorySensorsOverlay}" Tag="&#xE8A7;" />
-                    <ListBoxItem Content="{x:Static loc:WpfStrings.SettingsCategoryAdvanced}" Tag="&#xE90F;" />
-                    <ListBoxItem x:Name="UpdatesNavItem" Content="{x:Static loc:WpfStrings.SettingsCategoryUpdates}" Tag="&#xE895;" />
+                    <ListBoxItem Content="{x:Static loc:WpfStrings.SettingsCategoryGeneral}" Tag="{StaticResource SettingsNavigationIcon}" />
+                    <ListBoxItem Content="{x:Static loc:WpfStrings.SettingsCategoryAppearance}" Tag="{StaticResource SettingsAppearanceIcon}" />
+                    <ListBoxItem Content="{x:Static loc:WpfStrings.SettingsCategoryKeysTray}" Tag="{StaticResource SettingsKeysIcon}" />
+                    <ListBoxItem Content="{x:Static loc:WpfStrings.SettingsCategorySensorsOverlay}" Tag="{StaticResource OverlayWindowIcon}" />
+                    <ListBoxItem Content="{x:Static loc:WpfStrings.SettingsCategoryAdvanced}" Tag="{StaticResource SettingsAdvancedIcon}" />
+                    <ListBoxItem x:Name="UpdatesNavItem" Content="{x:Static loc:WpfStrings.SettingsCategoryUpdates}" Tag="{StaticResource SettingsUpdatesIcon}" />
                 </ListBox>
             </DockPanel>
         </Border>
@@ -300,7 +278,7 @@
                                     <ComboBoxItem x:Name="ControlModeEcItem" Content="{x:Static loc:WpfStrings.ControlModeTongfangEc}" Tag="TongfangEC" />
                                 </ComboBox>
                                 <TextBlock x:Name="ControlModeStatus" Style="{StaticResource Hint}" Margin="0,6,0,0" />
-                                <ProgressBar x:Name="ControlModeProgress" Width="180" Height="4" HorizontalAlignment="Left"
+                                <ProgressBar x:Name="ControlModeProgress" Style="{StaticResource LoadingBar}" HorizontalAlignment="Left"
                                              Margin="0,6,0,0" Foreground="{DynamicResource AccentBrush}" Visibility="Collapsed" />
                                 <!-- 导入 / 移除 GCU 只对同方模具开放；宝龙达不是同方模具，不显示这些选项。 -->
                                 <StackPanel x:Name="GcuPackagePanel" Orientation="Horizontal" Margin="0,10,0,0" Visibility="Collapsed">
@@ -380,16 +358,14 @@
                                 <Grid Margin="0,8,0,0">
                                     <TextBlock Text="{x:Static loc:WpfStrings.SettingsWindow_Text_33}" VerticalAlignment="Center" />
                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                        <Border x:Name="AccentSwatch" Width="34" Height="22" CornerRadius="5" Background="{DynamicResource AccentBrush}" Margin="0,0,8,0" />
-                                        <Button Content="{x:Static loc:WpfStrings.SettingsWindow_Content_20}" Style="{StaticResource FlatButton}" Click="PickAccent_Click" />
+                                        <Button Style="{StaticResource ColorPickerButton}" Background="{DynamicResource AccentBrush}" Click="PickAccent_Click" />
                                         <Button Content="{x:Static loc:WpfStrings.OriginalStyleWindow_Content_9}" Style="{StaticResource FlatButton}" Click="DefaultAccent_Click" Margin="0" />
                                     </StackPanel>
                                 </Grid>
                                 <Grid Margin="0,8,0,0">
                                     <TextBlock Text="{x:Static loc:WpfStrings.SettingsIconColor}" VerticalAlignment="Center" />
                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                        <Border x:Name="IconColorSwatch" Width="24" Height="20" CornerRadius="4" Background="{DynamicResource AccentBrush}" Margin="0,0,8,0" />
-                                        <Button x:Name="PickIconColorButton" Content="{x:Static loc:WpfStrings.SettingsWindow_Content_20}" Style="{StaticResource FlatButton}" Click="PickIconColor_Click" Margin="0,0,8,0" />
+                                        <Button x:Name="IconColorSwatch" Style="{StaticResource ColorPickerButton}" Background="{DynamicResource AccentBrush}" Click="PickIconColor_Click" />
                                         <ComboBox x:Name="IconColorModeCombo" Width="220" Style="{DynamicResource RoundCombo}" SelectionChanged="IconColorMode_Changed">
                                             <ComboBoxItem Content="{x:Static loc:WpfStrings.SettingsIconColorDefault}" Tag="default" />
                                             <ComboBoxItem Content="{x:Static loc:WpfStrings.SettingsIconColorFollowTheme}" Tag="accent" />
@@ -416,9 +392,9 @@
                                 <Grid Margin="0,8,0,0">
                                     <TextBlock Text="{x:Static loc:WpfStrings.SettingsWindow_Text_28}" VerticalAlignment="Center" />
                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                        <Slider x:Name="DockOpacitySlider" Width="150" Style="{DynamicResource RoundSlider}" Minimum="0" Maximum="100" Value="40"
+                                        <Slider x:Name="DockOpacitySlider" Width="150" Style="{DynamicResource RoundSlider}" Minimum="0" Maximum="100" Value="60"
                                                 VerticalAlignment="Center" ValueChanged="DockOpacity_Changed" />
-                                        <TextBlock x:Name="DockOpacityText" Text="40%" Width="40" TextAlignment="Right" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="DockOpacityText" Text="60%" Width="40" TextAlignment="Right" VerticalAlignment="Center" />
                                         <Button Style="{StaticResource SliderDefaultButton}" Tag="ui_dock_opacity"
                                                 Click="ResetAppearanceSlider_Click" />
                                     </StackPanel>
@@ -426,9 +402,9 @@
                                 <Grid Margin="0,6,0,0">
                                     <TextBlock Text="{x:Static loc:WpfStrings.SettingsWindow_Text_27}" VerticalAlignment="Center" />
                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                        <Slider x:Name="CardOpacitySlider" Width="150" Style="{DynamicResource RoundSlider}" Minimum="0" Maximum="100" Value="40"
+                                        <Slider x:Name="CardOpacitySlider" Width="150" Style="{DynamicResource RoundSlider}" Minimum="0" Maximum="100" Value="60"
                                                 VerticalAlignment="Center" ValueChanged="CardOpacity_Changed" />
-                                        <TextBlock x:Name="CardOpacityText" Text="40%" Width="40" TextAlignment="Right" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="CardOpacityText" Text="60%" Width="40" TextAlignment="Right" VerticalAlignment="Center" />
                                         <Button Style="{StaticResource SliderDefaultButton}" Tag="ui_card_opacity"
                                                 Click="ResetAppearanceSlider_Click" />
                                     </StackPanel>

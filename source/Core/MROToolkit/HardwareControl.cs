@@ -2458,7 +2458,8 @@ public static class HardwareControl
 		bool ip3Apu = Program.hw is { UsesIp3Wmi: true, DgpuGeneration: DgpuGenerationKind.NoDgpu }
 			&& CpuVendor.IsAmd;
 		AdlPowerReader.ApuTelemetry ip3Telemetry = default;
-		if (ip3Apu || (_preferIntegratedGpu && CpuVendor.IsAmd))
+		bool samplingApu = ip3Apu || (_preferIntegratedGpu && CpuVendor.IsAmd);
+		if (samplingApu)
 		{
 			TryStep(() => ip3Telemetry = AdlPowerReader.ReadApuTelemetry(requireApu: !ip3Apu),
 				"amd-apu-telemetry", countsAsHealthFailure: false);
@@ -2485,8 +2486,19 @@ public static class HardwareControl
 			}, "cpu-perfcounter-sample");
 		}
 		cpuPower = PreferLiveCpuPower(num, fallbackCpuPower, ResolveCpuPower(num, fallbackCpuPower));
-		if (ip3Apu)
-			cpuPower ??= ip3Telemetry.CpuPower;
+		if (!cpuPower.HasValue && CpuVendor.IsAmd)
+		{
+			// 独显活动时只使用驱动的 CPU 功耗项，避免将核显数据混入独显监控。
+			float? adlCpuPower = ip3Telemetry.CpuPower;
+			if (!samplingApu && Program.hw?.IsTongfangFamily == true)
+			{
+				TryStep(() => adlCpuPower = AdlPowerReader.ReadApuTelemetry(requireApu: true).CpuPower,
+					"amd-cpu-power", countsAsHealthFailure: false);
+			}
+			cpuPower = adlCpuPower;
+			Logger.WriteLineIfChanged("amd-cpu-power-fallback", adlCpuPower.HasValue
+				? "[cpu-power] CPU 功耗来源=AMD ADL" : "[cpu-power] LHM、Energy Meter 未提供 CPU 功耗，AMD ADL 无可用读数");
+		}
 		gpuPower = ResolveGpuPower(num2, gpuPowerViaNvml, nvidia.MaxPowerWatts);
 		gpuPower ??= ip3Telemetry.GpuPower;
 		// Intel iGPU（尤其星耀 PTL）：LHM 多数只给 D3D 负载；频率/功耗/温度缺失时

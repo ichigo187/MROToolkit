@@ -150,12 +150,16 @@ public static class NvapiVfCurve
 
     public static bool ApplyPoints(IReadOnlyList<NvapiVfPoint> requested, bool fullRange,
         out IReadOnlyList<NvapiVfPoint> applied, out string detail)
+        => ApplyPoints(requested, fullRange, out applied, out detail, coreOffsetCleared: false);
+
+    internal static bool ApplyPoints(IReadOnlyList<NvapiVfPoint> requested, bool fullRange,
+        out IReadOnlyList<NvapiVfPoint> applied, out string detail, bool coreOffsetCleared)
     {
         lock (Gate)
         {
             applied = Array.Empty<NvapiVfPoint>();
             detail = "";
-            if (GpuTuningConfig.CoreOcActive)
+            if (!coreOffsetCleared && GpuTuningConfig.CoreOcActive)
             {
                 detail = "显卡核心超频启用中，显卡电压曲线不可用";
                 return false;

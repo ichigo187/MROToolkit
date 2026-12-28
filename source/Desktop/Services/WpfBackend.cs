@@ -2194,6 +2194,12 @@ internal static bool XingyaoSetKeyboardSleepTimeout(bool alwaysOn, out string de
         MROToolkit.Gpu.GpuTuningConfig.SaveOffsets(coreMhz, memoryMhz, active);
     internal static void SaveGpuTuningCurveMemory(int memoryMhz) =>
         MROToolkit.Gpu.GpuTuningConfig.SaveCurveMemory(memoryMhz);
+    internal static async Task<(bool Ok, IReadOnlyList<MROToolkit.Gpu.NvapiVfPoint> Points, string Detail)> ApplyGpuSlotAsync(MROToolkit.Gpu.GpuVfCurveSlot slot)
+    {
+        if (!EnsurePerfModeService() || MROToolkit.Mode.PerfModeService.Instance is not { } perf)
+            return (false, slot.Points, "显卡调节服务未就绪");
+        return await Task.Run(() => perf.ApplyGpuSlotAsync(slot)).ConfigureAwait(false);
+    }
     internal static async Task<bool> ApplyGpuTuningOffsetsAsync(bool on, int coreMhz, int memoryMhz)
     {
         if (!EnsurePerfModeService() || MROToolkit.Mode.PerfModeService.Instance is not { } perf)

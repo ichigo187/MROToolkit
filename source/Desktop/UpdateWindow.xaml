@@ -35,10 +35,9 @@
                           SelectionChanged="UpdateChannel_SelectionChanged" />
             </StackPanel>
         </Grid>
-        <Border Grid.Row="2" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource CardBorderBrush}"
-                BorderThickness="1" CornerRadius="10" Padding="10">
+        <Border Grid.Row="2" Style="{StaticResource Card}" Margin="0" Padding="10">
             <Grid>
-                <ProgressBar x:Name="CheckProgress" Width="180" Height="4" HorizontalAlignment="Center"
+                <ProgressBar x:Name="CheckProgress" Style="{StaticResource LoadingBar}" HorizontalAlignment="Center"
                              VerticalAlignment="Center" Foreground="{DynamicResource AccentBrush}" IsIndeterminate="True" />
                 <TextBox x:Name="NotesText" IsReadOnly="True" TextWrapping="Wrap" Background="Transparent"
                          BorderThickness="0" Foreground="{DynamicResource TextBrush}" FontSize="12"

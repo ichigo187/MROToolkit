@@ -1,4 +1,4 @@
-﻿<Window xmlns:loc="clr-namespace:MROToolkit.Desktop.Resources" x:Class="MROToolkit.Desktop.OriginalStyleWindow"
+<Window xmlns:loc="clr-namespace:MROToolkit.Desktop.Resources" x:Class="MROToolkit.Desktop.OriginalStyleWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
@@ -26,8 +26,8 @@
     <Window.Resources>
         <Thickness x:Key="SectionButtonRowMargin">0,5,0,0</Thickness>
         <Style x:Key="MiniSectionCard" TargetType="Border" BasedOn="{StaticResource Card}">
+            <Setter Property="CornerRadius" Value="14" />
             <Setter Property="Margin" Value="0,0,0,8" />
-            <Setter Property="CornerRadius" Value="10" />
             <Setter Property="Padding" Value="9,8" />
         </Style>
         <Style x:Key="SectionHeader" TargetType="TextBlock">
@@ -50,38 +50,11 @@
             <Setter Property="FontSize" Value="14" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
         </Style>
-        <Style x:Key="Tile" TargetType="ToggleButton">
+        <Style x:Key="Tile" TargetType="ToggleButton" BasedOn="{StaticResource SegmentButton}">
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
-            <Setter Property="Background" Value="{DynamicResource ControlBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Margin" Value="0,0,3,0" />
             <Setter Property="Padding" Value="2,2" />
             <Setter Property="Height" Value="44" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ToggleButton">
-                        <Border x:Name="Bd" Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="7" Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ControlHoverBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
-                                <Setter TargetName="Bd" Property="BorderThickness" Value="2" />
-                                <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
         </Style>
         <Style x:Key="RowSwitch" TargetType="CheckBox" BasedOn="{StaticResource CompactToggleSwitch}">
             <Setter Property="FontSize" Value="12" />
@@ -97,42 +70,11 @@
             </Trigger>
         </Style.Triggers>
 </Style>
-        <Style x:Key="ModeSegment" TargetType="ToggleButton">
-            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
-            <Setter Property="Background" Value="{DynamicResource ControlBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
+        <Style x:Key="ModeSegment" TargetType="ToggleButton" BasedOn="{StaticResource SegmentButton}">
             <Setter Property="Padding" Value="10,8" />
             <Setter Property="Height" Value="38" />
             <Setter Property="Margin" Value="0,0,5,0" />
-            <Setter Property="Cursor" Value="Hand" />
             <Setter Property="FontSize" Value="14" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ToggleButton">
-                        <Border x:Name="Bd" Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="9" Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <MultiTrigger>
-                                <MultiTrigger.Conditions>
-                                    <Condition Property="IsMouseOver" Value="True" />
-                                    <Condition Property="IsChecked" Value="False" />
-                                </MultiTrigger.Conditions>
-                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ControlHoverBrush}" />
-                            </MultiTrigger>
-                            <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Bd" Property="BorderThickness" Value="3" />
-                                <Setter Property="FontWeight" Value="Bold" />
-                                <Setter Property="FontFamily" Value="{DynamicResource AppFontBoldFamily}" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
         </Style>
 
         <Style x:Key="PerformanceModeSegment" TargetType="ToggleButton" BasedOn="{StaticResource ModeSegment}">
@@ -384,16 +326,18 @@
                     <TextBlock x:Name="BackendStatus" Text="{x:Static loc:WpfStrings.BackendStatus_Text}" Foreground="#9BA6B5" FontSize="12" FontWeight="SemiBold" Cursor="Hand" MouseLeftButtonUp="BackendStatus_MouseLeftButtonUp" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button x:Name="GeekTuningButton" Content="{x:Static loc:WpfStrings.TitleText_Text}" Style="{StaticResource GhostButton}" FontSize="10" Padding="8,4" Click="GeekTuningButton_Click" Margin="0,0,6,0" />
-                    <Button x:Name="WideButton" Content="{x:Static loc:WpfStrings.WideButton_Content}" Style="{StaticResource GhostButton}" FontSize="10" Padding="8,4" Click="WideButton_Click" Margin="0,0,6,0" />
-                    <Button x:Name="ThemeButton" Content="{x:Static loc:WpfStrings.ThemeButton_Content}" Style="{StaticResource GhostButton}" FontSize="10" Padding="8,4" Click="ThemeButton_Click" Margin="0,0,6,0" />
+                    <Button x:Name="GeekTuningButton" Content="{x:Static loc:WpfStrings.TitleText_Text}" Style="{StaticResource HeaderActionButton}" FontSize="10" Padding="8,4" Click="GeekTuningButton_Click" Margin="0,0,6,0" />
+                    <Button x:Name="WideButton" Content="{x:Static loc:WpfStrings.WideButton_Content}" Style="{StaticResource HeaderActionButton}" FontSize="10" Padding="8,4" Click="WideButton_Click" Margin="0,0,6,0" />
+                    <Button x:Name="ThemeButton" Content="{x:Static loc:WpfStrings.ThemeButton_Content}" Style="{StaticResource HeaderActionButton}" FontSize="10" Padding="8,4" Click="ThemeButton_Click" Margin="0,0,6,0" />
                     <CheckBox x:Name="BackgroundToggle" Content="{x:Static loc:WpfStrings.BackgroundToggle_Content}" Style="{StaticResource HeaderSwitch}" FontSize="10" Margin="0,0,0,0" VerticalAlignment="Center"
                               Checked="BackgroundToggle_Changed" Unchecked="BackgroundToggle_Changed" />
                 </StackPanel>
             </Grid>
 
-            <ScrollViewer x:Name="MainScroll" Grid.Row="3" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled"
+            <ScrollViewer x:Name="MainScroll" Grid.Row="3" Grid.RowSpan="2" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled"
                           PanningMode="VerticalOnly" CanContentScroll="False" Background="Transparent">
+                <DockPanel LastChildFill="True">
+                    <Border DockPanel.Dock="Bottom" Height="{Binding ActualHeight, ElementName=FloatingDock}" Margin="0,0,0,10" />
                 <WrapPanel x:Name="ContentPanel" Margin="12,0,12,8" HorizontalAlignment="Center" Orientation="Horizontal">
 
                     <!-- 性能模式 -->
@@ -405,13 +349,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Orientation="Horizontal">
-                                <Viewbox Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center">
-                                            <Canvas Width="16" Height="16">
-                                                <Path Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M1.7,10.2 A6.3,6.3 0 0 1 14.3,10.2" />
-                                                <Path Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M8,10.2 L10.9,6.4" />
-                                                <Ellipse Fill="{DynamicResource MutedBrush}" Width="2.4" Height="2.4" Canvas.Left="6.8" Canvas.Top="9" />
-                                            </Canvas>
-                                        </Viewbox>
+                                <Path Data="{StaticResource PerformanceModeCardIcon}" Fill="{DynamicResource MutedBrush}" Width="16" Height="16" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,8,0" />
                                 <TextBlock Text="{x:Static loc:WpfStrings.CustomModeWindow_Title}" Style="{StaticResource SectionHeader}" Margin="0" />
                             </StackPanel>
                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
@@ -458,7 +396,7 @@
                     <!-- 快捷开关 -->
                     <Border x:Name="QuickSection" Style="{StaticResource MiniSectionCard}">
                       <StackPanel>
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><TextBlock Text="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="16" Foreground="{DynamicResource MutedBrush}" Margin="0,0,8,0" VerticalAlignment="Center" /><TextBlock Text="{x:Static loc:WpfStrings.OriginalStyleWindow_Text_21}" Style="{StaticResource SectionHeader}" Margin="0" /></StackPanel>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Path Data="{StaticResource QuickTilesHeaderIcon}" Fill="{DynamicResource MutedBrush}" Width="16" Height="16" Stretch="Uniform" Margin="0,0,8,0" VerticalAlignment="Center" /><TextBlock Text="{x:Static loc:WpfStrings.OriginalStyleWindow_Text_21}" Style="{StaticResource SectionHeader}" Margin="0" /></StackPanel>
                         <local:AdaptivePanel x:Name="QuickTileGrid" Margin="{StaticResource SectionButtonRowMargin}" AllowDrop="True">
                             <ToggleButton x:Name="FanTile" Style="{StaticResource Tile}" Tag="fanboost" Click="QuickTile_Click" IsChecked="True">
                                 <StackPanel>
@@ -513,12 +451,7 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Viewbox Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center">
-                                    <Canvas Width="24" Height="24">
-                                        <Path Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.5" Fill="Transparent"
-                                              Data="M3,5 H21 V17 H3 Z M5,8 H9 M5,11 H9 M13.5,8 A3.5,3.5 0 1 0 13.5,15 A3.5,3.5 0 0 0 13.5,8 M7,17 V20 H17 V17" />
-                                    </Canvas>
-                                </Viewbox><TextBlock x:Name="GpuSectionHeader" Text="{x:Static loc:WpfStrings.OriginalStyleWindow_Text_15}" Style="{StaticResource SectionHeader}" Margin="0" /></StackPanel>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Path Data="{StaticResource GpuModeCardIcon}" Fill="{DynamicResource MutedBrush}" Width="16" Height="16" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,8,0" /><TextBlock x:Name="GpuSectionHeader" Text="{x:Static loc:WpfStrings.OriginalStyleWindow_Text_15}" Style="{StaticResource SectionHeader}" Margin="0" /></StackPanel>
                             <TextBlock x:Name="GpuStat" Grid.Column="1" Text="GPU —" Style="{StaticResource StatText}" />
                         </Grid>
                         <Grid x:Name="GpuModeRow" Margin="{StaticResource SectionButtonRowMargin}">
@@ -540,7 +473,7 @@
                     <Border x:Name="ScreenSection" Style="{StaticResource MiniSectionCard}">
                       <StackPanel>
                         <Grid>
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><TextBlock Text="&#xE7F8;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16" Foreground="{DynamicResource MutedBrush}" Margin="0,0,8,0" VerticalAlignment="Center" /><TextBlock Text="{x:Static loc:WpfStrings.NavScreen_Content}" Style="{StaticResource SectionHeader}" Margin="0" /></StackPanel>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Path Data="{StaticResource DisplayCardIcon}" Fill="{DynamicResource MutedBrush}" Width="16" Height="16" Stretch="Uniform" Margin="0,0,8,0" VerticalAlignment="Center" /><TextBlock Text="{x:Static loc:WpfStrings.NavScreen_Content}" Style="{StaticResource SectionHeader}" Margin="0" /></StackPanel>
                             <CheckBox x:Name="AutoRefreshSwitch" Content="{x:Static loc:WpfStrings.AutoRefreshSwitch_Content}" Style="{StaticResource HeaderSwitch}" HorizontalAlignment="Right" Click="AutoRefresh_Click" />
                         </Grid>
                         <local:AdaptivePanel x:Name="RefreshRatePanel" Margin="{StaticResource SectionButtonRowMargin}" />
@@ -754,7 +687,7 @@
                     <Border x:Name="LightingSection" Style="{StaticResource MiniSectionCard}">
                       <StackPanel>
                         <Grid x:Name="LightingHeader" Cursor="Hand" MouseLeftButtonUp="LightingHeader_MouseLeftButtonUp">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><TextBlock x:Name="LightingArrow" Text="▾" FontSize="11" Foreground="{DynamicResource MutedBrush}" Margin="0,0,4,0" VerticalAlignment="Center" /><TextBlock Text="&#xE706;" FontFamily="Segoe MDL2 Assets" FontSize="16" Foreground="{DynamicResource MutedBrush}" Margin="0,0,8,0" VerticalAlignment="Center" /><TextBlock Text="{x:Static loc:WpfStrings.TitleText_Text_2}" Style="{StaticResource SectionHeader}" Margin="0" /></StackPanel>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><TextBlock x:Name="LightingArrow" Text="▾" FontSize="11" Foreground="{DynamicResource MutedBrush}" Margin="0,0,4,0" VerticalAlignment="Center" /><Path Data="{StaticResource LightingNavigationIcon}" Fill="{DynamicResource MutedBrush}" Width="16" Height="16" Stretch="Uniform" Margin="0,0,8,0" VerticalAlignment="Center" /><TextBlock Text="{x:Static loc:WpfStrings.TitleText_Text_2}" Style="{StaticResource SectionHeader}" Margin="0" /></StackPanel>
                             <StackPanel x:Name="LightIdleControls" Orientation="Horizontal" HorizontalAlignment="Right">
                                 <TextBlock Text="{x:Static loc:WpfStrings.OriginalStyleWindow_Text_6}" Style="{StaticResource StatText}" Margin="0,0,8,0" />
                                 <ComboBox x:Name="LightIdleCombo" Width="96" Style="{StaticResource RoundCombo}" SelectionChanged="LightIdleCombo_SelectionChanged">
@@ -863,6 +796,7 @@
                     </Border>
 
                 </WrapPanel>
+                </DockPanel>
             </ScrollViewer>
             <ScrollBar x:Name="MainScrollBar" Grid.Row="3" Orientation="Vertical"
                        Style="{StaticResource OverlayScrollBar}" Width="8"
@@ -872,8 +806,15 @@
                        LostMouseCapture="MainScrollBar_InteractionChanged"
                        ValueChanged="MainScrollBar_ValueChanged" />
 
-            <!-- 底部 dock：模仿原版悬浮底栏 -->
-            <Border Grid.Row="4" Margin="8,0,8,8" Background="{DynamicResource DockBrush}" CornerRadius="8" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" Padding="8,6">
+            <!-- 页面从底栏下方滚过，末尾按底栏实际高度留白。 -->
+            <Grid x:Name="FloatingDock" Grid.Row="4" Margin="12,0,12,10" Panel.ZIndex="1">
+                <Border Background="{DynamicResource DockBrush}" CornerRadius="20" IsHitTestVisible="False">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="10" ShadowDepth="2" Direction="270" Opacity="0.22" />
+                    </Border.Effect>
+                </Border>
+                <Border Background="Transparent" BorderBrush="{DynamicResource CardStrokeBrush}" BorderThickness="1"
+                        CornerRadius="20" Padding="9,6">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
@@ -885,18 +826,14 @@
                     <UniformGrid Grid.Column="1" Columns="5" VerticalAlignment="Center">
                         <Button x:Name="DockOverlayButton" Style="{StaticResource DockButton}" Click="DockButton_Click" Tag="悬浮窗">
                             <StackPanel>
-                                <Rectangle Width="15" Height="15" HorizontalAlignment="Center" Fill="{DynamicResource MutedBrush}">
-                        <Rectangle.OpacityMask><ImageBrush ImageSource="Assets/Icons/ui-overlay.png" /></Rectangle.OpacityMask>
-                    </Rectangle>
+                                <Path Data="{StaticResource OverlayWindowIcon}" Fill="{DynamicResource MutedBrush}" Width="15" Height="15" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0" />
                                 <TextBlock Text="{x:Static loc:WpfStrings.MainWindow_Text_4}" FontSize="10" HorizontalAlignment="Center" Margin="0,2,0,0" />
                             </StackPanel>
                         </Button>
                         <Grid>
                         <Button Style="{StaticResource DockButton}" Click="DockButton_Click" Tag="设置">
                             <StackPanel>
-                                <Rectangle Width="15" Height="15" HorizontalAlignment="Center" Fill="{DynamicResource MutedBrush}">
-                        <Rectangle.OpacityMask><ImageBrush ImageSource="Assets/Icons/ui-settings.png" /></Rectangle.OpacityMask>
-                    </Rectangle>
+                                <Path Data="{StaticResource SettingsNavigationIcon}" Fill="{DynamicResource MutedBrush}" Width="15" Height="15" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0" />
                                 <TextBlock Text="{x:Static loc:WpfStrings.InlineOverlayTitle_Text}" FontSize="10" HorizontalAlignment="Center" Margin="0,2,0,0" />
                             </StackPanel>
                         </Button>
@@ -904,31 +841,26 @@
                         </Grid>
                         <Button Style="{StaticResource DockButton}" Click="DockButton_Click" Tag="赞助">
                             <StackPanel>
-                                <Rectangle Width="15" Height="15" HorizontalAlignment="Center" Fill="{DynamicResource MutedBrush}">
-                        <Rectangle.OpacityMask><ImageBrush ImageSource="Assets/Icons/ui-donate.png" /></Rectangle.OpacityMask>
-                    </Rectangle>
+                                <Path Data="{StaticResource SponsorNavigationIcon}" Fill="#FF363B" Width="15" Height="15" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0" />
                                 <TextBlock Text="{x:Static loc:WpfStrings.MainWindow_Text_3}" FontSize="10" HorizontalAlignment="Center" Margin="0,2,0,0" />
                             </StackPanel>
                         </Button>
                         <Button Style="{StaticResource DockButton}" Click="DockButton_Click" Tag="诊断">
                             <StackPanel>
-                                <Rectangle Width="15" Height="15" HorizontalAlignment="Center" Fill="{DynamicResource MutedBrush}">
-                        <Rectangle.OpacityMask><ImageBrush ImageSource="Assets/Icons/ui-diag.png" /></Rectangle.OpacityMask>
-                    </Rectangle>
+                                <Path Data="{StaticResource DiagnosticsNavigationIcon}" Fill="{DynamicResource MutedBrush}" Width="15" Height="15" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0" />
                                 <TextBlock Text="{x:Static loc:WpfStrings.MainWindow_Text_2}" FontSize="10" HorizontalAlignment="Center" Margin="0,2,0,0" />
                             </StackPanel>
                         </Button>
                         <Button Style="{StaticResource DockButton}" Click="DockButton_Click" Tag="退出">
                             <StackPanel>
-                                <Rectangle Width="15" Height="15" HorizontalAlignment="Center" Fill="{DynamicResource MutedBrush}">
-                        <Rectangle.OpacityMask><ImageBrush ImageSource="Assets/Icons/ui-quit.png" /></Rectangle.OpacityMask>
-                    </Rectangle>
+                                <Path Data="{StaticResource ExitNavigationIcon}" Fill="{DynamicResource MutedBrush}" Width="15" Height="15" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0" />
                                 <TextBlock Text="{x:Static loc:WpfStrings.MainWindow_Text}" FontSize="10" HorizontalAlignment="Center" Margin="0,2,0,0" />
                             </StackPanel>
                         </Button>
                     </UniformGrid>
                 </Grid>
-            </Border>
+                </Border>
+            </Grid>
         </Grid>
     </Grid>
 </Window>

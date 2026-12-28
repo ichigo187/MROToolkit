@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Net.NetworkInformation;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
@@ -71,7 +72,26 @@ internal sealed class HomeSensorTrendSampler : IDisposable
     private long _diskWriteRetryAt;
     private readonly Action<string>? _reportError;
     private readonly Dictionary<string, long> _lastErrorTicks = new();
-    private readonly Dictionary<string, (long Received, long Sent, long Tick)> _networkBaselines = new(StringComparer.Ordinal);
+    private Dictionary<ulong, (ulong Received, ulong Sent)> _networkBaselines = new();
+    private long _lastNetworkTick;
+
+    // Windows MIB_IF_ROW2，保留接口标识、连接状态与两个 64 位字节计数器。
+    [StructLayout(LayoutKind.Explicit, Size = 1352)]
+    private struct InterfaceRow
+    {
+        [FieldOffset(0)] internal ulong Luid;
+        [FieldOffset(1128)] internal NetworkInterfaceType Type;
+        [FieldOffset(1152)] internal byte Flags;
+        [FieldOffset(1156)] internal OperationalStatus Status;
+        [FieldOffset(1208)] internal ulong Received;
+        [FieldOffset(1280)] internal ulong Sent;
+    }
+
+    [DllImport("iphlpapi.dll")]
+    private static extern uint GetIfTable2(out IntPtr table);
+
+    [DllImport("iphlpapi.dll")]
+    private static extern void FreeMibTable(IntPtr table);
     private volatile bool _disposed;
 
     internal HomeSensorTrendSampler(Action<string>? reportError = null) => _reportError = reportError;
@@ -118,62 +138,57 @@ internal sealed class HomeSensorTrendSampler : IDisposable
         {
             if (_disposed) return default;
             cancellationToken.ThrowIfCancellationRequested();
-            long now = Environment.TickCount64;
-            if (resetBaseline) _networkBaselines.Clear();
-            HomeTrendRates next = default;
-            try
-            {
-                double receivedRate = 0;
-                double sentRate = 0;
-                bool hasRate = false;
-                HashSet<string> activeAdapters = new(StringComparer.Ordinal);
-                foreach (NetworkInterface adapter in NetworkInterface.GetAllNetworkInterfaces())
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (adapter.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel
-                        || adapter.OperationalStatus != OperationalStatus.Up) continue;
-                    activeAdapters.Add(adapter.Id);
-                    try
-                    {
-                        IPInterfaceStatistics statistics = adapter.GetIPStatistics();
-                        long received = statistics.BytesReceived;
-                        long sent = statistics.BytesSent;
-                        if (_networkBaselines.TryGetValue(adapter.Id, out var previous)
-                            && now > previous.Tick && now - previous.Tick <= 15000
-                            && received >= previous.Received && sent >= previous.Sent)
-                        {
-                            double seconds = (now - previous.Tick) / 1000.0;
-                            receivedRate += (received - previous.Received) / seconds;
-                            sentRate += (sent - previous.Sent) / seconds;
-                            hasRate = true;
-                        }
-                        _networkBaselines[adapter.Id] = (received, sent, now);
-                    }
-                    catch (Exception ex)
-                    {
-                        ReportFailure("network-adapter", ex);
-                    }
-                }
-                foreach (string id in _networkBaselines.Keys.Where(id => !activeAdapters.Contains(id)).ToArray())
-                    _networkBaselines.Remove(id);
-                if (hasRate || activeAdapters.Count == 0)
-                {
-                    next = next with
-                    {
-                        ReceiveBytesPerSecond = receivedRate,
-                        SendBytesPerSecond = sentRate
-                    };
-                }
-            }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception ex)
+            uint error = GetIfTable2(out IntPtr table);
+            if (error != 0)
             {
                 _networkBaselines.Clear();
-                ReportFailure("network", ex);
+                ReportFailure("network", new System.ComponentModel.Win32Exception((int)error));
+                return default;
             }
-
-            if (resetBaseline) return default;
-            return next;
+            try
+            {
+                long now = Stopwatch.GetTimestamp();
+                double seconds = Stopwatch.GetElapsedTime(_lastNetworkTick, now).TotalSeconds;
+                if (resetBaseline || seconds <= 0 || seconds > 15) _networkBaselines.Clear();
+                var next = new Dictionary<ulong, (ulong Received, ulong Sent)>();
+                bool hardware = false;
+                bool hasRate = false;
+                double received = 0;
+                double sent = 0;
+                int count = Marshal.ReadInt32(table);
+                // MIB_IF_TABLE2 的首行按 8 字节对齐。
+                IntPtr address = table + 8;
+                int stride = Marshal.SizeOf<InterfaceRow>();
+                for (int i = 0; i < count; i++, address += stride)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    InterfaceRow row = Marshal.PtrToStructure<InterfaceRow>(address);
+                    if (row.Status != OperationalStatus.Up || (row.Flags & 2) != 0
+                        || row.Type is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) continue;
+                    bool physical = (row.Flags & 1) != 0;
+                    if (hardware && !physical) continue;
+                    // 同一流量经过虚拟交换机和物理网卡时只计一次。
+                    if (physical && !hardware)
+                    {
+                        hardware = true;
+                        next.Clear();
+                        received = sent = 0;
+                        hasRate = false;
+                    }
+                    if (!next.TryAdd(row.Luid, (row.Received, row.Sent))) continue;
+                    if (!_networkBaselines.TryGetValue(row.Luid, out var previous)
+                        || row.Received < previous.Received || row.Sent < previous.Sent) continue;
+                    received += row.Received - previous.Received;
+                    sent += row.Sent - previous.Sent;
+                    hasRate = true;
+                }
+                _networkBaselines = next;
+                _lastNetworkTick = now;
+                if (resetBaseline || (!hasRate && next.Count > 0)) return default;
+                if (next.Count == 0) return new HomeTrendRates(0, 0, null, null);
+                return new HomeTrendRates(received / seconds, sent / seconds, null, null);
+            }
+            finally { FreeMibTable(table); }
         }
     }
 
@@ -262,10 +277,10 @@ internal sealed class HomeSensorTrendCard : Border
         _chart.Push(first >= 0 ? first : null, second >= 0 ? second : null);
     }
 
-    internal void UpdatePairRate(double? first, double? second, string firstLabel = "↓", string secondLabel = "↑")
+    internal void UpdatePairRate(double? first, double? second, string firstLabel = "↓", string secondLabel = "↑", string totalLabel = "")
     {
         _value.Text = first.HasValue || second.HasValue
-            ? HomeSensorTrendSampler.FormatRate((first ?? 0) + (second ?? 0)) : "—";
+            ? totalLabel + HomeSensorTrendSampler.FormatRate((first ?? 0) + (second ?? 0)) : "—";
         _detail.Text = firstLabel + " " + HomeSensorTrendSampler.FormatRate(first)
             + "  " + secondLabel + " " + HomeSensorTrendSampler.FormatRate(second);
         _chart.Push(first, second);

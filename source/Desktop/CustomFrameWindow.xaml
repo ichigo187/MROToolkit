@@ -84,8 +84,7 @@
             <Button x:Name="ClearButton" Content="清空" Style="{StaticResource MiniButton}" Margin="0"
                     Click="Clear_Click" />
         </StackPanel>
-        <Border Grid.Row="2" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource CardBorderBrush}"
-                BorderThickness="1" CornerRadius="10" Padding="8" HorizontalAlignment="Center">
+        <Border Grid.Row="2" Style="{StaticResource Card}" Margin="0" Padding="8" HorizontalAlignment="Center">
             <Canvas x:Name="KeyboardCanvas" Width="640" Height="230" Background="Transparent" />
         </Border>
         <Grid Grid.Row="3" Margin="0,14,0,0">

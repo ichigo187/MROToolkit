@@ -61,10 +61,10 @@ MRT supports select Uniwill, Baolongda, IP3, and Xingyao models. Available featu
 Use Windows 10 or 11 x64 and the .NET 10 SDK. Run the following command from the repository root.
 
 ~~~powershell
-dotnet build tools/dev/wpf-p0/WpfP0.csproj -c Release
+dotnet publish source/Desktop/MROToolkit.csproj -c Release -o local-only/build/publish
 ~~~
 
-The executable is at `tools/dev/wpf-p0/bin/Release/net10.0-windows10.0.19041.0/MROToolkit.exe`. Windows CI builds the project and checks layer boundaries for pushes and pull requests targeting `main` or `dev`.
+The executable is at `local-only/build/publish/MROToolkit.exe`. Windows CI builds the solution, checks layer boundaries and runs tests for pushes and pull requests targeting `main` or `dev`. See [installer inputs](installer-src/README.md).
 
 ## Report an issue
 

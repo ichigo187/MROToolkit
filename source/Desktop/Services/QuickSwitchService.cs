@@ -322,11 +322,6 @@ internal sealed class QuickSwitchService : IQuickSwitchService
             // GCU-OSD 是 GCU 自己的 OSD，不是 MRT OSD。
             return probe.QuickState("gcuosd");
         }
-        // 宝龙达强冷状态在 MechrevoHw.FanBoostActive（当前设备通道），probe.QuickState 读的是 GCU 字段。
-        if (IsBaolongdaFanBoost(key))
-        {
-            return MechrevoHw.FanBoostActive;
-        }
         return probe.QuickState(key);
     }
 
@@ -384,20 +379,7 @@ internal sealed class QuickSwitchService : IQuickSwitchService
             bool ok;
             if (IsBaolongdaFanBoost(key))
             {
-                MechrevoHw? hw = _backend.Hw;
-                if (hw == null)
-                {
-                    return ServiceResult.Fail(WpfStrings.QuickBackendOffline);
-                }
-                (bool handled, bool confirmed) = await Task.Run(() =>
-                {
-                    bool h = hw.TrySetFanBoostViaBackend(on, out bool c);
-                    return (h, c);
-                }).ConfigureAwait(false);
-                if (!handled)
-                {
-                    return ServiceResult.Fail(WpfStrings.QuickFanBoostBackendUnavailable);
-                }
+                bool confirmed = await probe.SwitchQuickAsync(key, on).ConfigureAwait(false);
                 return confirmed
                     ? ServiceResult.Success(on ? WpfStrings.QuickFanBoostOnConfirmed : WpfStrings.QuickFanBoostOffConfirmed)
                     : ServiceResult.Fail(on ? WpfStrings.QuickFanBoostOnUnconfirmed : WpfStrings.QuickFanBoostOffUnconfirmed);

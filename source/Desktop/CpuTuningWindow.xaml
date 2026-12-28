@@ -114,7 +114,18 @@
                             <Grid>
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <TextBlock Text="{x:Static loc:WpfStrings.GpuVfSlotLabel}" VerticalAlignment="Center" Margin="0,0,12,0" TextWrapping="Wrap" />
-                                <Button x:Name="GpuVfSlotApplyButton" Grid.Column="1" Margin="0,0,8,0" Style="{StaticResource FlatButton}" Click="GpuVfSlotApply_Click" />
+                                <Button x:Name="GpuVfSlotApplyButton" Grid.Column="1" Margin="0,0,8,0" Click="GpuVfSlotApply_Click">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource FlatButton}">
+                                            <Style.Triggers>
+                                                <Trigger Property="IsEnabled" Value="True">
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                                    <Setter Property="Background" Value="{DynamicResource SegmentCheckedBackgroundBrush}" />
+                                                </Trigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
                                 <Button x:Name="GpuVfSlotRenameButton" Grid.Column="2" Margin="0,0,8,0" Style="{StaticResource FlatButton}" Click="GpuVfSlotRename_Click" />
                                 <ComboBox x:Name="GpuVfSlotCombo" Grid.Column="3" Width="150" Style="{StaticResource RoundCombo}" SelectionChanged="GpuVfSlot_Changed" />
                                 <Button x:Name="GpuVfSlotAddButton" Grid.Column="4" Margin="8,0,0,0" Style="{StaticResource FlatButton}" Click="GpuVfSlotAdd_Click" />

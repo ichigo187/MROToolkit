@@ -146,48 +146,10 @@ internal sealed class PerformanceService : IPerformanceService
         }
     }
 
-    public bool FanBoostOn
-    {
-        get
-        {
-            if (_backend.IsBaolongda)
-            {
-                return MechrevoHw.FanBoostActive;
-            }
-            return _backend.Probe?.QuickState("fanboost") == true;
-        }
-    }
+    public bool FanBoostOn => _backend.Probe?.QuickState("fanboost") == true;
 
     public async Task<ServiceResult> SetFanBoostAsync(bool on)
     {
-        if (_backend.IsBaolongda)
-        {
-            MechrevoHw? hw = _backend.Hw;
-            if (hw == null)
-            {
-                return ServiceResult.Fail(WpfStrings.OriginalStyleWindow_xaml_Text_51);
-            }
-            try
-            {
-                (bool handled, bool confirmed) = await Task.Run(() =>
-                {
-                    bool result = hw.TrySetFanBoostViaBackend(on, out bool verified);
-                    return (result, verified);
-                }).ConfigureAwait(false);
-                if (!handled)
-                {
-                    return ServiceResult.Fail(WpfStrings.QuickFanBoostBackendUnavailable);
-                }
-                return confirmed
-                    ? ServiceResult.Success(on ? WpfStrings.QuickFanBoostOnConfirmed : WpfStrings.QuickFanBoostOffConfirmed)
-                    : ServiceResult.Fail(on ? WpfStrings.QuickFanBoostOnUnconfirmed : WpfStrings.QuickFanBoostOffUnconfirmed);
-            }
-            catch (Exception ex)
-            {
-                return ServiceResult.Fail(WpfStrings.FanBoostExceptionPrefix + ex.GetType().Name);
-            }
-        }
-
         BackendProbe? probe = _backend.Probe;
         if (probe == null)
         {
@@ -196,6 +158,10 @@ internal sealed class PerformanceService : IPerformanceService
         try
         {
             bool ok = await probe.SwitchQuickAsync("fanboost", on).ConfigureAwait(false);
+            if (_backend.IsBaolongda)
+                return ok
+                    ? ServiceResult.Success(on ? WpfStrings.QuickFanBoostOnConfirmed : WpfStrings.QuickFanBoostOffConfirmed)
+                    : ServiceResult.Fail(on ? WpfStrings.QuickFanBoostOnUnconfirmed : WpfStrings.QuickFanBoostOffUnconfirmed);
             return ok ? ServiceResult.Success(on ? WpfStrings.FanBoostOn : WpfStrings.FanBoostOff) : ServiceResult.Fail(WpfStrings.FanBoostFailed);
         }
         catch (Exception ex)

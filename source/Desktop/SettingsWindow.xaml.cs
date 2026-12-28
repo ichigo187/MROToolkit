@@ -722,9 +722,9 @@ public partial class SettingsWindow : Window
         WideBackgroundScrimText.Text = (int)WideBackgroundScrimSlider.Value + "%";
         RefreshBackgroundPathText();
         RefreshWideBackgroundPathText();
-        DockOpacitySlider.Value = Math.Clamp(AppConfig.Get("ui_dock_opacity", 40), 0, 100);
+        DockOpacitySlider.Value = Math.Clamp(AppConfig.Get("ui_dock_opacity", 60), 0, 100);
         DockOpacityText.Text = (int)DockOpacitySlider.Value + "%";
-        CardOpacitySlider.Value = Math.Clamp(AppConfig.Get("ui_card_opacity", 40), 0, 100);
+        CardOpacitySlider.Value = Math.Clamp(AppConfig.Get("ui_card_opacity", 60), 0, 100);
         CardOpacityText.Text = (int)CardOpacitySlider.Value + "%";
         ButtonOpacitySlider.Value = Math.Clamp(AppConfig.Get("ui_button_opacity", 60), 0, 100);
         ButtonOpacityText.Text = (int)ButtonOpacitySlider.Value + "%";
@@ -1165,20 +1165,12 @@ public partial class SettingsWindow : Window
 
     private void PickAccent_Click(object sender, RoutedEventArgs e)
     {
-        using System.Windows.Forms.ColorDialog dialog = new System.Windows.Forms.ColorDialog
+        Color current = Application.Current.Resources["AccentColor"] as Color? ?? Color.FromRgb(59, 130, 246);
+        ColorPickerPanel.Open((Button)sender, current, color =>
         {
-            FullOpen = true,
-            Color = System.Drawing.Color.FromArgb(
-                (Application.Current.Resources["AccentColor"] as Color? ?? Color.FromRgb(59, 130, 246)).R,
-                (Application.Current.Resources["AccentColor"] as Color? ?? Color.FromRgb(59, 130, 246)).G,
-                (Application.Current.Resources["AccentColor"] as Color? ?? Color.FromRgb(59, 130, 246)).B)
-        };
-        if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK)
-        {
-            return;
-        }
-        ApplyAccent(Color.FromArgb(dialog.Color.A, dialog.Color.R, dialog.Color.G, dialog.Color.B), save: true);
-        Status(WpfStrings.AccentSaved);
+            ApplyAccent(color, save: true);
+            Status(WpfStrings.AccentSaved);
+        });
     }
 
     private void DefaultAccent_Click(object sender, RoutedEventArgs e)
@@ -1201,33 +1193,24 @@ public partial class SettingsWindow : Window
 
     private void UpdateIconColorControls()
     {
-        PickIconColorButton.IsEnabled = AppTheme.UsesCustomIcon;
-        IconColorSwatch.Opacity = AppTheme.UsesCustomIcon ? 1 : 0.4;
+        IconColorSwatch.IsEnabled = AppTheme.UsesCustomIcon;
     }
 
     private void PickIconColor_Click(object sender, RoutedEventArgs e)
     {
         Color current = IconColorSwatch.Background is SolidColorBrush brush
             ? brush.Color : Color.FromRgb(59, 130, 246);
-        using System.Windows.Forms.ColorDialog dialog = new System.Windows.Forms.ColorDialog
+        ColorPickerPanel.Open(IconColorSwatch, current, color =>
         {
-            FullOpen = true,
-            Color = System.Drawing.Color.FromArgb(current.R, current.G, current.B)
-        };
-        if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK)
-        {
-            return;
-        }
-        Color color = Color.FromArgb(255, dialog.Color.R, dialog.Color.G, dialog.Color.B);
-        IconColorSwatch.Background = new SolidColorBrush(color);
-        AppTheme.SetIconColor(color);
-        Status(WpfStrings.SettingsIconColorSaved);
+            IconColorSwatch.Background = new SolidColorBrush(color);
+            AppTheme.SetIconColor(color);
+            Status(WpfStrings.SettingsIconColorSaved);
+        });
     }
 
     private void ApplyAccent(Color color, bool save)
     {
         AppTheme.ApplyAccent(color);
-        AccentSwatch.Background = new SolidColorBrush(color);
         if (save)
         {
             AppConfig.Set("ui_accent_color", "#" + color.R.ToString("X2") + color.G.ToString("X2") + color.B.ToString("X2"));
@@ -1435,7 +1418,7 @@ public partial class SettingsWindow : Window
         ButtonOpacityText.Text = value + "%";
         AppConfig.Set("ui_button_opacity", value);
         AppConfig.Flush();
-        _owner.ApplyButtonOpacity();
+        AppTheme.ApplyButtonOpacity();
     }
 
     private void DockOpacity_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -1448,7 +1431,7 @@ public partial class SettingsWindow : Window
         DockOpacityText.Text = value + "%";
         AppConfig.Set("ui_dock_opacity", value);
         AppConfig.Flush();
-        _owner.ApplyDockOpacity();
+        AppTheme.ApplyDockOpacity();
     }
 
     private void BackgroundOpacity_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -1565,10 +1548,10 @@ public partial class SettingsWindow : Window
                 MicaTintSlider.Value = WindowBackdrop.DefaultTint;
                 break;
             case "ui_dock_opacity":
-                DockOpacitySlider.Value = 40;
+                DockOpacitySlider.Value = 60;
                 break;
             case "ui_card_opacity":
-                CardOpacitySlider.Value = 40;
+                CardOpacitySlider.Value = 60;
                 break;
             case "ui_button_opacity":
                 ButtonOpacitySlider.Value = 60;

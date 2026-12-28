@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Windows;
@@ -705,7 +705,7 @@ public partial class MainWindow : Window
                 || _activePage != "home" || TrendSensorGrid.Visibility != Visibility.Visible) return;
             HomeTrendRates rates = result.Value;
             if (cardKey == "network")
-                _homeTrendCards[cardKey].UpdatePairRate(rates.ReceiveBytesPerSecond, rates.SendBytesPerSecond);
+                _homeTrendCards[cardKey].UpdatePairRate(rates.ReceiveBytesPerSecond, rates.SendBytesPerSecond, totalLabel: "↓↑ ");
             else
                 _homeTrendCards[cardKey].UpdatePairRate(rates.DiskReadBytesPerSecond, rates.DiskWriteBytesPerSecond,
                     WpfStrings.HomeSensorDiskRead, WpfStrings.HomeSensorDiskWrite);
@@ -862,41 +862,25 @@ public partial class MainWindow : Window
         NavColumn.Width = new GridLength(_navCollapsed ? 52 : 168);
         NavPanel.Padding = new Thickness(_navCollapsed ? 6 : 14);
         NavTitle.Visibility = _navCollapsed ? Visibility.Collapsed : Visibility.Visible;
-        NavCollapseButton.Content = _navCollapsed ? "»" : "«";
-        FontFamily glyphFont = new("Segoe MDL2 Assets");
-        FontFamily textFont = (FontFamily)Application.Current.Resources["AppFontFamily"];
         UpdateNavItems();
-        SetDockNavContent(NavDockSettings, _navCollapsed, "\uE713", WpfStrings.InlineOverlayTitle_Text, glyphFont, textFont);
-        SetDockNavContent(NavDockSponsor, _navCollapsed, "\uEB51", WpfStrings.MainWindow_Text_3, glyphFont, textFont);
-        SetDockNavContent(NavDockDiag, _navCollapsed, "\uE9D9", WpfStrings.MainWindow_Text_2, glyphFont, textFont);
-        SetDockNavContent(NavDockExit, _navCollapsed, "\uE7E8", WpfStrings.MainWindow_Text, glyphFont, textFont);
         NavItemsHost.UpdateLayout();
         UpdateNavSelectionIndicator(false);
     }
 
     private void UpdateNavItems()
     {
-        FontFamily glyphFont = new("Segoe MDL2 Assets");
-        FontFamily textFont = (FontFamily)Application.Current.Resources["AppFontFamily"];
-        SetNavContent(NavHome, _navCollapsed, "\uE80F", WpfStrings.NavHome_Content, glyphFont, textFont);
-        SetNavContent(NavScreen, _navCollapsed, "\uE7F4", WpfStrings.NavScreen_Content, glyphFont, textFont);
-        SetNavContent(NavLighting, _navCollapsed, "\uE706", WpfStrings.TitleText_Text_2, glyphFont, textFont);
-        SetNavContent(NavCustom, _navCollapsed, "\uE945", WpfStrings.WideCustomPerformance, glyphFont, textFont);
-        Polyline fanCurveIcon = new()
-        {
-            Points = new PointCollection { new(2, 11), new(5, 11), new(8, 7), new(10.5, 8), new(14, 3) },
-            StrokeThickness = 1.5,
-            StrokeLineJoin = PenLineJoin.Round,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            Width = 16,
-            Height = 14,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        fanCurveIcon.SetBinding(Shape.StrokeProperty, new System.Windows.Data.Binding(nameof(Foreground)) { Source = NavFan });
-        SetNavContent(NavFan, _navCollapsed, "", WpfStrings.WideFanCurve, glyphFont, textFont, fanCurveIcon);
-        SetNavContent(NavTuning, _navCollapsed, "\uE90F", WpfStrings.TitleText_Text, glyphFont, textFont);
-        SetNavContent(NavSwitches, _navCollapsed, "\uE712", WpfStrings.NavMoreSwitches, glyphFont, textFont);
+        NavCollapseButton.Content = CreateNavIcon(NavCollapseButton, _navCollapsed ? "ExpandNavigationIcon" : "CollapseNavigationIcon", 12);
+        SetNavContent(NavHome, "HomeNavigationIcon", WpfStrings.NavHome_Content);
+        SetNavContent(NavScreen, "DisplayNavigationIcon", WpfStrings.NavScreen_Content);
+        SetNavContent(NavLighting, "LightingNavigationIcon", WpfStrings.TitleText_Text_2);
+        SetNavContent(NavCustom, "CustomPerformanceNavigationIcon", WpfStrings.WideCustomPerformance);
+        SetNavContent(NavFan, "FanCurveNavigationIcon", WpfStrings.WideFanCurve);
+        SetNavContent(NavTuning, "TuningNavigationIcon", WpfStrings.TitleText_Text);
+        SetNavContent(NavSwitches, "SwitchesNavigationIcon", WpfStrings.NavMoreSwitches);
+        SetNavContent(NavDockSettings, "SettingsNavigationIcon", WpfStrings.InlineOverlayTitle_Text);
+        SetNavContent(NavDockSponsor, "SponsorNavigationIcon", WpfStrings.MainWindow_Text_3);
+        SetNavContent(NavDockDiag, "DiagnosticsNavigationIcon", WpfStrings.MainWindow_Text_2);
+        SetNavContent(NavDockExit, "ExitNavigationIcon", WpfStrings.MainWindow_Text);
     }
 
     private void UpdateNavSelectionIndicator(bool animate)
@@ -1059,55 +1043,48 @@ public partial class MainWindow : Window
         NavSelectionIndicatorPrevious.BeginAnimation(UIElement.OpacityProperty, null);
     }
 
-    private static void SetDockNavContent(Button button, bool collapsed, string glyph, string text, FontFamily glyphFont, FontFamily textFont, FrameworkElement? customIcon = null)
+    private System.Windows.Shapes.Path CreateNavIcon(Button button, string resourceKey, double size)
     {
-        if (collapsed)
+        System.Windows.Shapes.Path icon = new()
         {
-            button.Content = customIcon ?? new TextBlock
-            {
-                Text = glyph,
-                FontFamily = glyphFont,
-                FontSize = 18,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            button.FontFamily = textFont;
-            button.FontSize = 13;
+            Data = (System.Windows.Media.Geometry)FindResource(resourceKey),
+            Width = size,
+            Height = size,
+            Stretch = System.Windows.Media.Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        if (resourceKey == "SponsorNavigationIcon")
+            icon.Fill = new SolidColorBrush(Color.FromRgb(0xFF, 0x36, 0x3B));
+        else
+            icon.SetBinding(Shape.FillProperty, new System.Windows.Data.Binding(nameof(Foreground)) { Source = button });
+        return icon;
+    }
+
+    private void SetNavContent(Button button, string resourceKey, string text)
+    {
+        System.Windows.Automation.AutomationProperties.SetName(button, text);
+        button.ToolTip = _navCollapsed ? text : null;
+        button.FontFamily = (FontFamily)Application.Current.Resources["AppFontFamily"];
+        button.FontSize = 13;
+        var icon = CreateNavIcon(button, resourceKey, _navCollapsed ? 19 : 16);
+        if (_navCollapsed)
+        {
+            button.Content = icon;
             button.Padding = new Thickness(0);
             button.Height = 40;
             button.HorizontalContentAlignment = HorizontalAlignment.Center;
             return;
         }
+
         StackPanel content = new() { Orientation = Orientation.Horizontal };
-        FrameworkElement icon = customIcon ?? new TextBlock
-        {
-            Text = glyph,
-            FontFamily = glyphFont,
-            FontSize = 14,
-            VerticalAlignment = VerticalAlignment.Center
-        };
         icon.Margin = new Thickness(0, 0, 10, 0);
         content.Children.Add(icon);
-        content.Children.Add(new TextBlock
-        {
-            Text = text,
-            FontFamily = textFont,
-            FontSize = 13,
-            VerticalAlignment = VerticalAlignment.Center
-        });
+        content.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center });
         button.Content = content;
-        button.FontFamily = textFont;
-        button.FontSize = 13;
         button.Padding = new Thickness(12, 10, 12, 10);
         button.Height = double.NaN;
         button.HorizontalContentAlignment = HorizontalAlignment.Left;
-    }
-
-    private static void SetNavContent(Button button, bool collapsed, string glyph, string text, FontFamily glyphFont, FontFamily textFont, FrameworkElement? icon = null)
-    {
-        SetDockNavContent(button, collapsed, glyph, text, glyphFont, textFont, icon);
-        System.Windows.Automation.AutomationProperties.SetName(button, text);
-        button.ToolTip = collapsed ? text : null;
     }
 
     private void CompactButton_Click(object sender, RoutedEventArgs e)
@@ -1181,8 +1158,7 @@ public partial class MainWindow : Window
 
     private void ApplyWideBackgroundColors()
     {
-        RootContent.Background = !_dark && BackgroundImage.Visibility == Visibility.Visible ? Brushes.White : null;
-        BackgroundScrim.Fill = _dark ? Brushes.Black : Brushes.White;
+        BackgroundScrim.Fill = _dark ? Brushes.Black : (Brush)FindResource("WindowBgBrush");
     }
 
     private void SyncWideBackgroundToggle()
@@ -1453,6 +1429,8 @@ public partial class MainWindow : Window
             return;
         }
         _switchesView = new MROToolkit.Desktop.Pages.SwitchesPageView();
+        _switchesView.BoostState = () => _owner?.CurrentBackend is { IsBaolongda: true } probe
+            ? probe.QuickState("fanboost") : null;
         _switchesView.SwitchRequested += SetMoreSwitchAsync;
         _switchesView.SleepScopeChanged += SetMoreSwitchSleepScope;
         SwitchesHost.Content = _switchesView;
@@ -1701,7 +1679,11 @@ public partial class MainWindow : Window
         bool ok;
         try
         {
-            ok = await _owner.DashboardCommands.SetQuickAsync(key, on);
+            var probe = _owner.CurrentBackend;
+            var change = _owner.DashboardCommands.SetQuickAsync(key, on);
+            long? revision = probe?.FanBoostRevision;
+            ok = await change;
+            if (key == "fanboost" && revision != probe?.FanBoostRevision) return false;
         }
         catch (Exception ex)
         {
@@ -1769,6 +1751,18 @@ public partial class MainWindow : Window
             {
                 if (_owner != null)
                 {
+                    if (key == "fanboost" && _owner.CurrentBackend is { IsBaolongda: true } probe)
+                    {
+                        bool on = !probe.QuickState(key);
+                        Task<bool> change = _owner.DashboardCommands.SetQuickAsync(key, on);
+                        long revision = probe.FanBoostRevision;
+                        RefreshQuickTiles();
+                        bool confirmed = await change;
+                        RefreshQuickTiles();
+                        if (!confirmed && revision == probe.FanBoostRevision)
+                            StatusText.Text = on ? WpfStrings.QuickFanBoostOnUnconfirmed : WpfStrings.QuickFanBoostOffUnconfirmed;
+                        return;
+                    }
                     bool previous = _owner.WideQuickTiles().FirstOrDefault(item => item.Key == key).On;
                     _quickTilePending[key] = !previous;
                     _quickTilePendingTick[key] = Environment.TickCount64;
@@ -1941,11 +1935,8 @@ public partial class MainWindow : Window
                 }
             }
             state.Text = label + (on ? " · " + WpfStrings.StateOn : " · " + WpfStrings.StateOff);
-            button.BorderBrush = on ? (Brush)FindResource("AccentBrush") : (Brush)FindResource("CardBorderBrush");
-            button.BorderThickness = new Thickness(on ? 2 : 1);
-            button.Background = on
-                ? new SolidColorBrush(Color.FromArgb(0x26, 0x4A, 0x9E, 0xFF))
-                : Brushes.Transparent;
+            button.SetResourceReference(BorderBrushProperty, on ? "AccentBrush" : "ButtonStrokeBrush");
+            button.SetResourceReference(BackgroundProperty, on ? "SegmentCheckedBackgroundBrush" : "ButtonSurfaceBrush");
         }
     }
 
@@ -2001,7 +1992,7 @@ public partial class MainWindow : Window
             return;
         }
         (string info, int mode, string charge, int batteryPercent) = _owner.WideBattery();
-        StackPanel battery = new();
+        StackPanel battery = new() { VerticalAlignment = VerticalAlignment.Center };
         Grid batteryHeader = new();
         batteryHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         batteryHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -2217,9 +2208,12 @@ public partial class MainWindow : Window
             }
         }
         BuildRefreshRateButtons(_owner.WideRefreshRates(), currentHz);
-        StackPanel brightnessRow = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
+        Grid brightnessRow = new() { Margin = new Thickness(0, 8, 0, 0) };
+        brightnessRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        brightnessRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        brightnessRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         brightnessRow.Children.Add(new TextBlock { Text = WpfStrings.Brightness, Style = (Style)FindResource("MutedText"), Width = 54, VerticalAlignment = VerticalAlignment.Center });
-        _displayBrightness = new Slider { Minimum = 0, Maximum = 100, Value = brightness, Width = 220, Style = (Style)FindResource("RoundSlider") };
+        _displayBrightness = new Slider { Minimum = 0, Maximum = 100, Value = brightness, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0), Style = (Style)FindResource("RoundSlider") };
         _displayBrightness.ValueChanged += (_, _) =>
         {
             int value = (int)Math.Round(_displayBrightness.Value);
@@ -2229,7 +2223,9 @@ public partial class MainWindow : Window
             }
             if (!_syncingDisplayBrightness) _owner?.WideSetBrightness(value);
         };
-        _displayBrightnessText = new TextBlock { Text = brightness + "%", Style = (Style)FindResource("MutedText"), Width = 46, TextAlignment = TextAlignment.Right };
+        _displayBrightnessText = new TextBlock { Text = brightness + "%", Style = (Style)FindResource("MutedText"), Width = 46, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(_displayBrightness, 1);
+        Grid.SetColumn(_displayBrightnessText, 2);
         brightnessRow.Children.Add(_displayBrightness);
         brightnessRow.Children.Add(_displayBrightnessText);
         _autoRefresh = null;
@@ -2838,7 +2834,10 @@ public partial class MainWindow : Window
                 Content = options[i].Label,
                 Style = (Style)FindResource("SegmentButton"),
                 IsChecked = i == selected,
-                Margin = new Thickness(0, 0, 8, 8)
+                Tag = options[i].Tag,
+                ContentTemplate = (DataTemplate)ScreenEffectOptionsPanel.FindResource("EffectOptionContent"),
+                Padding = new Thickness(6, 2, 6, 2),
+                Margin = new Thickness(0, 2, 0, 2)
             };
             button.Click += (_, _) =>
             {

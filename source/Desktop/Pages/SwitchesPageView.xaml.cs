@@ -24,6 +24,7 @@ public partial class SwitchesPageView : UserControl
 
     internal event Func<string, bool, Task<bool>>? SwitchRequested;
     internal event Action<bool>? SleepScopeChanged;
+    internal Func<bool?>? BoostState { get; set; }
 
     internal bool HasPendingChanges => _pending.Count > 0;
     private bool HasPendingSleepChanges => _pending.Overlaps(_sleepKeys);
@@ -178,6 +179,12 @@ public partial class SwitchesPageView : UserControl
         }
 
         bool target = box.IsChecked == true;
+        if (key == "fanboost" && BoostState?.Invoke() is bool)
+        {
+            await apply(key, target);
+            box.IsChecked = BoostState?.Invoke() ?? false;
+            return;
+        }
         _pending.Add(key);
         box.IsEnabled = false;
         SleepScope.IsEnabled = !HasPendingSleepChanges;

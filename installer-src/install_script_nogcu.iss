@@ -69,8 +69,8 @@ Source: "files\WinRT.Runtime.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "files\Resources\DefaultCurve_Gaming.json"; DestDir: "{app}\Resources"; Flags: ignoreversion 
 Source: "files\Resources\DefaultCurve_Office.json"; DestDir: "{app}\Resources"; Flags: ignoreversion 
 Source: "files\Resources\DefaultCurve_Turbo.json"; DestDir: "{app}\Resources"; Flags: ignoreversion 
-Source: "files\Assets\Resources\qrcode3.png"; DestDir: "{app}\Assets\Resources"; Flags: ignoreversion 
-Source: "files\Assets\Resources\qrcode4.png"; DestDir: "{app}\Assets\Resources"; Flags: ignoreversion 
+Source: "files\Assets\Resources\qrcode1.png"; DestDir: "{app}\Assets\Resources"; Flags: ignoreversion
+Source: "files\Assets\Resources\qrcode2.png"; DestDir: "{app}\Assets\Resources"; Flags: ignoreversion
 Source: "files\Language\zh-CN\MROToolkit.resources.dll"; DestDir: "{app}\Language\zh-CN"; Flags: ignoreversion 
 Source: "files\Language\en-US\MROToolkit.resources.dll"; DestDir: "{app}\Language\en-US"; Flags: ignoreversion 
 Source: "files\Language\zh-CN\MROToolkit.Core.resources.dll"; DestDir: "{app}\Language\zh-CN"; Flags: ignoreversion 

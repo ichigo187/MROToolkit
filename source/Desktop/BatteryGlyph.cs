@@ -1,37 +1,35 @@
 using System;
-using System.Linq;
+using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Documents;
 using System.Windows.Media;
+using System.Windows.Shapes;
 
 namespace MROToolkit.Desktop;
 
-/// <summary>宽屏与小窗共用的 BandBattery 电量图标映射。</summary>
+/// <summary>按电量与充电状态选择 Miuix 电池图标。</summary>
 internal static class BatteryGlyph
 {
-    private static readonly Lazy<bool> SegoeFluentIconsAvailable = new(DetectSegoeFluentIcons);
-
     internal static void Apply(TextBlock glyph, int percent)
     {
-        glyph.FontFamily = new FontFamily(SegoeFluentIconsAvailable.Value ? "Segoe Fluent Icons" : "Segoe MDL2 Assets");
-        int level = percent is < 0 or > 100 ? 0 : Math.Clamp((percent * 6 + 50) / 100, 0, 6);
-        int codePoint = (SegoeFluentIconsAvailable.Value ? 0xECB9 : 0xE850) + level;
-        string text = char.ConvertFromUtf32(codePoint);
-        if (!string.Equals(glyph.Text, text, StringComparison.Ordinal))
+        bool charging = System.Windows.Forms.SystemInformation.PowerStatus.BatteryChargeStatus
+            .HasFlag(System.Windows.Forms.BatteryChargeStatus.Charging);
+        string key = percent is < 0 or > 100
+            ? "BatteryUnknownIcon"
+            : "Battery" + (charging ? "Charging" : "Normal")
+                + Math.Clamp((percent + 9) / 10 * 10, 10, 100) + "Icon";
+        if (glyph.Inlines.FirstInline is InlineUIContainer existing && existing.Child is Path current
+            && current.Data == Application.Current.Resources[key]) return;
+        Path icon = new()
         {
-            glyph.Text = text;
-        }
-    }
-
-    private static bool DetectSegoeFluentIcons()
-    {
-        try
-        {
-            return Fonts.SystemFontFamilies.Any(family =>
-                string.Equals(family.Source, "Segoe Fluent Icons", StringComparison.OrdinalIgnoreCase));
-        }
-        catch
-        {
-            return false;
-        }
+            Data = (Geometry)Application.Current.Resources[key],
+            Width = glyph.FontSize,
+            Height = glyph.FontSize,
+            Stretch = Stretch.Uniform
+        };
+        icon.SetBinding(Shape.FillProperty, new Binding(nameof(TextBlock.Foreground)) { Source = glyph });
+        glyph.Inlines.Clear();
+        glyph.Inlines.Add(new InlineUIContainer(icon) { BaselineAlignment = BaselineAlignment.Center });
     }
 }

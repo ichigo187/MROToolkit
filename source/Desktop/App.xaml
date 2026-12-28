@@ -6,6 +6,11 @@
 >
     <Application.Resources>
         <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Resources/MrtIcons.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <local:GpuModeIconConverter x:Key="GpuModeIconConverter" />
+            <local:ButtonCornerRadiusConverter x:Key="ButtonCornerRadiusConverter" />
             <BitmapImage x:Key="AppIcon" UriSource="Assets/Icons/app-dark.png" />
             <BitmapImage x:Key="AppIconAccent" UriSource="Assets/Icons/app-dark.png" />
 
@@ -17,8 +22,7 @@
             <SolidColorBrush x:Key="WindowBgBrush" Color="#12151B" />
     <SolidColorBrush x:Key="PopupBrush" Color="#F21B2029" />
             <SolidColorBrush x:Key="SegmentCheckedBackgroundBrush" Color="#22FFFFFF" />
-            <SolidColorBrush x:Key="SegmentCheckedForegroundBrush" Color="#F3F5F8" />
-            <SolidColorBrush x:Key="CardBrush" Color="#B81B2029" />
+            <SolidColorBrush x:Key="CardBrush" Color="#66232326" />
     <SolidColorBrush x:Key="DockBrush" Color="#B3161A20" />
             <SolidColorBrush x:Key="CardBorderBrush" Color="#33FFFFFF" />
             <SolidColorBrush x:Key="ControlBrush" Color="#FF252A34" />
@@ -96,7 +100,7 @@
             <SolidColorBrush x:Key="SliderThumbValueHoverBrush" Color="{StaticResource AccentColor}" Opacity="0.9" />
             <SolidColorBrush x:Key="SliderThumbValuePressedBrush" Color="{StaticResource AccentColor}" Opacity="0.8" />
             <SolidColorBrush x:Key="SliderThumbValueDisabledBrush" Color="#28FFFFFF" />
-            <SolidColorBrush x:Key="WideSwitchCardBrush" Color="#FF12161D" />
+            <SolidColorBrush x:Key="WideSwitchCardBrush" Color="#66232326" />
             <SolidColorBrush x:Key="WideSwitchRowBrush" Color="#0DFFFFFF" />
             <SolidColorBrush x:Key="WideSwitchRowHoverBrush" Color="#1AFFFFFF" />
             <SolidColorBrush x:Key="WideSwitchTrackBrush" Color="#FF536174" />
@@ -377,11 +381,62 @@
                 <Setter Property="FontSize" Value="12" />
             </Style>
 
+            <SolidColorBrush x:Key="ButtonSurfaceBrush" Color="#FF37373B" />
+            <SolidColorBrush x:Key="ButtonFeedbackBrush" Color="White" />
+            <SolidColorBrush x:Key="CardStrokeBrush" Color="#19000000" />
+            <SolidColorBrush x:Key="ButtonStrokeBrush" Color="#18FFFFFF" />
+            <Style x:Key="LoadingBar" TargetType="ProgressBar">
+                <Setter Property="Width" Value="180" />
+                <Setter Property="Height" Value="6" />
+                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                <Setter Property="Background" Value="{DynamicResource NavSelectionBrush}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ProgressBar">
+                            <Viewbox Stretch="Fill">
+                                <Grid Width="180" Height="6">
+                                    <Grid.Clip>
+                                        <RectangleGeometry Rect="0,0,180,6" RadiusX="3" RadiusY="3" />
+                                    </Grid.Clip>
+                                    <Border Background="{TemplateBinding Background}" />
+                                    <Canvas x:Name="Band" Visibility="Collapsed">
+                                        <Canvas.RenderTransform><TranslateTransform /></Canvas.RenderTransform>
+                                        <Border Canvas.Left="-180" Width="81" Height="6" CornerRadius="3" Background="{TemplateBinding Foreground}" />
+                                        <Border Width="81" Height="6" CornerRadius="3" Background="{TemplateBinding Foreground}" />
+                                    </Canvas>
+                                </Grid>
+                            </Viewbox>
+                            <ControlTemplate.Triggers>
+                                <MultiTrigger>
+                                    <MultiTrigger.Conditions>
+                                        <Condition Property="IsIndeterminate" Value="True" />
+                                        <Condition Property="IsVisible" Value="True" />
+                                    </MultiTrigger.Conditions>
+                                    <Setter TargetName="Band" Property="Visibility" Value="Visible" />
+                                    <MultiTrigger.EnterActions>
+                                        <BeginStoryboard x:Name="LoadingMotion">
+                                            <Storyboard RepeatBehavior="Forever">
+                                                <DoubleAnimation Storyboard.TargetName="Band" Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)"
+                                                                 From="0" To="180" Duration="0:0:1.25" />
+                                            </Storyboard>
+                                        </BeginStoryboard>
+                                    </MultiTrigger.EnterActions>
+                                    <MultiTrigger.ExitActions>
+                                        <RemoveStoryboard BeginStoryboardName="LoadingMotion" />
+                                    </MultiTrigger.ExitActions>
+                                </MultiTrigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
             <Style x:Key="Card" TargetType="Border">
                 <Setter Property="Background" Value="{DynamicResource CardBrush}" />
-                <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
+                <Setter Property="SnapsToDevicePixels" Value="True" />
+                <Setter Property="UseLayoutRounding" Value="True" />
+                <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="CornerRadius" Value="14" />
+                <Setter Property="CornerRadius" Value="16" />
                 <Setter Property="Padding" Value="18" />
                 <Setter Property="Margin" Value="0,0,0,14" />
             </Style>
@@ -424,10 +479,12 @@
                           Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
                           StrokeThickness="1.55" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                           Data="{Binding Icon, RelativeSource={RelativeSource AncestorType=local:PerformanceModeButton}}" />
-                    <TextBlock Text="{Binding}" TextAlignment="Center" TextWrapping="Wrap" VerticalAlignment="Top" Margin="0,33,0,0"
+                    <Viewbox StretchDirection="DownOnly" Margin="0,30,0,0">
+                        <TextBlock Text="{Binding}" TextAlignment="Center"
                                Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
                                FontFamily="{Binding FontFamily, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
                                FontWeight="{Binding FontWeight, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                    </Viewbox>
                 </Grid>
             </DataTemplate>
             <Style x:Key="PerformanceGpuOverclockButton" TargetType="Button">
@@ -446,7 +503,7 @@
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="Button">
-                            <Border x:Name="Badge" CornerRadius="5" Background="{TemplateBinding Background}" BorderThickness="1"
+                            <Border x:Name="Badge" CornerRadius="5,10,5,5" Background="{TemplateBinding Background}" BorderThickness="1"
                                     BorderBrush="{TemplateBinding BorderBrush}" Padding="{TemplateBinding Padding}">
                                 <TextBlock Text="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}"
                                            FontSize="{TemplateBinding FontSize}" FontWeight="{TemplateBinding FontWeight}"
@@ -501,11 +558,11 @@
 
             <ControlTemplate x:Key="PerformanceModeTemplate" TargetType="local:PerformanceModeButton">
                 <Grid>
-                    <Border x:Name="SelectedFill" Background="{TemplateBinding ModeAccentBrush}" Opacity="0.188"
-                            CornerRadius="9" Visibility="Collapsed" IsHitTestVisible="False" />
+                    <Border x:Name="SelectedFill" Background="{TemplateBinding ModeAccentBrush}" Opacity="0.24"
+                            CornerRadius="13" Visibility="Collapsed" IsHitTestVisible="False" />
                     <Border x:Name="ButtonChrome" Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="9" />
+                            CornerRadius="13" />
                     <ContentPresenter Margin="{TemplateBinding Padding}" />
                     <Button x:Name="CustomConfigButton"
                             ToolTip="编辑此档位的自定义配置" AutomationProperties.Name="编辑此档位的自定义配置"
@@ -528,9 +585,7 @@
                     <Trigger Property="IsChecked" Value="True">
                         <Setter TargetName="SelectedFill" Property="Visibility" Value="Visible" />
                         <Setter TargetName="ButtonChrome" Property="Background" Value="Transparent" />
-                        <Setter TargetName="ButtonChrome" Property="BorderBrush"
-                                Value="{Binding ModeAccentBrush, RelativeSource={RelativeSource TemplatedParent}}" />
-                        <Setter TargetName="ButtonChrome" Property="BorderThickness" Value="3" />
+                        <Setter TargetName="ButtonChrome" Property="BorderBrush" Value="{Binding ModeAccentBrush, RelativeSource={RelativeSource TemplatedParent}}" />
                         <Setter Property="FontFamily" Value="{DynamicResource AppFontBoldFamily}" />
                         <Setter Property="FontWeight" Value="Bold" />
                     </Trigger>
@@ -575,12 +630,17 @@
                         </MultiTrigger.Conditions>
                         <Setter TargetName="ButtonChrome" Property="Background" Value="{DynamicResource ControlHoverBrush}" />
                     </MultiTrigger>
+                    <Trigger Property="IsPressed" Value="True">
+                        <Setter TargetName="ButtonChrome" Property="Opacity" Value="0.8" />
+                    </Trigger>
                 </ControlTemplate.Triggers>
             </ControlTemplate>
             <Style x:Key="SegmentButton" TargetType="ToggleButton">
                 <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
-                <Setter Property="Background" Value="{DynamicResource ControlBrush}" />
-                <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
+                <Setter Property="Background" Value="{DynamicResource ButtonSurfaceBrush}" />
+                <Setter Property="SnapsToDevicePixels" Value="True" />
+                <Setter Property="UseLayoutRounding" Value="True" />
+                <Setter Property="BorderBrush" Value="{DynamicResource ButtonStrokeBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="Padding" Value="18,9" />
                 <Setter Property="Margin" Value="0,0,8,0" />
@@ -592,18 +652,34 @@
                             <Border x:Name="Bd" Background="{TemplateBinding Background}"
                                     BorderBrush="{TemplateBinding BorderBrush}"
                                     BorderThickness="{TemplateBinding BorderThickness}"
-                                    CornerRadius="9" Padding="{TemplateBinding Padding}">
-                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    CornerRadius="{Binding ActualHeight, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource ButtonCornerRadiusConverter}}" Padding="{TemplateBinding Padding}">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <ContentPresenter.Resources>
+                                        <DataTemplate xmlns:sys="clr-namespace:System;assembly=mscorlib" DataType="{x:Type sys:String}">
+                                            <TextBlock Text="{Binding}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
+                                                       FontWeight="{Binding FontWeight, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
+                                                       FontFamily="{Binding FontFamily, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                                        </DataTemplate>
+                                    </ContentPresenter.Resources>
+                                </ContentPresenter>
                             </Border>
                             <ControlTemplate.Triggers>
-                                <Trigger Property="IsMouseOver" Value="True">
+                                <MultiTrigger>
+                                    <MultiTrigger.Conditions>
+                                        <Condition Property="IsMouseOver" Value="True" />
+                                        <Condition Property="IsChecked" Value="False" />
+                                    </MultiTrigger.Conditions>
                                     <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ControlHoverBrush}" />
-                                </Trigger>
+                                </MultiTrigger>
                                 <Trigger Property="IsChecked" Value="True">
-                                    <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
-                                    <Setter TargetName="Bd" Property="BorderThickness" Value="2" />
-                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SegmentCheckedBackgroundBrush}" />
-                                    <Setter Property="Foreground" Value="{DynamicResource SegmentCheckedForegroundBrush}" />
+                                    <Setter Property="Background" Value="{DynamicResource SegmentCheckedBackgroundBrush}" />
+                                    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter TargetName="Bd" Property="Opacity" Value="0.8" />
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter TargetName="Bd" Property="Opacity" Value="0.5" />
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -682,35 +758,34 @@
                 </Setter>
             </Style>
 
-            <ControlTemplate x:Key="FluentToggleSwitchTemplate" TargetType="CheckBox">
-                <Grid Background="Transparent">
+            <ControlTemplate x:Key="MiuixToggleSwitchTemplate" TargetType="CheckBox">
+                <Grid x:Name="SwitchRoot" Background="Transparent">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <Grid x:Name="PART_Track" Grid.Column="0" Width="40" Height="20" VerticalAlignment="Center">
-                        <Rectangle x:Name="Track" Width="40" Height="20" RadiusX="10" RadiusY="10"
-                                   Fill="{DynamicResource ToggleSwitchFillOff}"
-                                   Stroke="{DynamicResource ToggleSwitchStrokeOff}"
-                                   StrokeThickness="1" />
-                        <Rectangle x:Name="PART_Knob" Width="20" Height="20" RadiusX="10" RadiusY="10"
-                                   Fill="{DynamicResource ToggleSwitchKnobFillOff}"
-                                   HorizontalAlignment="Left" VerticalAlignment="Center"
-                                   RenderTransformOrigin="0.5,0.5">
-                            <Rectangle.RenderTransform>
-                                <TransformGroup>
-                                    <ScaleTransform ScaleX="0.6" ScaleY="0.6" />
-                                    <TranslateTransform X="0" />
-                                </TransformGroup>
-                            </Rectangle.RenderTransform>
-                        </Rectangle>
-                    </Grid>
+                    <Grid x:Name="PART_Track" Grid.Column="0" Width="35" Height="20"
+                                  VerticalAlignment="Center" Margin="0,0,0,0">
+                                <Rectangle RadiusX="10" RadiusY="10"
+                                           Fill="{DynamicResource ToggleSwitchFillOff}" />
+                                <Rectangle x:Name="PART_OnTrack" RadiusX="10" RadiusY="10"
+                                           Fill="{DynamicResource AccentBrush}" Opacity="0" />
+                                <Ellipse x:Name="PART_Knob" Width="20" Height="20"
+                                         Fill="{DynamicResource ToggleSwitchKnobFillOn}"
+                                         HorizontalAlignment="Left" VerticalAlignment="Center"
+                                         RenderTransformOrigin="0.5,0.5">
+                                    <Ellipse.RenderTransform>
+                                        <TransformGroup>
+                                            <ScaleTransform ScaleX="0.714285714" ScaleY="0.714285714" />
+                                            <TranslateTransform />
+                                        </TransformGroup>
+                                    </Ellipse.RenderTransform>
+                                </Ellipse>
+                            </Grid>
                     <ContentPresenter x:Name="ContentPresenter" Grid.Column="1" Margin="8,0,0,0"
                                       VerticalAlignment="Center" HorizontalAlignment="Left"
-                                      Content="{TemplateBinding Content}"
-                                      ContentTemplate="{TemplateBinding ContentTemplate}"
-                                      RecognizesAccessKey="True"
-                                      TextElement.Foreground="{TemplateBinding Foreground}" />
+                                      Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                                      RecognizesAccessKey="True" TextElement.Foreground="{TemplateBinding Foreground}" />
                 </Grid>
                 <ControlTemplate.Triggers>
                     <Trigger Property="Content" Value="{x:Null}">
@@ -719,111 +794,40 @@
                     <Trigger Property="Content" Value="">
                         <Setter TargetName="ContentPresenter" Property="Margin" Value="0" />
                     </Trigger>
-                    <MultiTrigger>
-                        <MultiTrigger.Conditions>
-                            <Condition Property="IsMouseOver" Value="True" />
-                            <Condition Property="IsChecked" Value="False" />
-                            <Condition Property="IsPressed" Value="False" />
-                            <Condition Property="IsEnabled" Value="True" />
-                        </MultiTrigger.Conditions>
-                        <Setter TargetName="Track" Property="Fill" Value="{DynamicResource ToggleSwitchFillOffPointerOver}" />
-                        <Setter TargetName="Track" Property="Stroke" Value="{DynamicResource ToggleSwitchStrokeOffPointerOver}" />
-                        <Setter TargetName="PART_Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOffPointerOver}" />
-                    </MultiTrigger>
-                    <MultiTrigger>
-                        <MultiTrigger.Conditions>
-                            <Condition Property="IsMouseOver" Value="True" />
-                            <Condition Property="IsPressed" Value="True" />
-                            <Condition Property="IsChecked" Value="False" />
-                            <Condition Property="IsEnabled" Value="True" />
-                        </MultiTrigger.Conditions>
-                        <Setter TargetName="Track" Property="Fill" Value="{DynamicResource ToggleSwitchFillOffPressed}" />
-                        <Setter TargetName="Track" Property="Stroke" Value="{DynamicResource ToggleSwitchStrokeOffPressed}" />
-                        <Setter TargetName="PART_Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOffPressed}" />
-                    </MultiTrigger>
-                    <MultiTrigger>
-                        <MultiTrigger.Conditions>
-                            <Condition Property="IsChecked" Value="True" />
-                            <Condition Property="IsEnabled" Value="True" />
-                        </MultiTrigger.Conditions>
-                        <Setter TargetName="Track" Property="Fill" Value="{DynamicResource ToggleSwitchFillOn}" />
-                        <Setter TargetName="Track" Property="Stroke" Value="{DynamicResource ToggleSwitchStrokeOn}" />
-                        <Setter TargetName="PART_Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOn}" />
-                    </MultiTrigger>
-                    <MultiTrigger>
-                        <MultiTrigger.Conditions>
-                            <Condition Property="IsMouseOver" Value="True" />
-                            <Condition Property="IsPressed" Value="False" />
-                            <Condition Property="IsChecked" Value="True" />
-                            <Condition Property="IsEnabled" Value="True" />
-                        </MultiTrigger.Conditions>
-                        <Setter TargetName="Track" Property="Fill" Value="{DynamicResource ToggleSwitchFillOnPointerOver}" />
-                        <Setter TargetName="Track" Property="Stroke" Value="{DynamicResource ToggleSwitchStrokeOnPointerOver}" />
-                        <Setter TargetName="PART_Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOnPointerOver}" />
-                    </MultiTrigger>
-                    <MultiTrigger>
-                        <MultiTrigger.Conditions>
-                            <Condition Property="IsMouseOver" Value="True" />
-                            <Condition Property="IsPressed" Value="True" />
-                            <Condition Property="IsChecked" Value="True" />
-                            <Condition Property="IsEnabled" Value="True" />
-                        </MultiTrigger.Conditions>
-                        <Setter TargetName="Track" Property="Fill" Value="{DynamicResource ToggleSwitchFillOnPressed}" />
-                        <Setter TargetName="Track" Property="Stroke" Value="{DynamicResource ToggleSwitchStrokeOnPressed}" />
-                        <Setter TargetName="PART_Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOnPressed}" />
-                    </MultiTrigger>
-                    <MultiTrigger>
-                        <MultiTrigger.Conditions>
-                            <Condition Property="IsChecked" Value="True" />
-                            <Condition Property="IsEnabled" Value="False" />
-                        </MultiTrigger.Conditions>
-                        <Setter TargetName="Track" Property="Fill" Value="{DynamicResource ToggleSwitchFillOnDisabled}" />
-                        <Setter TargetName="Track" Property="Stroke" Value="{DynamicResource ToggleSwitchStrokeOnDisabled}" />
-                        <Setter TargetName="PART_Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOnDisabled}" />
-                        <Setter Property="Foreground" Value="{DynamicResource ToggleSwitchContentForegroundDisabled}" />
-                    </MultiTrigger>
-                    <MultiTrigger>
-                        <MultiTrigger.Conditions>
-                            <Condition Property="IsChecked" Value="False" />
-                            <Condition Property="IsEnabled" Value="False" />
-                        </MultiTrigger.Conditions>
-                        <Setter TargetName="Track" Property="Fill" Value="{DynamicResource ToggleSwitchFillOffDisabled}" />
-                        <Setter TargetName="Track" Property="Stroke" Value="{DynamicResource ToggleSwitchStrokeOffDisabled}" />
-                        <Setter TargetName="PART_Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOffDisabled}" />
-                        <Setter Property="Foreground" Value="{DynamicResource ToggleSwitchContentForegroundDisabled}" />
-                    </MultiTrigger>
+                    <Trigger Property="IsEnabled" Value="False">
+                        <Setter TargetName="SwitchRoot" Property="Opacity" Value="0.45" />
+                    </Trigger>
                 </ControlTemplate.Triggers>
             </ControlTemplate>
 
             <ControlTemplate x:Key="CompactToggleSwitchTemplate" TargetType="CheckBox">
-                <Grid Background="Transparent">
+                <Grid x:Name="SwitchRoot" Background="Transparent">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <Grid x:Name="PART_Track" Grid.Column="0" Width="24" Height="14" VerticalAlignment="Center">
-                        <Rectangle x:Name="Track" Width="24" Height="14" RadiusX="7" RadiusY="7"
-                                   Fill="{DynamicResource ToggleSwitchFillOff}"
-                                   Stroke="{DynamicResource ToggleSwitchStrokeOff}"
-                                   StrokeThickness="1" />
-                        <Rectangle x:Name="PART_Knob" Width="14" Height="14" RadiusX="7" RadiusY="7"
-                                   Fill="{DynamicResource ToggleSwitchKnobFillOff}"
-                                   HorizontalAlignment="Left" VerticalAlignment="Center"
-                                   RenderTransformOrigin="0.5,0.5">
-                            <Rectangle.RenderTransform>
-                                <TransformGroup>
-                                    <ScaleTransform ScaleX="0.6" ScaleY="0.6" />
-                                    <TranslateTransform X="0" />
-                                </TransformGroup>
-                            </Rectangle.RenderTransform>
-                        </Rectangle>
-                    </Grid>
+                    <Grid x:Name="PART_Track" Grid.Column="0" Width="24.5" Height="14"
+                                  VerticalAlignment="Center" Margin="0,0,0,0">
+                                <Rectangle RadiusX="7.0" RadiusY="7.0"
+                                           Fill="{DynamicResource ToggleSwitchFillOff}" />
+                                <Rectangle x:Name="PART_OnTrack" RadiusX="7.0" RadiusY="7.0"
+                                           Fill="{DynamicResource AccentBrush}" Opacity="0" />
+                                <Ellipse x:Name="PART_Knob" Width="14" Height="14"
+                                         Fill="{DynamicResource ToggleSwitchKnobFillOn}"
+                                         HorizontalAlignment="Left" VerticalAlignment="Center"
+                                         RenderTransformOrigin="0.5,0.5">
+                                    <Ellipse.RenderTransform>
+                                        <TransformGroup>
+                                            <ScaleTransform ScaleX="0.714285714" ScaleY="0.714285714" />
+                                            <TranslateTransform />
+                                        </TransformGroup>
+                                    </Ellipse.RenderTransform>
+                                </Ellipse>
+                            </Grid>
                     <ContentPresenter x:Name="ContentPresenter" Grid.Column="1" Margin="6,0,0,0"
                                       VerticalAlignment="Center" HorizontalAlignment="Left"
-                                      Content="{TemplateBinding Content}"
-                                      ContentTemplate="{TemplateBinding ContentTemplate}"
-                                      RecognizesAccessKey="True"
-                                      TextElement.Foreground="{TemplateBinding Foreground}" />
+                                      Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                                      RecognizesAccessKey="True" TextElement.Foreground="{TemplateBinding Foreground}" />
                 </Grid>
                 <ControlTemplate.Triggers>
                     <Trigger Property="Content" Value="{x:Null}">
@@ -832,79 +836,9 @@
                     <Trigger Property="Content" Value="">
                         <Setter TargetName="ContentPresenter" Property="Margin" Value="0" />
                     </Trigger>
-                    <MultiTrigger>
-                        <MultiTrigger.Conditions>
-                            <Condition Property="IsMouseOver" Value="True" />
-                            <Condition Property="IsChecked" Value="False" />
-                            <Condition Property="IsPressed" Value="False" />
-                            <Condition Property="IsEnabled" Value="True" />
-                        </MultiTrigger.Conditions>
-                        <Setter TargetName="Track" Property="Fill" Value="{DynamicResource ToggleSwitchFillOffPointerOver}" />
-                        <Setter TargetName="Track" Property="Stroke" Value="{DynamicResource ToggleSwitchStrokeOffPointerOver}" />
-                        <Setter TargetName="PART_Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOffPointerOver}" />
-                    </MultiTrigger>
-                    <MultiTrigger>
-                        <MultiTrigger.Conditions>
-                            <Condition Property="IsMouseOver" Value="True" />
-                            <Condition Property="IsPressed" Value="True" />
-                            <Condition Property="IsChecked" Value="False" />
-                            <Condition Property="IsEnabled" Value="True" />
-                        </MultiTrigger.Conditions>
-                        <Setter TargetName="Track" Property="Fill" Value="{DynamicResource ToggleSwitchFillOffPressed}" />
-                        <Setter TargetName="Track" Property="Stroke" Value="{DynamicResource ToggleSwitchStrokeOffPressed}" />
-                        <Setter TargetName="PART_Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOffPressed}" />
-                    </MultiTrigger>
-                    <MultiTrigger>
-                        <MultiTrigger.Conditions>
-                            <Condition Property="IsChecked" Value="True" />
-                            <Condition Property="IsEnabled" Value="True" />
-                        </MultiTrigger.Conditions>
-                        <Setter TargetName="Track" Property="Fill" Value="{DynamicResource ToggleSwitchFillOn}" />
-                        <Setter TargetName="Track" Property="Stroke" Value="{DynamicResource ToggleSwitchStrokeOn}" />
-                        <Setter TargetName="PART_Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOn}" />
-                    </MultiTrigger>
-                    <MultiTrigger>
-                        <MultiTrigger.Conditions>
-                            <Condition Property="IsMouseOver" Value="True" />
-                            <Condition Property="IsPressed" Value="False" />
-                            <Condition Property="IsChecked" Value="True" />
-                            <Condition Property="IsEnabled" Value="True" />
-                        </MultiTrigger.Conditions>
-                        <Setter TargetName="Track" Property="Fill" Value="{DynamicResource ToggleSwitchFillOnPointerOver}" />
-                        <Setter TargetName="Track" Property="Stroke" Value="{DynamicResource ToggleSwitchStrokeOnPointerOver}" />
-                        <Setter TargetName="PART_Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOnPointerOver}" />
-                    </MultiTrigger>
-                    <MultiTrigger>
-                        <MultiTrigger.Conditions>
-                            <Condition Property="IsMouseOver" Value="True" />
-                            <Condition Property="IsPressed" Value="True" />
-                            <Condition Property="IsChecked" Value="True" />
-                            <Condition Property="IsEnabled" Value="True" />
-                        </MultiTrigger.Conditions>
-                        <Setter TargetName="Track" Property="Fill" Value="{DynamicResource ToggleSwitchFillOnPressed}" />
-                        <Setter TargetName="Track" Property="Stroke" Value="{DynamicResource ToggleSwitchStrokeOnPressed}" />
-                        <Setter TargetName="PART_Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOnPressed}" />
-                    </MultiTrigger>
-                    <MultiTrigger>
-                        <MultiTrigger.Conditions>
-                            <Condition Property="IsChecked" Value="True" />
-                            <Condition Property="IsEnabled" Value="False" />
-                        </MultiTrigger.Conditions>
-                        <Setter TargetName="Track" Property="Fill" Value="{DynamicResource ToggleSwitchFillOnDisabled}" />
-                        <Setter TargetName="Track" Property="Stroke" Value="{DynamicResource ToggleSwitchStrokeOnDisabled}" />
-                        <Setter TargetName="PART_Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOnDisabled}" />
-                        <Setter Property="Foreground" Value="{DynamicResource ToggleSwitchContentForegroundDisabled}" />
-                    </MultiTrigger>
-                    <MultiTrigger>
-                        <MultiTrigger.Conditions>
-                            <Condition Property="IsChecked" Value="False" />
-                            <Condition Property="IsEnabled" Value="False" />
-                        </MultiTrigger.Conditions>
-                        <Setter TargetName="Track" Property="Fill" Value="{DynamicResource ToggleSwitchFillOffDisabled}" />
-                        <Setter TargetName="Track" Property="Stroke" Value="{DynamicResource ToggleSwitchStrokeOffDisabled}" />
-                        <Setter TargetName="PART_Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOffDisabled}" />
-                        <Setter Property="Foreground" Value="{DynamicResource ToggleSwitchContentForegroundDisabled}" />
-                    </MultiTrigger>
+                    <Trigger Property="IsEnabled" Value="False">
+                        <Setter TargetName="SwitchRoot" Property="Opacity" Value="0.45" />
+                    </Trigger>
                 </ControlTemplate.Triggers>
             </ControlTemplate>
 
@@ -915,8 +849,8 @@
                 <Setter Property="OverridesDefaultStyle" Value="True" />
                 <Setter Property="Cursor" Value="Hand" />
                 <Setter Property="VerticalContentAlignment" Value="Center" />
-                <Setter Property="local:FluentSwitchMotion.IsEnabled" Value="True" />
-                <Setter Property="Template" Value="{StaticResource FluentToggleSwitchTemplate}" />
+                <Setter Property="local:MiuixSwitchMotion.IsEnabled" Value="True" />
+                <Setter Property="Template" Value="{StaticResource MiuixToggleSwitchTemplate}" />
             </Style>
 
             <Style x:Key="CompactToggleSwitch" TargetType="CheckBox" BasedOn="{StaticResource FluentToggleSwitch}">
@@ -926,30 +860,49 @@
             <Style x:Key="SwitchBox" TargetType="CheckBox" BasedOn="{StaticResource FluentToggleSwitch}" />
 
             <Style x:Key="GhostButton" TargetType="Button">
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-                <Setter Property="Background" Value="{DynamicResource ControlBrush}" />
+                <Setter Property="Background" Value="{DynamicResource ButtonSurfaceBrush}" />
                 <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
-                <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
+                <Setter Property="SnapsToDevicePixels" Value="True" />
+                <Setter Property="UseLayoutRounding" Value="True" />
+                <Setter Property="BorderBrush" Value="{DynamicResource ButtonStrokeBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="Padding" Value="18,9" />
                 <Setter Property="Cursor" Value="Hand" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="Button">
-                            <Border x:Name="Bd" Background="{TemplateBinding Background}"
-                                    BorderBrush="{TemplateBinding BorderBrush}"
-                                    BorderThickness="{TemplateBinding BorderThickness}"
-                                    CornerRadius="9" Padding="{TemplateBinding Padding}">
-                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            </Border>
+                            <Grid>
+                                <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                                        BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                                        CornerRadius="{Binding ActualHeight, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource ButtonCornerRadiusConverter}}" />
+                                <Border x:Name="Feedback" CornerRadius="{Binding CornerRadius, ElementName=Bd}" IsHitTestVisible="False"
+                                        Background="{DynamicResource ButtonFeedbackBrush}" Opacity="0" />
+                                <Border Margin="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
+                                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                            </Grid>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True">
-                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ControlHoverBrush}" />
+                                    <Setter TargetName="Feedback" Property="Opacity" Value="0.06" />
+                                </Trigger>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter TargetName="Feedback" Property="Opacity" Value="0.13" />
+                                </Trigger>
+                                <Trigger Property="IsKeyboardFocused" Value="True">
+                                    <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter TargetName="Feedback" Property="Opacity" Value="0" />
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
                     </Setter.Value>
                 </Setter>
+                <Style.Triggers>
+                    <Trigger Property="IsEnabled" Value="False">
+                        <Setter Property="Opacity" Value="0.35" />
+                    </Trigger>
+                </Style.Triggers>
             </Style>
 
         <Style TargetType="ScrollBar">
@@ -1079,36 +1032,35 @@
 <Style x:Key="HeaderSwitch" TargetType="CheckBox" BasedOn="{StaticResource CompactToggleSwitch}">
             <Setter Property="FontSize" Value="10" />
 </Style>
-<Style x:Key="FlatButton" TargetType="Button">
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
-            <Setter Property="Background" Value="{DynamicResource ControlBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Padding" Value="10,4" />
-            <Setter Property="Margin" Value="0,0,6,0" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Border>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-                <Style.Triggers>
-            <Trigger Property="IsEnabled" Value="False">
-                <Setter Property="Opacity" Value="0.35" />
-            </Trigger>
-        </Style.Triggers>
-</Style>
+            <Style x:Key="NavigationCollapseButton" TargetType="Button">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border Background="Transparent" Padding="{TemplateBinding Padding}">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True"><Setter Property="Opacity" Value="0.7" /></Trigger>
+                                <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.35" /></Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style x:Key="HeaderActionButton" TargetType="Button" BasedOn="{StaticResource GhostButton}">
+                <Setter Property="Background" Value="{DynamicResource HeaderActionButtonBrush}" />
+            </Style>
+            <Style x:Key="FlatButton" TargetType="Button" BasedOn="{StaticResource GhostButton}">
+                <Setter Property="Padding" Value="10,4" />
+                <Setter Property="Margin" Value="0,0,6,0" />
+            </Style>
 
             <Style x:Key="HotkeyRow" TargetType="Border">
                 <Setter Property="Background" Value="{DynamicResource WideSwitchRowBrush}" />
-                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="CornerRadius" Value="8" />
                 <Setter Property="Padding" Value="12,8" />

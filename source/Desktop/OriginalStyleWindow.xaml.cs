@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 ﻿using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -442,9 +442,6 @@ public partial class OriginalStyleWindow : Window
             TaskbarIcon.Update(this, AppTheme.ShellIsDark);
         };
         ApplyDarkTitleBar(_dark);
-        ApplyDockOpacity();
-        MigrateButtonOpacityDefault();
-        ApplyButtonOpacity();
         _gcuModeOsdTimer.Tick += (_, _) => TimedUiAction("PollGcuModeOsd", PollGcuModeOsd);
         _gcuModeOsdTimer.Start();
         MROToolkit.Helpers.MicrophoneService.MutedChanged += OnMicMutedChanged;
@@ -646,8 +643,10 @@ public partial class OriginalStyleWindow : Window
             HighlightSegment(GpuDirectButton);
             HighlightSegment(BatteryLongButton);
         }
+        FloatingDock.SizeChanged += (_, _) => UpdateDockFade();
         MainScroll.SizeChanged += delegate
         {
+            UpdateDockFade();
             UpdateContentWidth();
             SyncMainScrollBar();
         };
@@ -2286,7 +2285,7 @@ internal (bool Enabled, (string Label, object? Tag)[] Options, int Selected) Wid
         {
             _brightnessRevision++;
             if (_services != null) { DashboardCommands.SetBrightness(value); } else { ScreenBrightness.Set(value); }
-            OsdService.Show(QuickGlyph("monitoroff"), WpfStrings.OsdBrightness, value + "%");
+            OsdService.Show("brightness", WpfStrings.OsdBrightness, value + "%");
         }
         catch
         {
@@ -4435,11 +4434,24 @@ internal (bool Enabled, (string Label, object? Tag)[] Options, int Selected) Wid
         {
             _brightnessRevision++;
             if (_services != null) { _services.Display.SetBrightness(value); } else { ScreenBrightness.Set(value); }
-            OsdService.Show(QuickGlyph("monitoroff"), WpfStrings.OsdBrightness, value + "%");
+            OsdService.Show("brightness", WpfStrings.OsdBrightness, value + "%");
         }
         catch
         {
         }
+    }
+
+    private void UpdateDockFade()
+    {
+        double top = MainScroll.ActualHeight - FloatingDock.ActualHeight - FloatingDock.Margin.Bottom;
+        if (top <= 0 || FloatingDock.ActualHeight <= 0) return;
+        var fade = new LinearGradientBrush(Colors.Black, Colors.Transparent,
+            new Point(0, Math.Max(0, top - 16)), new Point(0, top + 6))
+        {
+            MappingMode = BrushMappingMode.Absolute
+        };
+        fade.Freeze();
+        MainScroll.OpacityMask = fade;
     }
 
     private void UpdateContentWidth()
@@ -4541,16 +4553,13 @@ internal (bool Enabled, (string Label, object? Tag)[] Options, int Selected) Wid
 
     private static void ClearSegmentBorders(IEnumerable<ToggleButton> buttons)
     {
-        Brush gray = (Brush)Application.Current.Resources["CardBorderBrush"];
-        Brush normal = (Brush)Application.Current.Resources["ControlBrush"];
-        FontFamily regular = (FontFamily)Application.Current.Resources["AppFontFamily"];
         foreach (ToggleButton button in buttons)
         {
-            button.BorderBrush = gray;
-            button.BorderThickness = new Thickness(1);
-            button.Background = normal;
-            button.FontFamily = regular;
-            button.FontWeight = FontWeights.Normal;
+            button.ClearValue(BorderBrushProperty);
+            button.ClearValue(BackgroundProperty);
+            button.ClearValue(ForegroundProperty);
+            button.ClearValue(FontFamilyProperty);
+            button.ClearValue(FontWeightProperty);
         }
     }
 
@@ -4561,16 +4570,12 @@ internal (bool Enabled, (string Label, object? Tag)[] Options, int Selected) Wid
             return;
         }
         ClearSegmentBorders(grid);
-        Brush gray = (Brush)Application.Current.Resources["CardBorderBrush"];
-        Brush normal = (Brush)Application.Current.Resources["ControlBrush"];
-        FontFamily regular = (FontFamily)Application.Current.Resources["AppFontFamily"];
-        FontFamily bold = (FontFamily)Application.Current.Resources["AppFontBoldFamily"];
-        Color color = overrideColor ?? ((SolidColorBrush)Application.Current.Resources["AccentBrush"]).Color;
-        selected.BorderBrush = new SolidColorBrush(color);
-        // 高亮仍用 1px 边框，避免 2px 改变布局宽度导致后面的按钮换行。
-        selected.BorderThickness = new Thickness(1);
-        selected.Background = normal;
-        selected.FontFamily = bold;
+        if (overrideColor is Color color)
+        {
+            selected.BorderBrush = new SolidColorBrush(color);
+            selected.Foreground = selected.BorderBrush;
+        }
+        selected.SetResourceReference(FontFamilyProperty, "AppFontBoldFamily");
         selected.FontWeight = FontWeights.Bold;
     }
 
@@ -7642,8 +7647,11 @@ internal (bool Enabled, (string Label, object? Tag)[] Options, int Selected) Wid
         {
             return;
         }
-        bool ok = await DashboardCommands.SetQuickAsync(key, tile.IsChecked == true);
-        if (key == "micmute" && _backendProbe != null)
+        var change = DashboardCommands.SetQuickAsync(key, tile.IsChecked == true);
+        long revision = _backendProbe.FanBoostRevision;
+        bool ok = await change;
+        if (key == "fanboost" && revision != _backendProbe?.FanBoostRevision) return;
+        if (key is "micmute" or "fanboost" && _backendProbe != null)
         {
             tile.IsChecked = _backendProbe.QuickState(key);
         }
@@ -7727,7 +7735,7 @@ internal (bool Enabled, (string Label, object? Tag)[] Options, int Selected) Wid
         {
             if (child is ToggleButton tile && tile.Tag is string key)
             {
-                if (sampled == null) UpdateQuickTile(tile, key, probe);
+                if (sampled == null || (key == "fanboost" && probe.IsBaolongda)) UpdateQuickTile(tile, key, probe);
                 else if (sampled.TryGetValue(key, out bool on)) tile.IsChecked = on;
             }
         }
@@ -8216,11 +8224,14 @@ internal (bool Enabled, (string Label, object? Tag)[] Options, int Selected) Wid
     {
         if (sender is CheckBox box && box.Tag is string key && _backendProbe != null)
         {
-            bool ok = await DashboardCommands.SetQuickAsync(key, box.IsChecked == true);
-            if (!ok)
-            {
+            var change = DashboardCommands.SetQuickAsync(key, box.IsChecked == true);
+            long revision = _backendProbe.FanBoostRevision;
+            bool ok = await change;
+            if (key == "fanboost" && revision != _backendProbe?.FanBoostRevision) return;
+            if (key == "fanboost" && _backendProbe?.IsBaolongda == true)
+                box.IsChecked = _backendProbe.QuickState(key);
+            else if (!ok)
                 box.IsChecked = !(box.IsChecked == true);
-            }
             string quickLabel = QuickSwitchService.DisplayLabel(key);
             StatusText.Text = ok ? WpfStrings.SwitchedPrefix + quickLabel : WpfStrings.SwitchFailedPrefix + quickLabel;
             UpdateMoreSwitchCount();
@@ -9111,7 +9122,7 @@ internal (bool Enabled, (string Label, object? Tag)[] Options, int Selected) Wid
             WindowBackdrop.Disable(this);
             BackgroundScrim.Fill = _dark
                 ? new SolidColorBrush(Color.FromArgb(0x99, 0, 0, 0))
-                : new SolidColorBrush(Color.FromArgb(0x66, 255, 255, 255));
+                : new SolidColorBrush(((SolidColorBrush)FindResource("WindowBgBrush")).Color) { Opacity = 0.4 };
             BackgroundImage.Visibility = Visibility.Visible;
             BackgroundScrim.Visibility = Visibility.Visible;
             return;
@@ -14052,8 +14063,6 @@ return;
         _dark = dark;
         AppTheme.Apply(_dark);
         ApplyDarkTitleBar(_dark);
-        ApplyDockOpacity();
-        ApplyButtonOpacity();
         _trayIcon?.SetTheme(_dark);
         ThemeButton.Content = _dark ? WpfStrings.LightTheme : WpfStrings.DarkTheme;
         AppConfig.Set("ui_dark_theme", _dark ? 1 : 0);
@@ -14081,8 +14090,6 @@ return;
         _dark = !_dark;
         AppTheme.Apply(_dark);
         ApplyDarkTitleBar(_dark);
-        ApplyDockOpacity();
-        ApplyButtonOpacity();
         _trayIcon?.SetTheme(_dark);
         ThemeButton.Content = _dark ? WpfStrings.LightTheme : WpfStrings.DarkTheme;
         AppConfig.Set("ui_dark_theme", _dark ? 1 : 0);
@@ -14426,44 +14433,6 @@ return;
         catch
         {
         }
-    }
-
-    private static void MigrateButtonOpacityDefault()
-    {
-        if (AppConfig.Is("ui_button_opacity_v2"))
-        {
-            return;
-        }
-        int previous = AppConfig.Get("ui_button_opacity", 100);
-        if (previous >= 100)
-        {
-            AppConfig.Set("ui_button_opacity", 60);
-            AppConfig.Set("ui_button_opacity_v2", 1);
-            AppConfig.Flush();
-        }
-    }
-
-    internal void ApplyButtonOpacity()
-    {
-        int opacity = Math.Clamp(AppConfig.Get("ui_button_opacity", 60), 0, 100);
-        byte alpha = (byte)(opacity * 255 / 100);
-        Color normal = _dark
-            ? Color.FromArgb(alpha, 0x2A, 0x30, 0x38)
-            : Color.FromArgb(alpha, 0xE8, 0xEC, 0xF2);
-        Color hover = _dark
-            ? Color.FromArgb(alpha, 0x36, 0x3D, 0x47)
-            : Color.FromArgb(alpha, 0xDD, 0xE2, 0xEA);
-        Application.Current.Resources["ControlBrush"] = new SolidColorBrush(normal);
-        Application.Current.Resources["ControlHoverBrush"] = new SolidColorBrush(hover);
-    }
-
-    internal void ApplyDockOpacity()
-    {
-        int opacity = Math.Clamp(AppConfig.Get("ui_dock_opacity", 40), 0, 100);
-        byte alpha = (byte)(opacity * 255 / 100);
-        Color baseColor = _dark ? Color.FromRgb(0x16, 0x1A, 0x20) : Colors.White;
-        Application.Current.Resources["DockBrush"] =
-            new SolidColorBrush(Color.FromArgb(alpha, baseColor.R, baseColor.G, baseColor.B));
     }
 
     private void ApplyDarkTitleBar(bool dark)

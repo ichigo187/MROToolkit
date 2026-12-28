@@ -69,11 +69,8 @@ Source: "files\WinRT.Runtime.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "files\Resources\DefaultCurve_Gaming.json"; DestDir: "{app}\Resources"; Flags: ignoreversion 
 Source: "files\Resources\DefaultCurve_Office.json"; DestDir: "{app}\Resources"; Flags: ignoreversion 
 Source: "files\Resources\DefaultCurve_Turbo.json"; DestDir: "{app}\Resources"; Flags: ignoreversion 
-Source: "files\Resources\qrcode3.png"; DestDir: "{app}\Resources"; Flags: ignoreversion 
-Source: "files\Resources\qrcode4.png"; DestDir: "{app}\Resources"; Flags: ignoreversion
-
-Source: "files\Resources\qrcode3.png"; DestDir: "{app}\Assets\Resources"; Flags: ignoreversion
-Source: "files\Resources\qrcode4.png"; DestDir: "{app}\Assets\Resources"; Flags: ignoreversion
+Source: "files\Assets\Resources\qrcode1.png"; DestDir: "{app}\Assets\Resources"; Flags: ignoreversion
+Source: "files\Assets\Resources\qrcode2.png"; DestDir: "{app}\Assets\Resources"; Flags: ignoreversion
 ; 根因： 驱动组件【一直在】`installer-src\files\usbmmidd_v2`（7 个文件 ），
 ; 但 本文件的 [Files] 从来没有引用过它（`git log -S usbmmidd -- installer-src/install_script.iss` 空 ）
 ; ⇒ 装完 `{app}\usbmmidd_v2` 根本不存在 ⇒ `VirtualDisplayBlank.VerifyDriverFiles` 判缺失

@@ -2,7 +2,7 @@ using System;
 
 namespace MROToolkit.Hardware;
 
-internal sealed class BaolongdaFanBoostResponse(int targetRpm, int baselineFirst, int baselineSecond, bool takeoverVerified)
+internal sealed class BaolongdaFanBoostResponse(int targetRpm, int baselineFirst, int baselineSecond, bool takeoverVerified, bool requireFullSpeed = false)
 {
 	private int _consecutive;
 
@@ -13,11 +13,16 @@ internal sealed class BaolongdaFanBoostResponse(int targetRpm, int baselineFirst
 		return _consecutive >= 2;
 	}
 
-	/// <summary>只要看到转速相对基线有响应就算接管成功；目标值仅作理想值参考。</summary>
+	/// <summary>兼容机型的最低升速幅度。</summary>
 	private const int MinResponseRpm = 120;
 
 	private bool Matches(int rpm, int baseline)
 	{
+		if (requireFullSpeed)
+		{
+			// 6000 RPM 目标允许 5% 机械转速偏差，短暂起转不代表已满转。
+			return rpm >= targetRpm * 95 / 100;
+		}
 		if (rpm <= 0)
 		{
 			return false;

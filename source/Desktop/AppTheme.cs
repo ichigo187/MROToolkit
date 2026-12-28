@@ -8,7 +8,9 @@ namespace MROToolkit.Desktop;
 internal static class AppTheme
 {
     internal const string DarkWindowBackgroundHex = "#0B0D10";
-    internal const string LightWindowBackgroundHex = "#F7F8FA";
+    // Miuix light surface and surfaceContainer colors.
+    internal const string LightWindowBackgroundHex = "#F7F7F7";
+    internal const string LightCardBackgroundHex = "#FFFFFF";
 
     private static readonly Lazy<BitmapImage> LightIcon = new(() => LoadIcon("app.png"));
     private static readonly Lazy<BitmapImage> DarkIcon = new(() => LoadIcon("app-dark.png"));
@@ -116,28 +118,29 @@ internal static class AppTheme
             resources["AppIconAccent"] = icon;
         }
         RefreshShellIcon();
+        resources["CardStrokeBrush"] = Brush(dark ? "#19000000" : "#0F000000");
+        resources["ButtonStrokeBrush"] = dark
+            ? GradientBrush("#12FFFFFF", "#18FFFFFF")
+            : GradientBrush("#0F000000", "#29000000");
         if (dark)
         {
             ApplyToggleTheme(resources, dark: true);
             resources["WindowBgBrush"] = Brush(DarkWindowBackgroundHex);
-            resources["CardBrush"] = Brush("#FF12161D");
-            resources["DockBrush"] = Brush("#66161A20");
+            resources["CardBrush"] = Brush("#FF232326");
+            resources["HeaderActionButtonBrush"] = Brush("#FF3A3E46");
+            resources["ButtonFeedbackBrush"] = Brush("#FFFFFFFF");
             resources["CardBorderBrush"] = Brush("#2AFFFFFF");
-            resources["ControlBrush"] = Brush("#FF252A34");
-            resources["ControlHoverBrush"] = Brush("#FF303743");
             resources["NavHoverBrush"] = Brush("#14FFFFFF");
             resources["NavSelectionBrush"] = Brush("#1FFFFFFF");
             resources["TextBrush"] = Brush("#F3F5F8");
             resources["MutedBrush"] = Brush("#CBD5E1");
             resources["HeaderStatBrush"] = Brush("#E2E9F2");
             resources["TrackBrush"] = Brush("#35FFFFFF");
-            resources["WideSwitchCardBrush"] = Brush("#FF12161D");
+            resources["WideSwitchCardBrush"] = Brush("#FF232326");
             resources["WideSwitchRowBrush"] = Brush("#0DFFFFFF");
             resources["WideSwitchRowHoverBrush"] = Brush("#1AFFFFFF");
             resources["WideSwitchTrackBrush"] = Brush("#FF536174");
             resources["PopupBrush"] = Brush("#F21B2029");
-            resources["SegmentCheckedBackgroundBrush"] = Brush("#22FFFFFF");
-            resources["SegmentCheckedForegroundBrush"] = Brush("#F3F5F8");
             resources["GpuOverclockOffBackgroundBrush"] = Brush("#A6515865");
             resources["GpuOverclockOffForegroundBrush"] = Brush("#F8FAFC");
             resources["GpuOverclockOnBackgroundBrush"] = Brush("#5538BDF8");
@@ -148,24 +151,21 @@ internal static class AppTheme
         {
             ApplyToggleTheme(resources, dark: false);
             resources["WindowBgBrush"] = Brush(LightWindowBackgroundHex);
-            resources["CardBrush"] = Brush("#FFE7EDF3");
-            resources["DockBrush"] = Brush("#66FFFFFF");
+            resources["CardBrush"] = Brush(LightCardBackgroundHex);
+            resources["HeaderActionButtonBrush"] = Brush("#FFE3E6EB");
+            resources["ButtonFeedbackBrush"] = Brush("#FF000000");
             resources["CardBorderBrush"] = Brush("#33000000");
-            resources["ControlBrush"] = Brush("#FFF7F9FB");
-            resources["ControlHoverBrush"] = Brush("#FFFFFFFF");
             resources["NavHoverBrush"] = Brush("#0D000000");
             resources["NavSelectionBrush"] = Brush("#14000000");
             resources["TextBrush"] = Brush("#1B2029");
             resources["MutedBrush"] = Brush("#5A6574");
             resources["HeaderStatBrush"] = Brush("#3E4A59");
             resources["TrackBrush"] = Brush("#26000000");
-            resources["WideSwitchCardBrush"] = Brush("#FFE7EDF3");
+            resources["WideSwitchCardBrush"] = Brush(LightCardBackgroundHex);
             resources["WideSwitchRowBrush"] = Brush("#A6FFFFFF");
             resources["WideSwitchRowHoverBrush"] = Brush("#E6FFFFFF");
             resources["WideSwitchTrackBrush"] = Brush("#FFD0D9E3");
             resources["PopupBrush"] = Brush("#FFFFFFFF");
-            resources["SegmentCheckedBackgroundBrush"] = Brush("#1A3B82F6");
-            resources["SegmentCheckedForegroundBrush"] = Brush("#1B2029");
             resources["GpuOverclockOffBackgroundBrush"] = Brush("#FFDDE3EA");
             resources["GpuOverclockOffForegroundBrush"] = Brush("#273444");
             resources["GpuOverclockOnBackgroundBrush"] = Brush("#663B82F6");
@@ -173,6 +173,8 @@ internal static class AppTheme
             resources["GpuOverclockOnForegroundBrush"] = Brush("#1D4ED8");
         }
         ApplyCardOpacity();
+        ApplyButtonOpacity();
+        ApplyDockOpacity();
         ThemeChanged?.Invoke();
     }
 
@@ -181,6 +183,7 @@ internal static class AppTheme
         SolidColorBrush brush = new(color);
         SolidColorBrush pointerOver = new(color) { Opacity = 0.9 };
         SolidColorBrush pressed = new(color) { Opacity = 0.8 };
+        resources["SegmentCheckedBackgroundBrush"] = new SolidColorBrush(color) { Opacity = 0.16 };
         resources["ToggleSwitchFillOn"] = brush;
         resources["ToggleSwitchFillOnPointerOver"] = pointerOver;
         resources["ToggleSwitchFillOnPressed"] = pressed;
@@ -203,54 +206,9 @@ internal static class AppTheme
 
     private static void ApplyToggleTheme(ResourceDictionary resources, bool dark)
     {
-        if (dark)
-        {
-            resources["ToggleSwitchFillOff"] = Brush("#19000000");
-            resources["ToggleSwitchFillOffPointerOver"] = Brush("#0BFFFFFF");
-            resources["ToggleSwitchFillOffPressed"] = Brush("#12FFFFFF");
-            resources["ToggleSwitchFillOffDisabled"] = Brush("#00FFFFFF");
-            resources["ToggleSwitchFillOnDisabled"] = Brush("#28FFFFFF");
-            resources["ToggleSwitchStrokeOff"] = Brush("#8BFFFFFF");
-            resources["ToggleSwitchStrokeOffPointerOver"] = Brush("#8BFFFFFF");
-            resources["ToggleSwitchStrokeOffPressed"] = Brush("#8BFFFFFF");
-            resources["ToggleSwitchStrokeOffDisabled"] = Brush("#28FFFFFF");
-            resources["ToggleSwitchStrokeOnDisabled"] = Brush("#28FFFFFF");
-            resources["ToggleSwitchKnobFillOff"] = Brush("#C5FFFFFF");
-            resources["ToggleSwitchKnobFillOffPointerOver"] = Brush("#C5FFFFFF");
-            resources["ToggleSwitchKnobFillOffPressed"] = Brush("#C5FFFFFF");
-            resources["ToggleSwitchKnobFillOffDisabled"] = Brush("#5DFFFFFF");
-            resources["ToggleSwitchKnobFillOn"] = Brush("#FF000000");
-            resources["ToggleSwitchKnobFillOnPointerOver"] = Brush("#FF000000");
-            resources["ToggleSwitchKnobFillOnPressed"] = Brush("#FF000000");
-            resources["ToggleSwitchKnobFillOnDisabled"] = Brush("#77000000");
-            resources["ToggleSwitchContentForeground"] = Brush("#FFFFFFFF");
-            resources["ToggleSwitchContentForegroundDisabled"] = Brush("#5DFFFFFF");
-            resources["ToggleSwitchFocusBrush"] = Brush("#FFFFFFFF");
-        }
-        else
-        {
-            resources["ToggleSwitchFillOff"] = Brush("#06000000");
-            resources["ToggleSwitchFillOffPointerOver"] = Brush("#0F000000");
-            resources["ToggleSwitchFillOffPressed"] = Brush("#18000000");
-            resources["ToggleSwitchFillOffDisabled"] = Brush("#00FFFFFF");
-            resources["ToggleSwitchFillOnDisabled"] = Brush("#37000000");
-            resources["ToggleSwitchStrokeOff"] = Brush("#72000000");
-            resources["ToggleSwitchStrokeOffPointerOver"] = Brush("#72000000");
-            resources["ToggleSwitchStrokeOffPressed"] = Brush("#72000000");
-            resources["ToggleSwitchStrokeOffDisabled"] = Brush("#51000000");
-            resources["ToggleSwitchStrokeOnDisabled"] = Brush("#37000000");
-            resources["ToggleSwitchKnobFillOff"] = Brush("#9E000000");
-            resources["ToggleSwitchKnobFillOffPointerOver"] = Brush("#9E000000");
-            resources["ToggleSwitchKnobFillOffPressed"] = Brush("#9E000000");
-            resources["ToggleSwitchKnobFillOffDisabled"] = Brush("#5C000000");
-            resources["ToggleSwitchKnobFillOn"] = Brush("#FFFFFFFF");
-            resources["ToggleSwitchKnobFillOnPointerOver"] = Brush("#FFFFFFFF");
-            resources["ToggleSwitchKnobFillOnPressed"] = Brush("#FFFFFFFF");
-            resources["ToggleSwitchKnobFillOnDisabled"] = Brush("#A3FFFFFF");
-            resources["ToggleSwitchContentForeground"] = Brush("#E4000000");
-            resources["ToggleSwitchContentForegroundDisabled"] = Brush("#5C000000");
-            resources["ToggleSwitchFocusBrush"] = Brush("#FF000000");
-        }
+        resources["ToggleSwitchFillOff"] = Brush(dark ? "#FF505055" : "#FFD0D2D8");
+        resources["ToggleSwitchKnobFillOn"] = Brush("#FFFFFFFF");
+        resources["ToggleSwitchContentForeground"] = Brush(dark ? "#FFF3F5F8" : "#FF1B2029");
     }
 
     private static void ApplyFormControlTheme(ResourceDictionary resources, bool dark)
@@ -335,12 +293,32 @@ internal static class AppTheme
         Apply(IsDark);
     }
 
+    internal static void ApplyButtonOpacity()
+    {
+        var resources = Application.Current.Resources;
+        double opacity = Math.Clamp(AppConfig.Get("ui_button_opacity", 60), 0, 100) / 100.0;
+        // 浅色按钮叠在白卡片上，按默认半透明效果留出明度差。
+        var normal = Brush(IsDark ? "#404040" : "#E1E4E8");
+        var hover = Brush(IsDark ? "#494949" : "#CFD4DA");
+        normal.Opacity = hover.Opacity = opacity;
+        resources["ButtonSurfaceBrush"] = normal;
+        resources["ControlBrush"] = normal;
+        resources["ControlHoverBrush"] = hover;
+    }
+
+    internal static void ApplyDockOpacity()
+    {
+        var dock = Brush(IsDark ? "#232326" : LightCardBackgroundHex);
+        dock.Opacity = Math.Clamp(AppConfig.Get("ui_dock_opacity", 60), 0, 100) / 100.0;
+        Application.Current.Resources["DockBrush"] = dock;
+    }
+
     internal static void ApplyCardOpacity()
     {
         try
         {
             ResourceDictionary resources = Application.Current.Resources;
-            int opacity = Math.Clamp(AppConfig.Get("ui_card_opacity", 40), 0, 100);
+            int opacity = Math.Clamp(AppConfig.Get("ui_card_opacity", 60), 0, 100);
             foreach (string key in new[] { "CardBrush", "WideSwitchCardBrush" })
             {
                 if (resources[key] is SolidColorBrush brush)

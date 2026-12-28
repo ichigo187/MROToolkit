@@ -3,6 +3,39 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              FontFamily="{DynamicResource AppFontFamily}">
     <UserControl.Resources>
+        <DataTemplate x:Key="EffectOptionContent">
+            <StackPanel Orientation="Horizontal">
+                <Path Width="16" Height="16" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,7,0"
+                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
+                      StrokeThickness="1.4" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round">
+                    <Path.Style>
+                        <Style TargetType="Path">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=ToggleButton}}" Value="VibrantMode">
+                                    <Setter Property="Data" Value="M12,2 C6,2 2,6 2,12 S6,22 12,22 C16,22 14,19 14,17 Q14,15 17,15 C25,15 23,2 12,2 Z M7,10 a1,1 0 1 1 0.01,0 M11,6 a1,1 0 1 1 0.01,0 M17,8 a1,1 0 1 1 0.01,0 M7,15 a1,1 0 1 1 0.01,0" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=ToggleButton}}" Value="InternetMode">
+                                    <Setter Property="Data" Value="M12,2 A10,10 0 1 1 12,22 A10,10 0 1 1 12,2 M2,12 H22 M12,2 C6,7 6,17 12,22 C18,17 18,7 12,2" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=ToggleButton}}" Value="VideoMode">
+                                    <Setter Property="Data" Value="M5,4 H19 Q22,4 22,7 V17 Q22,20 19,20 H5 Q2,20 2,17 V7 Q2,4 5,4 Z M10,8 L16,12 10,16 Z" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=ToggleButton}}" Value="LowBlueMode">
+                                    <Setter Property="Data" Value="M1,12 Q12,-3 23,12 Q12,27 1,12 Z M12,8 A4,4 0 1 1 12,16 A4,4 0 1 1 12,8" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=ToggleButton}}" Value="CinemaMode">
+                                    <Setter Property="Data" Value="M3,10 H21 V19 Q21,21 19,21 H5 Q3,21 3,19 Z M3,10 L2,6 20,2 21,6 Z M7,5 L11,8 M13,4 L17,7" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=ToggleButton}}" Value="PhotoMode">
+                                    <Setter Property="Data" Value="M5,3 H19 Q22,3 22,6 V18 Q22,21 19,21 H5 Q2,21 2,18 V6 Q2,3 5,3 Z M2,18 L8,12 12,16 17,10 22,15 M8,6 A2,2 0 1 1 8,10 A2,2 0 1 1 8,6" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Path.Style>
+                </Path>
+                <TextBlock Text="{Binding}" VerticalAlignment="Center" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+            </StackPanel>
+        </DataTemplate>
         <Style x:Key="PageTitle" TargetType="TextBlock"><Setter Property="FontSize" Value="20" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
         <Style x:Key="CardTitle" TargetType="TextBlock" BasedOn="{StaticResource SectionTitle}" />
     </UserControl.Resources>
@@ -79,18 +112,18 @@
                             <Border x:Name="ScreenEffectCard" Style="{StaticResource Card}" Margin="0,0,0,2">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="0.4*" MinWidth="185" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel Margin="0,0,12,0">
-                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <DockPanel Margin="0,0,12,0">
+                                        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
                                             <TextBlock Text="{x:Static loc:WpfStrings.DisplayEffectEditorWindow_Text}" Style="{StaticResource CardTitle}" VerticalAlignment="Center" />
                                             <CheckBox x:Name="ScreenEffectToggle" Style="{StaticResource HeaderSwitch}" Margin="10,0,0,0" VerticalAlignment="Center"
                                                       AutomationProperties.Name="{x:Static loc:WpfStrings.ScreenEffectToggle_Content}" />
                                         </StackPanel>
-                                        <TextBlock Text="{x:Static loc:WpfStrings.ScreenPageView_Text_2}" Style="{StaticResource MutedText}" Margin="0,4,0,12" />
-                                        <WrapPanel x:Name="ScreenEffectOptionsPanel" />
-                                    </StackPanel>
+                                        <TextBlock DockPanel.Dock="Top" Text="{x:Static loc:WpfStrings.ScreenPageView_Text_2}" TextWrapping="Wrap" Style="{StaticResource MutedText}" Margin="0,4,0,12" />
+                                        <UniformGrid x:Name="ScreenEffectOptionsPanel" Columns="1" Margin="0,-2,0,-6" />
+                                    </DockPanel>
                                     <StackPanel Grid.Column="1" x:Name="ScreenEffectEditorPanel" Margin="12,0,0,0">
                                         <DockPanel LastChildFill="True">
                                             <Button DockPanel.Dock="Right" Content="{x:Static loc:WpfStrings.DisplayEffectEditorWindow_Content}" Style="{StaticResource FlatButton}" x:Name="ScreenPageEventControl2" />

@@ -618,7 +618,7 @@ internal static class EcPortIo
 	}
 
 	/// <summary> ACPI EC 读-改-写 0xB20（只改 bit1/bit3，保留其它位）+ 回读 </summary>
-	internal static bool TryWriteAcpiFanManualMask(bool fan1Manual, bool fan2Manual, out int readBack, out string note)
+	internal static bool TryWriteAcpiFanManualMask(bool fan1Manual, bool fan2Manual, out int readBack, out string note, bool refresh = false)
 	{
 		readBack = -1;
 		note = "";
@@ -630,7 +630,7 @@ internal static class EcPortIo
 		int wanted = (current & ~AcpiManualMaskBits)
 			| (fan1Manual ? AcpiManualMaskBitFan1 : 0)
 			| (fan2Manual ? AcpiManualMaskBitFan2 : 0);
-		if (current == wanted)
+		if (!refresh && current == wanted)
 		{
 			readBack = current;
 			note = "0xB20 已是目标值 0x" + current.ToString("X2") + "，无需写 ✅";

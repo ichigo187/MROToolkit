@@ -40,14 +40,11 @@
   </ItemGroup>
 
   <ItemGroup>
-  </ItemGroup>
-
-  <ItemGroup>
     <Content Include="Assets\Fonts\HarmonyOS_Sans_SC_Regular.ttf" Link="Fonts\HarmonyOS_Sans_SC_Regular.ttf" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\Fonts\HarmonyOS_Sans_SC_Bold.ttf" Link="Fonts\HarmonyOS_Sans_SC_Bold.ttf" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\LICENSES\**\*" Link="LICENSES\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="Assets\Resources\qrcode3.png" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="Assets\Resources\qrcode4.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\Resources\qrcode1.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\Resources\qrcode2.png" CopyToOutputDirectory="PreserveNewest" />
     <Resource Include="Assets\mrotoolkit-mini-overlay.png;Assets\mrotoolkit-wide-overlay.png" />
     <Resource Include="Assets\app.ico;Assets\mark-light.ico;Assets\mark-dark.ico" />
     <Resource Include="Assets\Icons\*.png" />

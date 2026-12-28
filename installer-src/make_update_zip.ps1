@@ -7,8 +7,8 @@
 # 其中记录版本、更新包名称、大小、SHA-256 与程序文件版本。
 #
 # 用法：
-# pwsh -File installer-src\make_update_zip.ps1 -SourceDir rebuild\lm_fix_build `
-# -Output dist\update\MRT-beta23.8.4-update.zip `
+# pwsh -File installer-src\make_update_zip.ps1 -SourceDir local-only\build\publish `
+# -Output dist\update\MRT-0.1.1alpha15-update.zip `
 # -Files MROToolkit.dll,MROToolkit.Core.dll -ExtraFiles dist\update\更新说明.txt
 param(
     [Parameter(Mandatory = $true)][string]$SourceDir,
@@ -33,7 +33,12 @@ function Split-ParamList($value) {
     return $out
 }
 
-$Files = Split-ParamList $Files
+$Files = @(Split-ParamList $Files | ForEach-Object { $_.Replace('\', '/') })
+if ($Files -contains 'MROToolkit.dll') {
+    foreach ($image in 'Assets/Resources/qrcode1.png','Assets/Resources/qrcode2.png') {
+        if ($Files -notcontains $image) { $Files += $image }
+    }
+}
 $ExtraFiles = Split-ParamList $ExtraFiles
 if ($null -eq $Version) { $Version = '' } else { $Version = $Version.Trim() }
 if ($null -eq $Tag) { $Tag = '' } else { $Tag = $Tag.Trim() }

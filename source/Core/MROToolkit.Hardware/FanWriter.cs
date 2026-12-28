@@ -111,7 +111,7 @@ internal static class FanWriter
 
 	private const int ManualBits = 0x0A;
 
-	private static bool TrySetManualMaskOn(FanWriteChannel channel, bool manual, out string detail, out bool requestAccepted)
+	private static bool TrySetManualMaskOn(FanWriteChannel channel, bool manual, out string detail, out bool requestAccepted, bool refresh = false)
 	{
 		requestAccepted = false;
 		int wantedBits = manual ? ManualBits : 0;
@@ -123,7 +123,7 @@ internal static class FanWriter
 				return false;
 			}
 			byte wanted = (byte)((before & ~ManualBits) | wantedBits);
-			requestAccepted = before == wanted || BaolongdaVendorEc.TryWriteByte(0xB20, wanted);
+			requestAccepted = (!refresh && before == wanted) || BaolongdaVendorEc.TryWriteByte(0xB20, wanted);
 			bool read = BaolongdaVendorEc.TryReadByte(0xB20, out byte immediate);
 			Thread.Sleep(120);
 			bool readSettled = BaolongdaVendorEc.TryReadByte(0xB20, out byte settled);
@@ -136,12 +136,12 @@ internal static class FanWriter
 		}
 		if (channel == FanWriteChannel.AcpiEc)
 		{
-			return EcPortIo.TryWriteAcpiFanManualMask(manual, manual, out _, out detail);
+			return EcPortIo.TryWriteAcpiFanManualMask(manual, manual, out _, out detail, refresh);
 		}
 		return SmuEcAccess.TryWriteManualMask(manual, manual, out detail);
 	}
 
-	internal static FanApplyResult ApplyManualTargets(int fan1Units, int fan2Units, out string detail, bool forBoost = false)
+	internal static FanApplyResult ApplyManualTargets(int fan1Units, int fan2Units, out string detail, bool forBoost = false, bool preferAcpiBoost = false)
 	{
 		lock (WriteGate)
 		{
@@ -154,18 +154,20 @@ internal static class FanWriter
 				detail = "接管时拒绝写入零转速目标";
 				return FanApplyResult.Failed;
 			}
-			if (forBoost && _controlChannel == FanWriteChannel.AcpiEc)
+			// 切换控制通道前，先确认原有接管已交回。
+			bool acpiBoost = forBoost && preferAcpiBoost && EcPortIo.TryReadEcIdentityAcpi(out _, out _, out _);
+			if (forBoost && _controlChannel != FanWriteChannel.None
+				&& (_controlChannel == FanWriteChannel.AcpiEc) != acpiBoost)
 			{
-				if (!TryReleaseOn(_controlChannel, out detail))
+				if (!TryReleaseBoostToFirmware(out detail, onlyIfOwned: true))
 				{
 					return FanApplyResult.Failed;
 				}
-				_controlChannel = FanWriteChannel.None;
 			}
 			FanWriteChannel vendorFallback = FanWriteChannel.None;
 			string vendorFallbackDetail = "";
 			detail = "没有可读接管位的 EC 通道";
-			foreach (FanWriteChannel channel in ControlCandidates(allowAcpiEc: !forBoost))
+			foreach (FanWriteChannel channel in ControlCandidates(allowAcpiEc: !forBoost, acpiBoost: acpiBoost))
 			{
 				if (!TryReadMaskOn(channel, out _))
 				{
@@ -227,11 +229,9 @@ internal static class FanWriter
 			}
 			bool targets = TryWriteTargetsOn(_controlChannel, Math.Min(fan1Units, 68), Math.Min(fan2Units, 68), out string targetDetail);
 			string maskDetail = "目标未写入，未申请接管";
-			bool accepted = false;
-			bool mask = targets && TrySetManualMaskOn(_controlChannel, manual: true, out maskDetail, out accepted);
-			detail = "通道=" + ChannelName(_controlChannel) + " · " + targetDetail + " · " + maskDetail
-				+ (mask || !accepted ? "" : " · 接管位回读未确认，按已接受的写入保持");
-			return targets && (mask || accepted);
+			bool mask = targets && TrySetManualMaskOn(_controlChannel, manual: true, out maskDetail, out _, refresh: true);
+			detail = "通道=" + ChannelName(_controlChannel) + " · " + targetDetail + " · " + maskDetail;
+			return targets && mask;
 		}
 	}
 
@@ -645,8 +645,13 @@ internal static class FanWriter
 			return TryReleaseToFirmwareCore(out detail, cpuTempC, gpuTempC);
 		}
 	}
-	private static System.Collections.Generic.IEnumerable<FanWriteChannel> ControlCandidates(bool allowAcpiEc = true)
+	private static System.Collections.Generic.IEnumerable<FanWriteChannel> ControlCandidates(bool allowAcpiEc = true, bool acpiBoost = false)
 	{
+		if (acpiBoost)
+		{
+			yield return FanWriteChannel.AcpiEc;
+			yield break;
+		}
 		if (_controlChannel != FanWriteChannel.None)
 		{
 			yield return _controlChannel;

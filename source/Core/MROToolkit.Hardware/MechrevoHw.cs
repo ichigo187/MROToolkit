@@ -5832,9 +5832,10 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 	private static int _fanBoostStopRequested;
 	private static volatile bool _fanBoostReleasePending;
 	private const int FanBoostReleaseMaxAttempts = 3;
-	private const int FanBoostReassertMs = 2500;
+	private const int FanBoostReassertMs = 1000;
 	private const int FanBoostReassertBackoffMs = 5000;
-	private static int _fanBoostUnits;
+	private int _fanBoostUnits;
+	private Timer? _fanBoostTimer;
 	private long _fanBoostNextReassertTick;
 	private int _fanBoostReassertFailures;
 	private int _fanBoostReleaseAttempts;
@@ -6177,15 +6178,8 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 
 	private void SetIntelTccRange(int tjMax)
 	{
-		int maximum = Math.Min(100, tjMax);
-		int minimum = Math.Max(75, tjMax - 30);
-		if (maximum <= minimum)
-		{
-			minimum = 75;
-			maximum = 100;
-		}
-		TccMinimum = minimum;
-		TccMaximum = maximum;
+		TccMinimum = 60;
+		TccMaximum = tjMax > TccMinimum ? Math.Min(100, tjMax) : 100;
 	}
 
 	private int ResolveIntelTccOriginalOffset(int currentOffset)
@@ -6390,7 +6384,7 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 	/// 强冷「通道自证」：写后的目标/掩码、解锁位、固件手动位与实测转速压成一行，按判定结果去重（只读）。
 	/// <para>目的：让诊断包一句话回答「EC 写入到底生效没有」，不再靠猜。</para>
 	/// </summary>
-	internal bool TrySetFanBoostViaBackend(bool on, out bool confirmed)
+	internal bool TrySetFanBoostViaBackend(bool on, out bool confirmed, CancellationToken cancellation = default)
 	{
 		if (!UsesBaolongda)
 		{
@@ -6409,7 +6403,7 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 		}
 		try
 		{
-			return SetBaolongdaFanBoost(on, out confirmed);
+			return SetBaolongdaFanBoost(on, out confirmed, cancellation);
 		}
 		finally
 		{
@@ -6417,7 +6411,7 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 		}
 	}
 
-	private bool SetBaolongdaFanBoost(bool on, out bool confirmed)
+	private bool SetBaolongdaFanBoost(bool on, out bool confirmed, CancellationToken cancellation)
 	{
 		confirmed = false;
 		if (!on)
@@ -6436,6 +6430,7 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 			Logger.WriteError("[fan] 强冷：声明表判为不可用 ⇒ 拒绝写入（未碰 EC）");
 			return true;
 		}
+		if (cancellation.IsCancellationRequested || _disposed) return true;
 		if (_fanBoostActive)
 		{
 			confirmed = true;
@@ -6483,12 +6478,15 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 			: BaolongdaProfile.FanTrueMaxUnits40Series;
 		units = Math.Clamp(units, 1, BaolongdaProfile.FanManualMaxUnits100Rpm);
 		int targetRpm = units * 100;
-		if (FanBoostReleasePending)
+		if (FanBoostReleasePending || cancellation.IsCancellationRequested || _disposed)
 		{
 			TryReleaseBaolongdaFanBoost(onlyIfOwned: false);
 			return true;
 		}
-		FanApplyResult applyResult = FanWriter.ApplyManualTargets(units, units, out string ecDetail, forBoost: true);
+		bool requireFullSpeed = DgpuGeneration == DgpuGenerationKind.Gen40
+			&& string.Equals(BoardWhitelist.ReadBoardProduct(), "MRID6-23", StringComparison.OrdinalIgnoreCase);
+		FanApplyResult applyResult = FanWriter.ApplyManualTargets(units, units, out string ecDetail,
+			forBoost: true, preferAcpiBoost: requireFullSpeed);
 		bool takeoverVerified = applyResult == FanApplyResult.TakeoverVerified;
 		bool sampled = false;
 		int peakFirst = -1;
@@ -6496,16 +6494,19 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 		long start = Environment.TickCount64;
 		if (applyResult != FanApplyResult.Failed)
 		{
+			_fanBoostUnits = units;
+			_fanBoostReassertFailures = 0;
+			_fanBoostNextReassertTick = start + FanBoostReassertMs;
 			// 升速慢的机型要给足时间；一旦有响应就立刻返回，不必等满窗口。
 			int timeoutMs = takeoverVerified ? 20_000 : 30_000;
-			var response = new BaolongdaFanBoostResponse(targetRpm, baselineFirst, baselineSecond, takeoverVerified);
+			var response = new BaolongdaFanBoostResponse(targetRpm, baselineFirst, baselineSecond, takeoverVerified, requireFullSpeed);
 			while (!FanBoostReleasePending && Environment.TickCount64 - start < timeoutMs)
 			{
-				Thread.Sleep(500);
-				if (FanBoostReleasePending)
+				if (cancellation.WaitHandle.WaitOne(500) || FanBoostReleasePending || _disposed)
 				{
 					break;
 				}
+				ReassertBaolongdaFanBoost();
 				bool readOk = TryReadFanSpeedsViaBackend(out int first, out int second);
 				if (readOk)
 				{
@@ -6520,10 +6521,10 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 				}
 			}
 		}
-		bool stopRequested = FanBoostReleasePending;
+		bool stopRequested = FanBoostReleasePending || cancellation.IsCancellationRequested || _disposed;
 		confirmed = confirmed && !stopRequested;
 		string result = stopRequested ? "收到关闭请求" : confirmed ? "双路转速已响应" : applyResult == FanApplyResult.Failed
-			? "EC 下发失败" : sampled ? "EC 未响应（转速无抬升）" : "未取得转速采样";
+			? "EC 下发失败" : sampled ? "双路转速未达到确认条件" : "未取得转速采样";
 		double waitedSeconds = (Environment.TickCount64 - start) / 1000.0;
 		Logger.WriteLine($"[fan] 强冷：{result} · 目标={targetRpm} RPM · {ecDetail}"
 			+ $" · 基线={baselineFirst}/{baselineSecond} · 峰值={peakFirst}/{peakSecond} RPM · 观察={waitedSeconds:0.0}s");
@@ -6532,9 +6533,8 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 			_fanBoostActive = true;
 			FanBoost = true;
 			QuickSwitches["fanboost"] = true;
-			_fanBoostUnits = units;
-			_fanBoostReassertFailures = 0;
-			_fanBoostNextReassertTick = Environment.TickCount64 + FanBoostReassertMs;
+			_fanBoostTimer = new Timer(MaintainBaolongdaFanBoost, null,
+				Math.Max(1, _fanBoostNextReassertTick - Environment.TickCount64), Timeout.Infinite);
 			return true;
 		}
 		bool rolledBack = TryReleaseBaolongdaFanBoost(onlyIfOwned: !stopRequested);
@@ -6544,6 +6544,15 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 
 	/// <summary>有界重试交回：切档/退出时不依赖后续节拍。</summary>
 	internal bool ReleaseFanBoostForExit(int attempts = 3)
+	{
+		Interlocked.Exchange(ref _fanBoostStopRequested, 1);
+		lock (_fanCurveIoGate)
+		{
+			return ReleaseFanBoostWithRetry(attempts);
+		}
+	}
+
+	private bool ReleaseFanBoostWithRetry(int attempts)
 	{
 		bool released = false;
 		for (int i = 0; i < Math.Max(1, attempts); i++)
@@ -6561,6 +6570,8 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 
 	private bool TryReleaseBaolongdaFanBoost(bool onlyIfOwned)
 	{
+		_fanBoostTimer?.Dispose();
+		_fanBoostTimer = null;
 		_fanBoostReleasePending = true;
 		if (Interlocked.Exchange(ref _fanBoostStopRequested, 0) != 0)
 		{
@@ -6604,13 +6615,35 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 		return true;
 	}
 
+	private void MaintainBaolongdaFanBoost(object? state)
+	{
+		lock (_fanCurveIoGate)
+		{
+			if (_disposed || !FanBoostActive || _fanBoostTimer == null) return;
+			ReassertBaolongdaFanBoost();
+			long delay = Math.Max(1, _fanBoostNextReassertTick - Environment.TickCount64);
+			_fanBoostTimer.Change(delay, Timeout.Infinite);
+		}
+	}
+
 	private void ReassertBaolongdaFanBoost()
 	{
-		if (_fanBoostUnits <= 0 || Environment.TickCount64 < _fanBoostNextReassertTick)
+		long now = Environment.TickCount64;
+		if (_fanBoostUnits <= 0 || FanBoostReleasePending || _disposed || now < _fanBoostNextReassertTick)
 		{
 			return;
 		}
-		bool ok = FanWriter.TryReassertManualTargets(_fanBoostUnits, _fanBoostUnits, out string detail);
+		bool ok;
+		string detail;
+		try
+		{
+			ok = FanWriter.TryReassertManualTargets(_fanBoostUnits, _fanBoostUnits, out detail);
+		}
+		catch (Exception ex)
+		{
+			ok = false;
+			detail = ex.Message;
+		}
 		if (ok)
 		{
 			if (_fanBoostReassertFailures > 0)
@@ -6618,7 +6651,7 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 				Logger.WriteLine("[fan] 强冷：接管重申已恢复 · " + detail);
 			}
 			_fanBoostReassertFailures = 0;
-			_fanBoostNextReassertTick = Environment.TickCount64 + FanBoostReassertMs;
+			_fanBoostNextReassertTick = Math.Max(now + FanBoostReassertMs, Environment.TickCount64 + 100);
 			return;
 		}
 		_fanBoostReassertFailures++;
@@ -7719,11 +7752,6 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 				}
 				return false;
 			}
-			if (_fanBoostActive)
-			{
-				// 强冷期间按固定节拍重申接管位，固件丢位后自动补回。
-				ReassertBaolongdaFanBoost();
-			}
 			if (_fanCurveRestorePending && !_fanBoostActive)
 			{
 				_fanCurveRestorePending = false;
@@ -8028,6 +8056,8 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 	/// <summary>把风扇交回固件控制（两通道手动开关置 0，确认后再把目标归零）。</summary>
 	internal void RestoreBaolongdaFanFirmwareControl()
 	{
+		if (UsesBaolongda && Volatile.Read(ref _fanBoostUnits) > 0)
+			Interlocked.Exchange(ref _fanBoostStopRequested, 1);
 		if (!Monitor.TryEnter(_fanCurveIoGate, 5000))
 		{
 			// 先停掉闭环，避免交回后 tick 继续写旧目标；再由下一轮 tick 重试交回。
@@ -11466,35 +11496,13 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 		int num7 = OptionalInt(o, "CPU_AmdTccTarget", -1);
 		if (IsAmdPlatformForLimits)
 		{
-			TccMinimum = 85;
-			TccMaximum = ((TccRawMaximum > 0) ? TccRawMaximum : 95);
-			if (TccMinimum >= TccMaximum)
-			{
-				TccMinimum = Math.Max(0, TccMaximum - 10);
-			}
-			goto IL_066f;
-		}
-		int num8 = ((TjMax > 0) ? TjMax : 100);
-		int num9;
-		if (TccRawMinimum == 0)
-		{
-			num9 = ((TccRawMaximum == 0) ? 1 : 0);
-			if (num9 != 0)
-			{
-				goto IL_060a;
-			}
+			TccMinimum = 60;
+			TccMaximum = TccRawMaximum > 0 ? TccRawMaximum : 95;
 		}
 		else
 		{
-			num9 = 0;
+			SetIntelTccRange(TjMax);
 		}
-		if (TccRawMaximum < 0)
-		{
-			goto IL_060a;
-		}
-		int num10 = num8 - TccRawMaximum;
-		goto IL_0617;
-		IL_066f:
 		int num11;
 		if (IsAmdPlatformForLimits && num7 >= 0)
 		{
@@ -11504,7 +11512,7 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 		{
 			num11 = ((TccOffset >= 0) ? TccTargetFromRaw(TccOffset) : (-1));
 		}
-		TccTarget = ((num11 >= 0) ? Math.Clamp(num11, TccMinimum, TccMaximum) : (-1));
+		TccTarget = num11 >= 0 && TccMaximum >= TccMinimum ? Math.Clamp(num11, TccMinimum, TccMaximum) : -1;
 		string text5 = o["CPU_PL4_Double_Flag"]?.ToString();
 		if (text5 != null)
 		{
@@ -11593,23 +11601,6 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 			RaiseIsolated(ModeChanged, "ModeChanged", valueOrDefault2);
 		}
 		RaiseIsolated(CustomModeChanged, "CustomModeChanged");
-		return;
-		IL_060a:
-		num10 = 75;
-		goto IL_0617;
-		IL_0617:
-		int value = num10;
-		int value2 = ((num9 == 0 && TccRawMinimum >= 0) ? (num8 - TccRawMinimum) : 95);
-		// Intel 的 TCC 字段是“偏移”范围：给出 CPU_TccOffsetMaximum=10 ⇒ 温度墙 95..105
-		// （之前把缺失的 minimum 当 -1，导致 max 被算成 95、范围压平 95..95 ⇒ 判不可调、整行隐藏）
-		int tjBase = (num8 > 0) ? num8 : 105;
-		// 不再用 CPU_TccOffsetMaximum(10) 当 UI 上限（实测 offset 12/14/21 都能被接受）；
-		// Intel TCC 偏移按 0..30 放开 ⇒ 温度墙 [TjMax-30 .. TjMax]（255HX: 75..105℃）。
-		TccMinimum = Math.Max(75, tjBase - 30);
-		// 实测：温度墙 100℃(偏移5) 可写，104/105℃(偏移1/0) 被固件拒 ⇒ 上限先按 100℃
-		// 墙温超过 100℃ 固件不允许（105℃ 机器上偏移 1/0 被拒 = 墙温 104/105）
-		TccMaximum = Math.Min(100, tjBase);
-		goto IL_066f;
 	}
 
 	private void OnLchwocStatus(JObject o)

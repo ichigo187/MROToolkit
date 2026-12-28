@@ -44,7 +44,7 @@ internal static class OsdService
     {
         try
         {
-            BitmapImage image = new(new Uri("pack://application:,,,/Assets/Icons/icons8_touchpad_96.png", UriKind.Absolute));
+            BitmapImage image = new(new Uri("pack://application:,,,/Assets/Icons/screen.png", UriKind.Absolute));
             ShowImage(image, title, value);
         }
         catch
