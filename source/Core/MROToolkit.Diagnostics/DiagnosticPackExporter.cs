@@ -162,7 +162,7 @@ internal static class DiagnosticPackExporter
 			+ "打包时间：" + (capturedAt ?? DateTime.Now).ToString("yyyy-MM-dd HH:mm:ss") + "（本机本地时间）\n"
 			+ "本次生效的日志级别：" + (logLevel ?? "未知") + "（来源：" + (logLevelSource ?? "未知") + "）\n"
 			+ "文件日志：磁盘仍保留 3 代（log.1/2/3.txt）；诊断包只带 log.txt + 最近 1 代 log.1.txt，且单文件只取末尾 2 MiB（2026-10-22 瘦身）\n"
-			+ "内存日志缓冲：容量 " + FormatSize(Logger.CrashRingBufferBytes) + "（与日志级别无关，进程内常开，导出时快照）\n"
+			+ "内存日志缓冲：容量 " + FormatSize(Logger.CrashRingBufferBytes) + "（与日志级别无关，导出时只保留日志文件中没有的内容）\n"
 			+ "日志打码：日志\\ 下的文件（log.txt / log.N.txt / crash.txt / 内存日志缓冲.txt）都在**打包时**按与其它小节\n"
 			+ "  同一套规则打码（用户名 / 主机名 / 用户目录路径 / 序列号 / MAC / GUID / 长十六进制串）；本机本机的原始日志不受影响。\n"
 			+ "\n";
@@ -172,7 +172,7 @@ internal static class DiagnosticPackExporter
 	{
 		string gcuSections = includeGcu ? "      · GCU 连接状态、服务、安装记录、组件文件和运行日志。\n" : "";
 		string gcuPrivacy = includeGcu ? "GCU 侧日志与安装日志在采集时已打码，用户档案仅列文件清单。\n" : "";
-		return BuildGuideHeader(logLevel, logLevelSource, capturedAt) + $"本压缩包由 MROToolkit 的「导出诊断包」功能生成，用于排查问题。它包含：\n  - 系统信息.txt：应用版本、Windows 版本、机型、CPU、GPU 与驱动；\n      · [程序文件指纹]：MROToolkit.dll / MROToolkit.Core.dll 各自的 FileVersion、大小、修改时间、SHA256 前 16 位 —— 同版本号不同构建也能分辨；\n{gcuSections}      · [隐私打码自检]：真实用户名 / 主机名 / 用户目录名 / 系统序列号 / 显示器 EDID 序列号在 系统信息.txt 里零命中的自检结论；\n  - 日志\\log.txt：应用运行日志（默认级别 all；级别为 OFF 时该文件不存在）。⚠️ 打包时已打码；已轮转的上一代在同一目录下（log.1/2/3.txt）；\n  - 日志\\crash.txt：进程异常退出时落盘的崩溃现场（含内存环形缓冲）。⚠️ 打包时已打码；\n  - 日志\\内存日志缓冲.txt：导出当时的内存环形缓冲快照（容量 {FormatSize(Logger.CrashRingBufferBytes)}，与日志级别无关）。⚠️ 打包时已打码；\n  - 配置\\：应用的配置文件副本（含 README-配置.txt 说明每个文件是什么）。\n\n应用版本：{version}\n\n如何提交\n--------\n请把本压缩包作为附件，提交到 GitHub Issues：\n{"https://github.com/LiangyuLu-lly/L-Mechrevo/issues"}\n或直接发给开发者。\n\n请在 Issue 里说明：\n  1. 你做了什么（操作步骤，越具体越好）；\n  2. 你期望发生什么；\n  3. 实际发生了什么（报错原文、截图）。\n\n隐私说明\n--------\n本压缩包在本地生成，不会自动上传、不会联网发送；请自行确认内容后再提交。\n{gcuPrivacy}本应用自己的 日志\\ 文件（log.txt / log.N.txt / crash.txt / 内存日志缓冲.txt）在**打包时**用同一套规则打码，\n并在 系统信息.txt 末尾给出「零命中自检」结论。\n配置文件可能包含本机设备标识（例如已保存的液冷设备 MAC），介意请先检查。";
+		return BuildGuideHeader(logLevel, logLevelSource, capturedAt) + $"本压缩包由 MROToolkit 的「导出诊断包」功能生成，用于排查问题。它包含：\n  - 系统信息.txt：应用版本、Windows 版本、机型、CPU、GPU 与驱动，以及本次采集摘要；\n      · [程序文件指纹]：MROToolkit.dll / MROToolkit.Core.dll 各自的 FileVersion、大小、修改时间、SHA256 前 16 位；\n{gcuSections}      · [隐私打码自检]：系统信息.txt 的自检结论；\n  - 日志\\log.txt 与最近一代 log.1.txt：应用运行日志，使用 [时间] [级别] 消息格式；\n  - 日志\\crash.txt：异常退出现场。内存环形缓冲只保留日志文件中没有的行，避免重复；\n  - 日志\\内存日志缓冲.txt：未落盘的增量日志；\n  - 配置\\：应用配置文件副本及说明。\n\n应用版本：{version}\n\n如何提交\n--------\n请把本压缩包作为附件，提交到 GitHub Issues：\n{"https://github.com/LiangyuLu-lly/L-Mechrevo/issues"}\n或直接发给开发者。\n\n请在 Issue 里说明：\n  1. 你做了什么（操作步骤，越具体越好）；\n  2. 你期望发生什么；\n  3. 实际发生了什么（报错原文、截图）。\n\n隐私说明\n--------\n本压缩包在本地生成，不会自动上传、不会联网发送；请自行确认内容后再提交。\n{gcuPrivacy}日志文件在打包时按同一套规则打码，配置文件可能包含本机设备标识，请在提交前检查。";
 	}
 
 	/// <summary>
@@ -185,11 +185,42 @@ internal static class DiagnosticPackExporter
 		stringBuilder.AppendLine("内存日志环形缓冲（导出时的快照）");
 		stringBuilder.AppendLine("================================");
 		stringBuilder.AppendLine("日志级别：" + (inputs.LogLevel ?? "未知") + "（来源：" + (inputs.LogLevelSource ?? "未知") + "）");
-		stringBuilder.AppendLine("容量：" + FormatSize(Logger.CrashRingBufferBytes) + "（" + Logger.CrashRingBufferBytes + " 字节）—— 与日志级别无关：进程把每一行都常驻在内存里，导出诊断包时快照成这个文件，进程异常退出时追加到 日志/crash.txt。");
+		stringBuilder.AppendLine("容量：" + FormatSize(Logger.CrashRingBufferBytes) + "（" + Logger.CrashRingBufferBytes + " 字节）—— 与日志级别无关：进程把每一行都常驻在内存里。导出时只保留磁盘日志中没有的行，避免日志、诊断和报告重复。");
 		stringBuilder.AppendLine("⚠️ 本文件进包前已按与 系统信息.txt 同一套规则打码（用户名 / 主机名 / 用户目录路径 / 序列号 / MAC / GUID / 长十六进制串）。");
 		stringBuilder.AppendLine();
-		stringBuilder.Append(MaskLogLines(inputs.CrashRingBufferText ?? "（内存缓冲为空：本次运行尚未产生任何日志行。）", inputs.IncludeGcu));
+		stringBuilder.Append(BuildUniqueRingBufferText(inputs));
 		return stringBuilder.ToString();
+	}
+
+	private static string BuildUniqueRingBufferText(DiagnosticPackInputs inputs)
+	{
+		string snapshot = inputs.CrashRingBufferText ?? string.Empty;
+		if (snapshot.Length == 0) return "（内存缓冲为空：本次运行尚未产生任何日志行。）" + Environment.NewLine;
+		HashSet<string> diskLines = new HashSet<string>(StringComparer.Ordinal);
+		foreach (DiagnosticPackFile file in inputs.LogFiles)
+		{
+			try
+			{
+				if (!File.Exists(file.SourcePath)) continue;
+				foreach (string line in File.ReadLines(file.SourcePath, Utf8NoBom))
+					if (line.Length > 0) diskLines.Add(line);
+			}
+			catch
+			{
+			}
+		}
+		StringBuilder unique = new StringBuilder(snapshot.Length);
+		int kept = 0;
+		using StringReader reader = new StringReader(snapshot);
+		while (reader.ReadLine() is string line)
+		{
+			if (line.Length == 0 || diskLines.Contains(line)) continue;
+			string masked = PrepareLogLine(line, inputs.IncludeGcu);
+			if (masked == null || IsInternalDevLine(masked)) continue;
+			unique.AppendLine(SanitizeLine(masked));
+			kept++;
+		}
+		return kept == 0 ? "（内存缓冲内容已包含在日志文件中。）" + Environment.NewLine : unique.ToString();
 	}
 
 	/// <summary>

@@ -154,7 +154,6 @@ public partial class MainWindow
         LightingIdlePanel = _lightingView.LightingIdlePanel;
         LightingCardsGrid = _lightingView.LightingCardsGrid;
         LightingHost.Content = _lightingView;
-        AdoptWideTopLapRgbConsoleIfAvailable();
         BuildLightingCards();
         WireLightingEvents();
     }
@@ -555,8 +554,6 @@ public partial class MainWindow
                 break;
             case "lighting":
                 ReleaseLightingEditors();
-                DisposeWideTopLapRgbEmbeddedWebView();
-                _wideTopLapRgbPageHooked = false;
                 LightingHost.Content = null;
                 _lightingView = null;
                 LightingPage = null!;

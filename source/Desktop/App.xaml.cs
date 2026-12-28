@@ -381,10 +381,6 @@ public partial class App : Application
             try
             {
                 await System.Threading.Tasks.Task.Delay(5000);
-                if (!MROToolkit.Desktop.Services.TopLapRgbHostService.IsKeyboardLightingTopLapRgbSelected) return;
-                await MROToolkit.Desktop.Services.TopLapRgbHostService.InitializeAsync();
-                if (!MROToolkit.Desktop.Services.TopLapRgbHostService.OwnsKeyboard)
-                    MROToolkit.Desktop.Services.TopLapRgbHostService.RollbackToLegacyKeyboardLighting();
             }
             catch (Exception ex)
             {
@@ -528,7 +524,7 @@ public partial class App : Application
                 }
                 string suppressed = state.Suppressed > 0 ? "（上次之后同类已抑制 " + state.Suppressed + " 次）" : "";
                 CrashSignatures[signature] = (nowUtc, 0);
-                text = "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + "] "
+                text = "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + "] [ERROR] "
                     + source + " · " + (ex == null ? "(no exception object)" : ex.ToString())
                     + suppressed + Environment.NewLine + new string('-', 72) + Environment.NewLine;
             }
@@ -546,14 +542,6 @@ public partial class App : Application
 
     protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
     {
-        DisposeTopLapRgbConsolesForExit();
-        try
-        {
-            MROToolkit.Desktop.Services.TopLapRgbHostService.Shutdown();
-        }
-        catch
-        {
-        }
         HandBackHidKeyboardToFirmware("SessionEnding/关机或重启");
         base.OnSessionEnding(e);
         if (!e.Cancel)
@@ -587,17 +575,9 @@ public partial class App : Application
         MROToolkit.Desktop.Services.BackgroundEfficiency.Update(true);
         if (_intelVoltagePreview)
         {
+            Logger.Close();
             base.OnExit(e);
             return;
-        }
-        DisposeTopLapRgbConsolesForExit();
-        // 用户退出应用时最后再交还 HID 键盘；与 SessionEnding 共用幂等收尾。
-        try
-        {
-            MROToolkit.Desktop.Services.TopLapRgbHostService.Shutdown();
-        }
-        catch
-        {
         }
         HandBackHidKeyboardToFirmware("App.OnExit");
         // Logo 灯平时只写内存，这里用保存位写回固件，退出后不会回落到单色。
@@ -655,22 +635,8 @@ public partial class App : Application
             }
         }
         _instanceMutex?.Dispose();
+        Logger.Close();
         base.OnExit(e);
-    }
-
-    private static void DisposeTopLapRgbConsolesForExit()
-    {
-        try
-        {
-            foreach (Window window in Application.Current.Windows)
-            {
-                if (window is MainWindow wide)
-                    wide.DisposeTopLapRgbConsoleForExit();
-            }
-        }
-        catch
-        {
-        }
     }
 
     private static void ApplyFont()

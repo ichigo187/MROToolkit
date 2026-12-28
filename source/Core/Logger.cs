@@ -44,6 +44,11 @@ public static class Logger
 	// RetainedLogGenerations 代（log.1/2/3.txt），最老的一代直接删除 —— 日志总量有界、且永远能继续写。
 	internal const int RetainedLogGenerations = 3;
 
+	// 日志文件只保留近期内容，旧的运行记录在启动时清理。
+	internal const int LogRetentionDays = 14;
+	private const int MaxPendingEntries = 4096;
+	private const int CrashFileMaxBytes = 2 * 1024 * 1024;
+
 	//  内存环形缓冲 64 KB 在真机上只够 ~80 秒
 	// （0.291.6 耀世诊断包：日志\内存日志缓冲.txt 224 行、覆盖 80 s）—— 事情一发生就已经滚出去了。
 	// 提到 4 MiB：按实测速率（~0.44 MB/h、~292 B/行）约 9 小时；Write 里是无条件 Ring.Append，
@@ -182,6 +187,8 @@ public static class Logger
 		LastMessages = new ConcurrentDictionary<string, string>();
 		Ring = new CrashRingBuffer(CrashRingBufferBytes);
 		Errors = new CrashRingBuffer(16384);
+		Cleanup();
+		AppDomain.CurrentDomain.ProcessExit += (_, _) => Close();
 		WriterThread = new Thread(WriterLoop)
 		{
 			IsBackground = true,
@@ -250,7 +257,7 @@ public static class Logger
 
 	private static void Write(string logMessage, LogSeverity severity)
 	{
-		string text = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}: {logMessage}";
+		string text = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [{(severity == LogSeverity.Error ? "ERROR" : "INFO")}] {logMessage}";
 		if (Volatile.Read(in _closed) == 0)
 		{
 			Ring.Append(text);
@@ -269,6 +276,9 @@ public static class Logger
 			if (ShouldWrite(CurrentLevel, severity))
 			{
 				Queue.Enqueue(text);
+				while (Queue.Count > MaxPendingEntries && Queue.TryDequeue(out _))
+				{
+				}
 				Pending.Set();
 			}
 		}
@@ -555,7 +565,7 @@ public static class Logger
 
 	private static string RotationMarker(string rotatedName)
 	{
-		return $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}: === log rotated: {Path.GetFileName(logFile)} 超过 {MaxLogBytes / 1048576} MiB，"
+		return $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [INFO] log rotated: {Path.GetFileName(logFile)} 超过 {MaxLogBytes / 1048576} MiB，"
 			+ $"上一代已改名 {rotatedName}（保留 {RetainedLogGenerations} 代）===";
 	}
 
@@ -590,7 +600,7 @@ public static class Logger
 			{
 				Directory.CreateDirectory(directoryName);
 			}
-			File.AppendAllText(crashFile, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}: === log write problem: {note} ===" + Environment.NewLine, Utf8NoBom);
+			File.AppendAllText(crashFile, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [ERROR] log write problem: {note}" + Environment.NewLine, Utf8NoBom);
 		}
 		catch
 		{
@@ -602,7 +612,7 @@ public static class Logger
 		Interlocked.Exchange(ref _crashFlushed, 1);
 		try
 		{
-			string text = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}: === crash: {reason} (log_level={CurrentLevel}) ===";
+			string text = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [ERROR] crash: {reason} (log_level={CurrentLevel})";
 			string directoryName = Path.GetDirectoryName(crashFile);
 			if (!string.IsNullOrEmpty(directoryName))
 			{
@@ -628,6 +638,66 @@ public static class Logger
 
 	public static void Cleanup()
 	{
+		try
+		{
+			if (!Directory.Exists(appPath)) return;
+			DateTime cutoff = DateTime.UtcNow.AddDays(-LogRetentionDays);
+			foreach (string path in Directory.EnumerateFiles(appPath, "log*.txt", SearchOption.TopDirectoryOnly))
+			{
+				string name = Path.GetFileName(path);
+				if (!name.Equals("log.txt", StringComparison.OrdinalIgnoreCase)
+					&& !IsLogGenerationName(name))
+					continue;
+				DateTime lastWrite = File.GetLastWriteTimeUtc(path);
+				if (name.Equals("log.txt", StringComparison.OrdinalIgnoreCase)) continue;
+				if (lastWrite < cutoff || !IsRetainedGeneration(name))
+					TryDelete(path);
+			}
+			TrimFileTail(crashFile, CrashFileMaxBytes);
+		}
+		catch
+		{
+		}
+	}
+
+	private static bool IsRetainedGeneration(string name)
+	{
+		int dot = name.IndexOf('.', 4);
+		int end = name.LastIndexOf('.');
+		return dot >= 0 && end > dot && int.TryParse(name.Substring(dot + 1, end - dot - 1), out int generation)
+			&& generation >= 1 && generation <= RetainedLogGenerations;
+	}
+
+	private static bool IsLogGenerationName(string name)
+	{
+		if (!name.StartsWith("log.", StringComparison.OrdinalIgnoreCase) || !name.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)) return false;
+		return int.TryParse(name.Substring(4, name.Length - 8), out _);
+	}
+
+	private static void TryDelete(string path)
+	{
+		try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+	}
+
+	private static void TrimFileTail(string path, int maxBytes)
+	{
+		if (!File.Exists(path) || new FileInfo(path).Length <= maxBytes) return;
+		string temp = path + ".cleanup";
+		try
+		{
+			using (FileStream input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+			{
+				input.Seek(-maxBytes, SeekOrigin.End);
+				while (input.Position < input.Length && input.ReadByte() != '\n') { }
+				using FileStream output = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None);
+				input.CopyTo(output);
+			}
+			File.Move(temp, path, overwrite: true);
+		}
+		catch
+		{
+			TryDelete(temp);
+		}
 	}
 
 	public static void Close()

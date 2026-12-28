@@ -16,14 +16,13 @@ MROToolkit 以 **GPL-3.0-only** 分发。本文件列出随包或源码中使用
 | B4 | PawnIO.Modules — `IntelMSR.bin`                                                                                                                                                              | <https://github.com/namazso/PawnIO.Modules> | LGPL-2.1-or-later | 同上，用于 Intel 平台的 MSR 访问                                   | 是（嵌入） |
 | B3 | PawnIO 内核驱动                                                                                                                                                                                  | <https://github.com/namazso/PawnIO>         | GPL-2.0           | 由用户显式点击后从上游下载安装，**不随包分发**                                | 否     |
 | B2 | `Install-PawnIO.ps1`                                                                                                                                                                         | 本项目自写脚本                                     | —                 | 下载并校验 PawnIO 驱动，固定上游版本与 SHA-256，并要求有效 Authenticode 签名    | 是     |
-| T1 | TopLapRGB（TLR）— `TopLapRgb.Core.dll`、`TopLapRgb.Host.dll`、`TopLapRgb.Platform.Windows.dll`、`TopLapRgb.Drivers.Tongfang.dll`、`TopLapRgb.Drivers.Langtu.dll` 与 `layouts/*.json`、`devices.json` | <https://github.com/Motu-Z/TopLapRGB>       | Apache-2.0        | 随包分发，提供键盘与附属灯效控制、设备探测与内嵌控制台；由 `TopLapRgbHostService` 接入  | 是     |
 
 ### 1.1 许可全文
 
 - LGPL-2.1：`source\LICENSES\LGPL-2.1.txt`（即 namazso/PawnIO.Modules 的 `COPYING`）
 - GPL-3.0：`source\LICENSES\GPL-3.0.txt`（本项目自身许可，见根目录 `LICENSE`）
 - MIT（GaoXanSheng/JiaolongControl）：`source\LICENSES\MIT-JiaolongControl.txt`
-- Apache-2.0（Motu-Z/Zentwik、Motu-Z/TopLapRGB）：`source\LICENSES\APACHE-2.0.txt`
+- Apache-2.0（Motu-Z/Zentwik）：`source\LICENSES\APACHE-2.0.txt`
 
 ---
 
@@ -81,4 +80,4 @@ MROToolkit 以 **GPL-3.0-only** 分发。本文件列出随包或源码中使用
 - `leogx9r/ryzen_smu`、PawnIO 驱动为 GPL-2.0：仅作协议参考，源码中未复制其表达；请勿将其实现在  
   未确认的情况下并入本项目。
 - LGPL-2.1 的嵌入模块属于静态包含，处理方式见 §3 第 3 条。
-- Apache-2.0 与 GPL-3.0-only 单向兼容：TopLapRGB（TLR）与 Zentwik 的 Apache-2.0 代码可随 GPL-3.0-only 项目分发，署名与许可全文依 §3 第 1 条提供。
+- Zentwik 的 Apache-2.0 许可全文随软件分发，归属与许可文本见 `source\LICENSES\APACHE-2.0.txt`。

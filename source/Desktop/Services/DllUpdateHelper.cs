@@ -153,7 +153,11 @@ internal static class DllUpdateHelper
         try
         {
             string path = Path.Combine(Path.GetTempPath(), "MROToolkit-dll-update.log");
-            File.AppendAllText(path, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + text + Environment.NewLine, Encoding.UTF8);
+            if (File.Exists(path) && new FileInfo(path).Length > 512 * 1024)
+            {
+                File.Delete(path);
+            }
+            File.AppendAllText(path, "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + "] [INFO] " + text + Environment.NewLine, Encoding.UTF8);
         }
         catch { }
     }

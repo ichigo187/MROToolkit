@@ -320,7 +320,6 @@ public static class WpfStrings
     public static string NavScreen_Content => Get("NavScreen_Content");
     public static string NavHome_Content => Get("NavHome_Content");
     public static string NavTitle_Text => Get("NavTitle_Text");
-    public static string MainWindow_Text_5 => Get("MainWindow_Text_5");
     public static string MainWindow_Content => Get("MainWindow_Content");
     public static string MainWindow_Content_2 => Get("MainWindow_Content_2");
     public static string MainWindow_Text_6 => Get("MainWindow_Text_6");
@@ -614,7 +613,6 @@ public static class WpfStrings
     public static string MainWindow_xaml_Text_2 => Get("MainWindow_xaml_Text_2");
     public static string MainWindow_xaml_Text_3 => Get("MainWindow_xaml_Text_3");
     public static string MainWindow_xaml_Text_4 => Get("MainWindow_xaml_Text_4");
-    public static string MainWindow_xaml_Text_5 => Get("MainWindow_xaml_Text_5");
     public static string MainWindow_xaml_Text_6 => Get("MainWindow_xaml_Text_6");
     public static string MainWindow_xaml_Text_7 => Get("MainWindow_xaml_Text_7");
     public static string MainWindow_xaml_Text_8 => Get("MainWindow_xaml_Text_8");

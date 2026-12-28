@@ -438,9 +438,6 @@
   <data name="NavTitle_Text" xml:space="preserve">
     <value>Navigation</value>
   </data>
-  <data name="MainWindow_Text_5" xml:space="preserve">
-    <value>Accent color</value>
-  </data>
   <data name="MainWindow_Content" xml:space="preserve">
     <value>Mini</value>
   </data>
@@ -1301,9 +1298,6 @@
   </data>
   <data name="MainWindow_xaml_Text_4" xml:space="preserve">
     <value>No mini window to restore</value>
-  </data>
-  <data name="MainWindow_xaml_Text_5" xml:space="preserve">
-    <value>Accent color switched: </value>
   </data>
   <data name="MainWindow_xaml_Text_6" xml:space="preserve">
     <value>Performance mode requested: </value>

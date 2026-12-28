@@ -438,9 +438,6 @@
   <data name="NavTitle_Text" xml:space="preserve">
     <value>导航</value>
   </data>
-  <data name="MainWindow_Text_5" xml:space="preserve">
-    <value>强调色</value>
-  </data>
   <data name="MainWindow_Content" xml:space="preserve">
     <value>小窗</value>
   </data>
@@ -1301,9 +1298,6 @@
   </data>
   <data name="MainWindow_xaml_Text_4" xml:space="preserve">
     <value>没有可恢复的小窗</value>
-  </data>
-  <data name="MainWindow_xaml_Text_5" xml:space="preserve">
-    <value>强调色已切换：</value>
   </data>
   <data name="MainWindow_xaml_Text_6" xml:space="preserve">
     <value>性能模式已请求：</value>

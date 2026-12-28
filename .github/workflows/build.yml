@@ -43,15 +43,6 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
-      # TopLapRGB 源码不在本仓库；固定提交保证发布产物可复现，升级时需同步改这里。
-      - name: Checkout TopLapRGB dependency
-        uses: actions/checkout@v4
-        with:
-          repository: Motu-Z/TopLapRGB
-          ref: 292ad7c7915b0875c1e6dc5300fd8d1cea66a450
-          path: TopLapRGB-dep
-          persist-credentials: false
-
       - name: Publish WPF app
         shell: pwsh
         run: |
@@ -59,7 +50,6 @@ jobs:
             -c Release `
             -o "ci-publish" `
             -p:NoWarn=WFO1000%3BCA1416 `
-            -p:TopLapRgbRoot=${{ github.workspace }}\TopLapRGB-dep\
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build update zip
@@ -80,30 +70,8 @@ jobs:
             @{ Src = "Language/zh-CN/MROToolkit.resources.dll"; Dst = "Language/zh-CN/MROToolkit.resources.dll" },
             @{ Src = "Language/zh-CN/MROToolkit.Core.resources.dll"; Dst = "Language/zh-CN/MROToolkit.Core.resources.dll" },
             @{ Src = "Language/en-US/MROToolkit.resources.dll"; Dst = "Language/en-US/MROToolkit.resources.dll" },
-            @{ Src = "Language/en-US/MROToolkit.Core.resources.dll"; Dst = "Language/en-US/MROToolkit.Core.resources.dll" },
-            @{ Src = "TopLapRgb.Core.dll"; Dst = "TopLapRgb/TopLapRgb.Core.dll" },
-            @{ Src = "TopLapRgb.Drivers.Langtu.dll"; Dst = "TopLapRgb/TopLapRgb.Drivers.Langtu.dll" },
-            @{ Src = "TopLapRgb.Drivers.Tongfang.dll"; Dst = "TopLapRgb/TopLapRgb.Drivers.Tongfang.dll" },
-            @{ Src = "TopLapRgb.Host.dll"; Dst = "TopLapRgb/TopLapRgb.Host.dll" },
-            @{ Src = "TopLapRgb.Platform.Windows.dll"; Dst = "TopLapRgb/TopLapRgb.Platform.Windows.dll" },
-            @{ Src = "TopLapRgb/devices.json"; Dst = "TopLapRgb/devices.json" },
-            @{ Src = "Vortice.Direct3D11.dll"; Dst = "Vortice.Direct3D11.dll" },
-            @{ Src = "Vortice.DirectX.dll"; Dst = "Vortice.DirectX.dll" },
-            @{ Src = "Vortice.DXGI.dll"; Dst = "Vortice.DXGI.dll" },
-            @{ Src = "Vortice.Mathematics.dll"; Dst = "Vortice.Mathematics.dll" },
-            @{ Src = "SharpGen.Runtime.dll"; Dst = "SharpGen.Runtime.dll" },
-            @{ Src = "SharpGen.Runtime.COM.dll"; Dst = "SharpGen.Runtime.COM.dll" },
-            @{ Src = "Microsoft.Web.WebView2.Core.dll"; Dst = "Microsoft.Web.WebView2.Core.dll" },
-            @{ Src = "Microsoft.Web.WebView2.WinForms.dll"; Dst = "Microsoft.Web.WebView2.WinForms.dll" },
-            @{ Src = "Microsoft.Web.WebView2.Wpf.dll"; Dst = "Microsoft.Web.WebView2.Wpf.dll" },
-            @{ Src = "runtimes/win-x64/native/WebView2Loader.dll"; Dst = "runtimes/win-x64/native/WebView2Loader.dll" }
+            @{ Src = "Language/en-US/MROToolkit.Core.resources.dll"; Dst = "Language/en-US/MROToolkit.Core.resources.dll" }
           )
-          $layoutDir = "ci-publish/TopLapRgb/layouts"
-          if (-not (Test-Path $layoutDir)) { throw "publish output missing: TopLapRgb/layouts" }
-          foreach ($layout in Get-ChildItem $layoutDir -Filter *.json) {
-            $rel = "TopLapRgb/layouts/$($layout.Name)"
-            $files += @{ Src = $rel; Dst = $rel }
-          }
           $manifestFiles = @()
           foreach ($item in $files) {
             $srcRel = $item.Src

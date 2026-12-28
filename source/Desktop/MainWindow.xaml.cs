@@ -18,7 +18,6 @@ using MROToolkit.Display;
 using MROToolkit.Desktop.Services;
 using MROToolkit.Desktop.Resources;
 using Microsoft.Win32;
-using Microsoft.Web.WebView2.Core;
 namespace MROToolkit.Desktop;
 
 public partial class MainWindow : Window
@@ -140,25 +139,6 @@ public partial class MainWindow : Window
     private readonly Dictionary<string, long> _quickTilePendingTick = new();
     private readonly List<LightEditorWindow> _inlineLightEditors = new();
     private HidKeyboardWindow? _inlineHidKeyboardEditor;
-    private Microsoft.Web.WebView2.Wpf.WebView2? _wideTopLapRgbWebView;
-    private Border? _wideTopLapRgbConsoleHost;
-    private Window? _wideTopLapRgbSeparateWindowHost;
-    private Microsoft.Web.WebView2.Wpf.WebView2? _wideTopLapRgbSeparateWebView;
-    private Task<CoreWebView2Environment>? _wideTopLapRgbEnvironmentTask;
-    private bool _wideTopLapRgbConsoleOpen;
-    private bool _wideTopLapRgbConsoleInitializing;
-    private bool _wideTopLapRgbCoreConfigured;
-    private bool _wideTopLapRgbSeparateCoreConfigured;
-    private bool _wideTopLapRgbSeparateInitializing;
-    private bool _wideTopLapRgbPageHooked;
-    private bool _wideTopLapRgbLayoutRetry;
-    private bool _wideTopLapRgbSeparateWindow;
-    private string? _wideTopLapRgbConsoleUrl;
-    private string? _wideTopLapRgbConsoleNavigatedUrl;
-    private string? _wideTopLapRgbSeparateNavigatedUrl;
-    private bool _wideKeyboardLightingTopLapRendered;
-    private FrameworkElement? _keyboardCardEditableBody;
-    private bool _keyboardSourceSwitching;
     private string? _activeLightingTopic;
     private readonly Dictionary<string, Border> _lightingCardsByTopic = new();
     private readonly List<ToggleButton> _lightingTypeButtons = new();
@@ -177,8 +157,6 @@ public partial class MainWindow : Window
         _probe = probe;
         MROToolkit.Update.UpdateChecker.UpdateAvailabilityChanged += OnUpdateAvailabilityChanged;
         Closed += (_, _) => MROToolkit.Update.UpdateChecker.UpdateAvailabilityChanged -= OnUpdateAvailabilityChanged;
-        MROToolkit.Desktop.Services.TopLapRgbHostService.StateChanged += OnTopLapRgbHostStateChanged;
-        Closed += (_, _) => MROToolkit.Desktop.Services.TopLapRgbHostService.StateChanged -= OnTopLapRgbHostStateChanged;
         Loaded += (_, _) => SetUpdateBadge(MROToolkit.Update.UpdateChecker.HasAvailableUpdate);
         _dark = owner?.IsDark ?? (AppConfig.Get("ui_dark_theme", 1) != 0);
         SourceInitialized += (_, _) =>
@@ -217,10 +195,10 @@ public partial class MainWindow : Window
             UpdateSensorTimers();
             if (IsVisible)
             {
-                RestoreWideTopLapRgbConsoleWhenShown();
+
                 UpdateNavSelectionIndicator(false);
             }
-            else DisposeWideTopLapRgbEmbeddedWebView();
+
         };
         _interactionTimer.Tick += (_, _) =>
         {
@@ -269,7 +247,7 @@ public partial class MainWindow : Window
             ReleasePageView("tuning");
             ReleasePageView("custom");
             ReleasePageView("settings");
-            DisposeWideTopLapRgbConsole();
+
             _homeTrendClosed = true;
             UpdateHomeTrendSamplingState();
             HomeSensorTrendSampler? sampler = _homeTrendSampler;
@@ -1451,20 +1429,10 @@ public partial class MainWindow : Window
         }
         _dark = dark;
         AppTheme.Apply(_dark);
-        ApplyWideTopLapRgbTheme(_dark);
+
         ApplyDarkTitleBar(_dark);
         ThemeButton.Content = _dark ? WpfStrings.ToggleLightTheme : WpfStrings.ToggleDarkTheme;
         ApplyWideBackgroundColors();
-    }
-
-    private void AccentButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button button && button.Tag is string text)
-        {
-            Color color = (Color)ColorConverter.ConvertFromString(text);
-            AppTheme.ApplyAccent(color);
-            StatusText.Text = WpfStrings.MainWindow_xaml_Text_5 + text;
-        }
     }
 
     private void Nav_Click(object sender, RoutedEventArgs e)
@@ -1493,8 +1461,6 @@ public partial class MainWindow : Window
     private void ApplyPage(string page)
     {
         string previousPage = _activePage;
-        bool leavingLighting = string.Equals(_activePage, "lighting", StringComparison.Ordinal)
-            && !string.Equals(page, "lighting", StringComparison.Ordinal);
         _activePage = page;
         _pageLastAccess[page] = Environment.TickCount64;
         if (page == "home") EnsureHomeView();
@@ -1563,8 +1529,8 @@ public partial class MainWindow : Window
         };
         if (page == "settings") _settingsWindow?.OnEmbeddedActivated();
         if (page == "tuning") _ = _tuningWindow?.OnEmbeddedActivatedAsync();
-        if (leavingLighting) DisposeWideTopLapRgbEmbeddedWebView();
-        if (page == "lighting") RestoreWideTopLapRgbConsoleWhenShown();
+
+
         UpdateHomeTrendSamplingState();
     }
 
@@ -4210,17 +4176,14 @@ public partial class MainWindow : Window
         {
             return;
         }
-        _wideKeyboardLightingTopLapRendered =
-            MROToolkit.Desktop.Services.TopLapRgbHostService.IsKeyboardLightingTopLapRgbSelected;
         // 重建前先清空（OnBackendReady 会再次调用本方法；原来不清空导致灯光卡整组重复 ）
         // 先把旧卡的合并计时器停掉再拆 UI，避免旧卡 pending 的 slider 值在重建后补发
         ReleaseLightingEditors();
-        DetachWideTopLapRgbConsoleHost();
+
         LightingCardsGrid.Children.Clear();
         _lightingCardsByTopic.Clear();
         _lightingTypeButtons.Clear();
         if (LightingTypePanel != null) LightingTypePanel.Children.Clear();
-        _keyboardCardEditableBody = null;
         BuildLightingGlobalControls();
         var hw = WpfBackend.HwOrProgram;
         _ip3BacklightStatus = null;
@@ -4359,11 +4322,7 @@ public partial class MainWindow : Window
         }
         foreach (var channel in availableChannels)
         {
-            bool wideConsoleKeyboard = channel.HidKeyboard
-                && MROToolkit.Desktop.Services.TopLapRgbHostService.IsKeyboardLightingTopLapRgbSelected
-                && _wideTopLapRgbConsoleOpen
-                && !_wideTopLapRgbSeparateWindow
-                && string.Equals(channel.Topic, LightingTopics.Keyboard, StringComparison.Ordinal);
+            bool wideConsoleKeyboard = false;
             Border card = channel.HidKeyboard
                 ? wideConsoleKeyboard
                     ? BuildKeyboardCard(new StackPanel())
@@ -4401,19 +4360,6 @@ public partial class MainWindow : Window
         }
         _activeLightingTopic = topic;
         bool keyboard = string.Equals(topic, LightingTopics.Keyboard, StringComparison.Ordinal);
-        if (!keyboard)
-        {
-            DisposeWideTopLapRgbEmbeddedWebView();
-        }
-        else if (_wideTopLapRgbConsoleHost == null
-            && MROToolkit.Desktop.Services.TopLapRgbHostService.IsKeyboardLightingTopLapRgbSelected
-            && _wideTopLapRgbConsoleOpen
-            && !_wideTopLapRgbSeparateWindow)
-        {
-            RebuildLightingCards();
-            RefreshLightingTypeSelection();
-            return;
-        }
         foreach ((string key, Border card) in _lightingCardsByTopic)
         {
             card.Visibility = string.Equals(key, topic, StringComparison.Ordinal)
@@ -4566,725 +4512,17 @@ public partial class MainWindow : Window
         return new Border { Style = (Style)FindResource("Card"), Margin = new Thickness(0, 0, 0, 10), Child = layout };
     }
 
-    /// <summary>键盘灯效卡：顶部来源切换条始终可操作，TopLapRGB 接管时禁用并灰显 MRT 原生编辑区。</summary>
+
     private Border BuildKeyboardCard(UIElement editableBody)
     {
-        bool topLapRgb = MROToolkit.Desktop.Services.TopLapRgbHostService.IsKeyboardLightingTopLapRgbSelected;
-        bool locked = topLapRgb || _keyboardSourceSwitching;
-        bool showConsole = topLapRgb
-            && _wideTopLapRgbConsoleOpen
-            && string.Equals(_activeLightingTopic, LightingTopics.Keyboard, StringComparison.Ordinal);
-        StackPanel content = new();
-        content.Children.Add(BuildKeyboardLightingSourcePanel());
-        if (topLapRgb && !showConsole)
+        return new Border
         {
-            content.Children.Add(new TextBlock
-            {
-                Text = WpfStrings.KeyboardLightingNativeLockedHint,
-                Style = (Style)FindResource("MutedText"),
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 0, 0, 10)
-            });
-        }
-        if (showConsole)
-        {
-            _keyboardCardEditableBody = null;
-            content.Children.Add(BuildWideTopLapRgbConsoleHost());
-        }
-        else
-        {
-            editableBody.IsEnabled = !locked;
-            editableBody.Opacity = locked ? 0.45 : 1.0;
-            if (editableBody is FrameworkElement element) _keyboardCardEditableBody = element;
-            content.Children.Add(editableBody);
-        }
-        if (showConsole)
-        {
-            return new Border
-            {
-                Style = (Style)FindResource("Card"),
-                Padding = new Thickness(18, 18, 18, 0),
-                Margin = new Thickness(0),
-                Child = content
-            };
-        }
-        return new Border { Style = (Style)FindResource("Card"), Margin = new Thickness(0, 0, 0, 10), Child = content };
-    }
-
-    private UIElement BuildKeyboardLightingSourcePanel()
-    {
-        bool topLapRgb = MROToolkit.Desktop.Services.TopLapRgbHostService.IsKeyboardLightingTopLapRgbSelected;
-        StackPanel panel = new()
-        {
-            Orientation = Orientation.Horizontal,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 0, 8)
+            Style = (Style)FindResource("Card"),
+            Margin = new Thickness(0, 0, 0, 10),
+            Child = editableBody
         };
-        panel.Children.Add(new TextBlock
-        {
-            Text = topLapRgb ? WpfStrings.KeyboardLightingSourceTopLapRgb : WpfStrings.KeyboardLightingSourceNative,
-            Style = (Style)FindResource("MutedText"),
-            VerticalAlignment = VerticalAlignment.Center
-        });
-        if (topLapRgb)
-        {
-            Button openConsole = new()
-            {
-                Content = WpfStrings.KeyboardLightingOpenConsole,
-                Style = (Style)FindResource("GhostButton"),
-                Padding = new Thickness(8, 4, 8, 4),
-                Margin = new Thickness(10, 0, 0, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-                IsEnabled = !_keyboardSourceSwitching
-            };
-            openConsole.Click += (_, _) => OpenWideTopLapRgbConsole();
-            panel.Children.Add(openConsole);
-            Button separate = new()
-            {
-                Content = WpfStrings.L("独立窗口", "Separate window"),
-                Style = (Style)FindResource("GhostButton"),
-                Padding = new Thickness(8, 4, 8, 4),
-                Margin = new Thickness(10, 0, 0, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-                IsEnabled = !_keyboardSourceSwitching
-            };
-            separate.Click += (_, _) => OpenWideTopLapRgbSeparateWindow();
-            panel.Children.Add(separate);
-        }
-        Button toggle = new()
-        {
-            Content = _keyboardSourceSwitching
-                ? WpfStrings.KeyboardLightingSwitching
-                : topLapRgb ? WpfStrings.KeyboardLightingSwitchToNative : WpfStrings.KeyboardLightingSwitchToTopLapRgb,
-            Style = (Style)FindResource("GhostButton"),
-            Padding = new Thickness(8, 4, 8, 4),
-            Margin = new Thickness(10, 0, 0, 0),
-            VerticalAlignment = VerticalAlignment.Center,
-            IsEnabled = !_keyboardSourceSwitching
-        };
-        toggle.Click += KeyboardLightingSourceSwitch_Click;
-        panel.Children.Add(toggle);
-        return panel;
     }
 
-    private async void KeyboardLightingSourceSwitch_Click(object sender, RoutedEventArgs e)
-    {
-        if (_keyboardSourceSwitching) return;
-        bool toTopLapRgb = !MROToolkit.Desktop.Services.TopLapRgbHostService.IsKeyboardLightingTopLapRgbSelected;
-        _keyboardSourceSwitching = true;
-        if (sender is Button button)
-        {
-            button.Content = WpfStrings.KeyboardLightingSwitching;
-            button.IsEnabled = false;
-        }
-        if (_keyboardCardEditableBody != null)
-        {
-            _keyboardCardEditableBody.IsEnabled = false;
-            _keyboardCardEditableBody.Opacity = 0.45;
-        }
-        bool ok;
-        try
-        {
-            ok = toTopLapRgb
-                ? await Task.Run(() => MROToolkit.Desktop.Services.TopLapRgbHostService.SwitchToTopLapRgbAsync())
-                : await Task.Run(() => MROToolkit.Desktop.Services.TopLapRgbHostService.SwitchToLegacyAsync());
-        }
-        catch (Exception ex)
-        {
-            Logger.WriteError("[toplaprgb] 键盘灯效来源切换异常：" + ex.GetType().Name + " " + ex.Message);
-            ok = false;
-        }
-        finally
-        {
-            _keyboardSourceSwitching = false;
-        }
-        if (!toTopLapRgb && ok)
-        {
-            _wideTopLapRgbConsoleOpen = false;
-            _wideTopLapRgbSeparateWindow = false;
-            _wideTopLapRgbConsoleUrl = null;
-            DisposeWideTopLapRgbConsole();
-        }
-        else if (toTopLapRgb && ok)
-        {
-            _wideTopLapRgbSeparateWindow = false;
-            _wideTopLapRgbConsoleUrl = MROToolkit.Desktop.Services.TopLapRgbHostService.ConsoleUrl;
-            _wideTopLapRgbConsoleOpen = !string.IsNullOrEmpty(_wideTopLapRgbConsoleUrl);
-        }
-        if (!IsLoaded) return;
-        RebuildLightingCards();
-        _owner?.RefreshKeyboardLightingSourceUi();
-        if (!ok)
-        {
-            string message = toTopLapRgb
-                ? WpfStrings.KeyboardLightingSwitchToTopLapRgbFailed
-                : WpfStrings.KeyboardLightingSwitchToNativeFailed;
-            if (toTopLapRgb && !string.IsNullOrEmpty(MROToolkit.Desktop.Services.TopLapRgbHostService.StatusMessage))
-                message += " " + MROToolkit.Desktop.Services.TopLapRgbHostService.StatusMessage;
-            MessageBox.Show(this, message, "MROToolkit", MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
-    }
-
-    private void OpenWideTopLapRgbConsole()
-    {
-        if (!MROToolkit.Desktop.Services.TopLapRgbHostService.IsKeyboardLightingTopLapRgbSelected) return;
-        string? url = MROToolkit.Desktop.Services.TopLapRgbHostService.Initialized
-            ? MROToolkit.Desktop.Services.TopLapRgbHostService.ConsoleUrl
-            : null;
-        if (string.IsNullOrEmpty(url))
-        {
-            MROToolkit.Desktop.Services.TopLapRgbHostService.TryOpenConsoleFromLightingEntry(this);
-            return;
-        }
-        _wideTopLapRgbConsoleUrl = url;
-        _wideTopLapRgbConsoleOpen = true;
-        _wideTopLapRgbSeparateWindow = false;
-        _activeLightingTopic = LightingTopics.Keyboard;
-        if (_lightingView != null)
-        {
-            _lightingView.LightingPage.ScrollToTop();
-            _lightingView.LightingPage.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
-        }
-        RebuildLightingCards();
-    }
-
-    private void OpenWideTopLapRgbSeparateWindow()
-    {
-        if (!MROToolkit.Desktop.Services.TopLapRgbHostService.IsKeyboardLightingTopLapRgbSelected) return;
-        if (_wideTopLapRgbSeparateWindowHost != null)
-        {
-            if (_wideTopLapRgbSeparateWindowHost.WindowState == WindowState.Minimized)
-                _wideTopLapRgbSeparateWindowHost.WindowState = WindowState.Normal;
-            _wideTopLapRgbSeparateWindowHost.Activate();
-            return;
-        }
-
-        string? url = MROToolkit.Desktop.Services.TopLapRgbHostService.ConsoleUrl;
-        if (string.IsNullOrEmpty(url) || !Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
-        {
-            MROToolkit.Desktop.Services.TopLapRgbHostService.TryOpenConsoleFromLightingEntry(this);
-            return;
-        }
-
-        var view = new Microsoft.Web.WebView2.Wpf.WebView2
-        {
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            VerticalAlignment = VerticalAlignment.Stretch,
-            MinHeight = 0
-        };
-        Window window = new()
-        {
-            Title = "TopLapRGB",
-            Width = 1360,
-            Height = 900,
-            MinWidth = 900,
-            MinHeight = 600,
-            Owner = this,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = view
-        };
-        window.SetResourceReference(Control.BackgroundProperty, "WindowBgBrush");
-        if (TryFindResource("AppIcon") is ImageSource icon) window.Icon = icon;
-        WindowWorkAreaPolicy.ClampOnLoaded(window, 900, 600);
-        view.Loaded += (_, _) => _ = EnsureWideTopLapRgbSeparateConsoleAsync(url);
-        window.Closed += (_, _) => OnWideTopLapRgbSeparateWindowClosed(window);
-
-        _wideTopLapRgbSeparateWindowHost = window;
-        _wideTopLapRgbSeparateWebView = view;
-        _wideTopLapRgbSeparateCoreConfigured = false;
-        _wideTopLapRgbSeparateInitializing = false;
-        _wideTopLapRgbSeparateNavigatedUrl = null;
-        _wideTopLapRgbSeparateWindow = true;
-        _wideTopLapRgbConsoleOpen = false;
-        _wideTopLapRgbConsoleUrl = url;
-        DisposeWideTopLapRgbEmbeddedWebView();
-        RebuildLightingCards();
-        try
-        {
-            window.Show();
-        }
-        catch (Exception ex)
-        {
-            Logger.WriteError("[toplaprgb] 独立窗口启动失败：" + ex.GetType().Name + " " + ex.Message);
-            CloseWideTopLapRgbSeparateWindow();
-            DisposeWideTopLapRgbConsole();
-            if (IsLoaded) RebuildLightingCards();
-            MROToolkit.Desktop.Services.TopLapRgbHostService.OpenConsole(this);
-        }
-    }
-
-    private async Task EnsureWideTopLapRgbSeparateConsoleAsync(string url)
-    {
-        var view = _wideTopLapRgbSeparateWebView;
-        if (view == null || _wideTopLapRgbSeparateInitializing) return;
-        _wideTopLapRgbSeparateInitializing = true;
-        try
-        {
-            await EnsureTopLapRgbWebViewAsync(view, url, separate: true);
-        }
-        catch (Exception ex)
-        {
-            Logger.WriteError("[toplaprgb] 独立窗口初始化失败：" + ex.GetType().Name + " " + ex.Message);
-            if (!ReferenceEquals(view, _wideTopLapRgbSeparateWebView)) return;
-            CloseWideTopLapRgbSeparateWindow();
-            DisposeWideTopLapRgbConsole();
-            if (IsLoaded) RebuildLightingCards();
-            MROToolkit.Desktop.Services.TopLapRgbHostService.OpenConsole(this);
-        }
-        finally
-        {
-            if (ReferenceEquals(view, _wideTopLapRgbSeparateWebView))
-                _wideTopLapRgbSeparateInitializing = false;
-        }
-    }
-
-    private void OnWideTopLapRgbSeparateWindowClosed(Window window)
-    {
-        if (!ReferenceEquals(_wideTopLapRgbSeparateWindowHost, window)) return;
-        var view = _wideTopLapRgbSeparateWebView;
-        _wideTopLapRgbSeparateWindowHost = null;
-        _wideTopLapRgbSeparateWebView = null;
-        _wideTopLapRgbSeparateCoreConfigured = false;
-        _wideTopLapRgbSeparateInitializing = false;
-        _wideTopLapRgbSeparateNavigatedUrl = null;
-        if (view != null)
-        {
-            try { view.Dispose(); } catch { }
-        }
-        if (!IsLoaded) return;
-        RestoreWideTopLapRgbEmbeddedConsole();
-    }
-
-    private void RestoreWideTopLapRgbEmbeddedConsole()
-    {
-        _wideTopLapRgbSeparateWindow = false;
-        bool selected = MROToolkit.Desktop.Services.TopLapRgbHostService.IsKeyboardLightingTopLapRgbSelected;
-        string? url = selected ? MROToolkit.Desktop.Services.TopLapRgbHostService.ConsoleUrl : null;
-        _wideTopLapRgbConsoleUrl = url;
-        _wideTopLapRgbConsoleOpen = !string.IsNullOrEmpty(url);
-        if (_lightingView != null
-            && IsVisible
-            && string.Equals(_activePage, "lighting", StringComparison.Ordinal)
-            && string.Equals(_activeLightingTopic, LightingTopics.Keyboard, StringComparison.Ordinal))
-        {
-            RebuildLightingCards();
-        }
-    }
-
-    private void RestoreWideTopLapRgbConsoleWhenShown()
-    {
-        if (!IsVisible
-            || _lightingView == null
-            || !string.Equals(_activePage, "lighting", StringComparison.Ordinal)
-            || !string.Equals(_activeLightingTopic, LightingTopics.Keyboard, StringComparison.Ordinal)
-            || !MROToolkit.Desktop.Services.TopLapRgbHostService.IsKeyboardLightingTopLapRgbSelected
-            || !_wideTopLapRgbConsoleOpen
-            || _wideTopLapRgbSeparateWindow
-            || _wideTopLapRgbConsoleHost != null)
-        {
-            return;
-        }
-        RebuildLightingCards();
-    }
-
-    private void CloseWideTopLapRgbSeparateWindow()
-    {
-        Window? window = _wideTopLapRgbSeparateWindowHost;
-        var view = _wideTopLapRgbSeparateWebView;
-        _wideTopLapRgbSeparateWindowHost = null;
-        _wideTopLapRgbSeparateWebView = null;
-        _wideTopLapRgbSeparateCoreConfigured = false;
-        _wideTopLapRgbSeparateInitializing = false;
-        _wideTopLapRgbSeparateNavigatedUrl = null;
-        _wideTopLapRgbSeparateWindow = false;
-        if (window != null)
-        {
-            try { window.Close(); } catch { }
-        }
-        if (view != null)
-        {
-            try { view.Dispose(); } catch { }
-        }
-    }
-
-    private UIElement BuildWideTopLapRgbConsoleHost()
-    {
-        HookWideTopLapRgbPageLayout();
-        if (_lightingView != null)
-            _lightingView.LightingPage.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
-        if (_wideTopLapRgbConsoleHost == null)
-        {
-            var view = new Microsoft.Web.WebView2.Wpf.WebView2
-            {
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                VerticalAlignment = VerticalAlignment.Stretch,
-                MinHeight = 0,
-                Margin = new Thickness(0, 2, 0, 0)
-            };
-            view.Loaded += (_, _) => _ = EnsureWideTopLapRgbConsoleAsync();
-            _wideTopLapRgbWebView = view;
-            _wideTopLapRgbConsoleHost = new Border { Child = view };
-            if (_lightingView != null && _lightingView.LightingPage.ViewportHeight > 1)
-                _wideTopLapRgbConsoleHost.Height = Math.Max(220, _lightingView.LightingPage.ViewportHeight - 300);
-        }
-        else
-        {
-            DetachWideTopLapRgbConsoleHost();
-        }
-        if (_wideTopLapRgbWebView?.IsLoaded == true)
-            _ = EnsureWideTopLapRgbConsoleAsync();
-        Dispatcher.BeginInvoke(new Action(UpdateWideTopLapRgbConsoleBounds), DispatcherPriority.Loaded);
-        return _wideTopLapRgbConsoleHost;
-    }
-
-    private void HookWideTopLapRgbPageLayout()
-    {
-        if (_wideTopLapRgbPageHooked || _lightingView == null) return;
-        _wideTopLapRgbPageHooked = true;
-        _lightingView.LightingPage.SizeChanged += (_, _) => UpdateWideTopLapRgbConsoleBounds();
-        _lightingView.LightingPage.LayoutUpdated += (_, _) => UpdateWideTopLapRgbConsoleBounds();
-    }
-
-    private void UpdateWideTopLapRgbConsoleBounds()
-    {
-        if (_wideTopLapRgbConsoleHost == null || _wideTopLapRgbWebView == null || _lightingView == null) return;
-        var page = _lightingView.LightingPage;
-        if (page.ViewportHeight <= 1)
-        {
-            if (!_wideTopLapRgbLayoutRetry)
-            {
-                _wideTopLapRgbLayoutRetry = true;
-                Dispatcher.BeginInvoke(new Action(() =>
-                {
-                    _wideTopLapRgbLayoutRetry = false;
-                    UpdateWideTopLapRgbConsoleBounds();
-                }), DispatcherPriority.ContextIdle);
-            }
-            return;
-        }
-        try
-        {
-            double top = _wideTopLapRgbConsoleHost.TransformToAncestor(page).Transform(new Point(0, 0)).Y;
-            double available = page.ViewportHeight - top - 34;
-            double height = Math.Max(220, available);
-            if (double.IsNaN(_wideTopLapRgbConsoleHost.Height)
-                || Math.Abs(_wideTopLapRgbConsoleHost.Height - height) > 0.5)
-            {
-                _wideTopLapRgbConsoleHost.Height = height;
-                _wideTopLapRgbWebView.Height = double.NaN;
-                _wideTopLapRgbWebView.MinHeight = 0;
-            }
-        }
-        catch
-        {
-        }
-    }
-
-    private async Task EnsureWideTopLapRgbConsoleAsync()
-    {
-        if (!_wideTopLapRgbConsoleOpen || _wideTopLapRgbConsoleInitializing) return;
-        var view = _wideTopLapRgbWebView;
-        string? url = _wideTopLapRgbConsoleUrl ?? MROToolkit.Desktop.Services.TopLapRgbHostService.ConsoleUrl;
-        if (view == null || string.IsNullOrEmpty(url)) return;
-        _wideTopLapRgbConsoleInitializing = true;
-        try
-        {
-            await EnsureTopLapRgbWebViewAsync(view, url, separate: false);
-        }
-        catch (Exception ex)
-        {
-            Logger.WriteError("[toplaprgb] 内嵌控制台初始化失败：" + ex.GetType().Name + " " + ex.Message);
-            if (!ReferenceEquals(view, _wideTopLapRgbWebView)) return;
-            DisposeWideTopLapRgbConsole();
-            RebuildLightingCards();
-            MROToolkit.Desktop.Services.TopLapRgbHostService.OpenConsole(this);
-        }
-        finally
-        {
-            if (ReferenceEquals(view, _wideTopLapRgbWebView))
-                _wideTopLapRgbConsoleInitializing = false;
-        }
-    }
-
-    private async Task EnsureTopLapRgbWebViewAsync(
-        Microsoft.Web.WebView2.Wpf.WebView2 view,
-        string url,
-        bool separate)
-    {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri)) return;
-        if (view.CoreWebView2 == null)
-        {
-            CoreWebView2Environment environment = await GetWideTopLapRgbEnvironmentAsync();
-            await view.EnsureCoreWebView2Async(environment);
-        }
-        CoreWebView2? core = view.CoreWebView2;
-        if (core == null) return;
-        await ConfigureTopLapRgbCoreAsync(view, core, separate);
-        string? navigated = separate ? _wideTopLapRgbSeparateNavigatedUrl : _wideTopLapRgbConsoleNavigatedUrl;
-        if (string.Equals(navigated, url, StringComparison.Ordinal)) return;
-        if (separate) _wideTopLapRgbSeparateNavigatedUrl = url;
-        else _wideTopLapRgbConsoleNavigatedUrl = url;
-        view.Source = uri;
-    }
-
-    private async Task<CoreWebView2Environment> GetWideTopLapRgbEnvironmentAsync()
-    {
-        if (_wideTopLapRgbEnvironmentTask != null) return await _wideTopLapRgbEnvironmentTask;
-        Task<CoreWebView2Environment> task = CreateWideTopLapRgbEnvironmentAsync();
-        _wideTopLapRgbEnvironmentTask = task;
-        try
-        {
-            return await task;
-        }
-        catch
-        {
-            if (ReferenceEquals(_wideTopLapRgbEnvironmentTask, task))
-                _wideTopLapRgbEnvironmentTask = null;
-            throw;
-        }
-    }
-
-    private static async Task<CoreWebView2Environment> CreateWideTopLapRgbEnvironmentAsync()
-    {
-        string userDataFolder = System.IO.Path.Combine(SettingsBackup.RoamingDirectory, "TopLapRgbWebView2");
-        System.IO.Directory.CreateDirectory(userDataFolder);
-        return await CoreWebView2Environment.CreateAsync(null, userDataFolder, null);
-    }
-
-    private async Task ConfigureTopLapRgbCoreAsync(
-        Microsoft.Web.WebView2.Wpf.WebView2 view,
-        CoreWebView2 core,
-        bool separate)
-    {
-        if (separate)
-        {
-            if (_wideTopLapRgbSeparateCoreConfigured) return;
-            _wideTopLapRgbSeparateCoreConfigured = true;
-        }
-        else
-        {
-            if (_wideTopLapRgbCoreConfigured) return;
-            _wideTopLapRgbCoreConfigured = true;
-        }
-        core.Settings.AreDevToolsEnabled = false;
-        core.Settings.AreDefaultContextMenusEnabled = false;
-        core.Settings.IsStatusBarEnabled = false;
-        view.ZoomFactor = 1.0;
-        ApplyTopLapRgbTheme(view, AppTheme.IsDark);
-        core.NavigationCompleted += (_, _) => ApplyTopLapRgbTheme(view, AppTheme.IsDark);
-        core.NavigationStarting += (_, args) =>
-        {
-            if (IsLoopbackOrBlank(args.Uri)) return;
-            args.Cancel = true;
-            OpenExternalUrl(args.Uri);
-        };
-        core.NewWindowRequested += (_, args) =>
-        {
-            args.Handled = true;
-            if (IsLoopbackOrBlank(args.Uri))
-            {
-                view.CoreWebView2?.Navigate(args.Uri);
-                return;
-            }
-            OpenExternalUrl(args.Uri);
-        };
-        core.ProcessFailed += (_, args) =>
-            Logger.WriteError("[toplaprgb] " + (separate ? "独立窗口" : "内嵌控制台") + "进程异常：" + args.ProcessFailedKind);
-        try
-        {
-            await core.AddScriptToExecuteOnDocumentCreatedAsync($$"""
-            (function () {
-              function apply() {
-                if (document.getElementById('mrt-embed-style')) return;
-                var style = document.createElement('style');
-                style.id = 'mrt-embed-style';
-                style.textContent = `
-                  .console-inner { max-width: none !important; }
-                  .console-main { gap: 22px !important; }
-                  @media (min-width: 900px) {
-                    .console-inner { grid-template-columns: minmax(0, 1fr) 340px !important; gap: 18px !important; }
-                    .console-side.is-docked { position: sticky !important; top: 76px !important; }
-                  }
-                  :root[data-theme-preference="auto"][data-theme="dark"] { --bg: {{AppTheme.DarkWindowBackgroundHex}} !important; }
-                  :root[data-theme-preference="auto"][data-theme="light"] { --bg: {{AppTheme.LightWindowBackgroundHex}} !important; }
-                `;
-                (document.head || document.documentElement).appendChild(style);
-              }
-              if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', apply);
-              else apply();
-            })();
-            """);
-        }
-        catch (Exception ex)
-        {
-            Logger.WriteError("[toplaprgb] 注入控制台样式失败：" + ex.GetType().Name + " " + ex.Message);
-        }
-    }
-
-    private void ApplyWideTopLapRgbTheme(bool dark)
-    {
-        ApplyTopLapRgbTheme(_wideTopLapRgbWebView, dark);
-        ApplyTopLapRgbTheme(_wideTopLapRgbSeparateWebView, dark);
-    }
-
-    private static void ApplyTopLapRgbTheme(Microsoft.Web.WebView2.Wpf.WebView2? view, bool dark)
-    {
-        if (view == null) return;
-        string color = dark ? AppTheme.DarkWindowBackgroundHex : AppTheme.LightWindowBackgroundHex;
-        try
-        {
-            Color parsed = (Color)ColorConverter.ConvertFromString(color);
-            view.DefaultBackgroundColor = System.Drawing.Color.FromArgb(parsed.A, parsed.R, parsed.G, parsed.B);
-        }
-        catch
-        {
-        }
-        CoreWebView2? core = view.CoreWebView2;
-        if (core == null) return;
-        try
-        {
-            core.Profile.PreferredColorScheme = dark
-                ? CoreWebView2PreferredColorScheme.Dark
-                : CoreWebView2PreferredColorScheme.Light;
-            string mode = dark ? "dark" : "light";
-            _ = core.ExecuteScriptAsync(
-                "(function(){try{var p=localStorage.getItem('tlr.theme')||'auto';"
-                + "if(p==='auto'){document.documentElement.dataset.themePreference='auto';"
-                + "document.documentElement.dataset.theme='" + mode + "';"
-                + "var m=document.querySelector('meta[name=\"theme-color\"]');"
-                + "if(m)m.setAttribute('content','" + color + "');}}catch(e){}})()");
-        }
-        catch (Exception ex)
-        {
-            Logger.WriteError("[toplaprgb] 控制台主题同步失败：" + ex.GetType().Name + " " + ex.Message);
-        }
-    }
-
-    private void OnTopLapRgbHostStateChanged()
-    {
-        if (!Dispatcher.CheckAccess())
-        {
-            Dispatcher.BeginInvoke(new Action(OnTopLapRgbHostStateChanged));
-            return;
-        }
-        if (!IsLoaded) return;
-        bool selected = MROToolkit.Desktop.Services.TopLapRgbHostService.IsKeyboardLightingTopLapRgbSelected;
-        string? url = selected ? MROToolkit.Desktop.Services.TopLapRgbHostService.ConsoleUrl : null;
-        bool consoleActive = _wideTopLapRgbConsoleOpen || _wideTopLapRgbSeparateWindow || _wideTopLapRgbConsoleHost != null;
-        if (!selected || string.IsNullOrEmpty(url))
-        {
-            bool sourceChanged = _wideKeyboardLightingTopLapRendered != selected;
-            if (!consoleActive && _wideTopLapRgbConsoleUrl == null && !sourceChanged) return;
-            // 宿主停止或回退到原生：清掉可能残留的控制台并刷新宽屏灯光卡。
-            _wideTopLapRgbSeparateWindow = false;
-            _wideTopLapRgbConsoleOpen = false;
-            _wideTopLapRgbConsoleUrl = null;
-            DisposeWideTopLapRgbConsole();
-            if (_lightingView != null) RebuildLightingCards();
-            return;
-        }
-        if (consoleActive && !string.Equals(_wideTopLapRgbConsoleUrl, url, StringComparison.OrdinalIgnoreCase))
-        {
-            // 宿主重新初始化换了端口：把现有控制台重建到新地址。
-            if (_wideTopLapRgbSeparateWindow)
-            {
-                CloseWideTopLapRgbSeparateWindow();
-                RestoreWideTopLapRgbEmbeddedConsole();
-            }
-            else
-            {
-                _wideTopLapRgbConsoleUrl = url;
-                DisposeWideTopLapRgbEmbeddedWebView();
-                _wideTopLapRgbConsoleOpen = true;
-                if (_lightingView != null) RebuildLightingCards();
-            }
-            return;
-        }
-        if (consoleActive) return;
-        if (!AdoptWideTopLapRgbConsoleIfAvailable()) return;
-        _activeLightingTopic = LightingTopics.Keyboard;
-        RebuildLightingCards();
-    }
-
-    internal bool AdoptWideTopLapRgbConsoleIfAvailable()
-    {
-        if (!MROToolkit.Desktop.Services.TopLapRgbHostService.IsKeyboardLightingTopLapRgbSelected
-            || !MROToolkit.Desktop.Services.TopLapRgbHostService.Initialized)
-            return false;
-        string? url = MROToolkit.Desktop.Services.TopLapRgbHostService.ConsoleUrl;
-        if (string.IsNullOrEmpty(url)) return false;
-        if (_wideTopLapRgbSeparateWindow || _wideTopLapRgbConsoleOpen) return false;
-        _wideTopLapRgbConsoleUrl = url;
-        _wideTopLapRgbConsoleOpen = true;
-        return true;
-    }
-
-    private static bool IsLoopbackOrBlank(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value)) return true;
-        if (value.StartsWith("about:", StringComparison.OrdinalIgnoreCase)
-            || value.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-        return Uri.TryCreate(value, UriKind.Absolute, out Uri? uri)
-            && uri.Scheme == Uri.UriSchemeHttp
-            && (uri.IsLoopback || string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase));
-    }
-
-    private static void OpenExternalUrl(string url)
-    {
-        try
-        {
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
-        }
-        catch (Exception ex)
-        {
-            Logger.WriteError("[toplaprgb] 打开外部链接失败：" + ex.GetType().Name + " " + ex.Message);
-        }
-    }
-
-    private void DetachWideTopLapRgbConsoleHost()
-    {
-        if (_wideTopLapRgbConsoleHost?.Parent is Panel parent)
-            parent.Children.Remove(_wideTopLapRgbConsoleHost);
-        else if (_wideTopLapRgbConsoleHost?.Parent is Decorator decorator)
-            decorator.Child = null;
-        else if (_wideTopLapRgbConsoleHost?.Parent is ContentControl content)
-            content.Content = null;
-    }
-
-    private void DisposeWideTopLapRgbEmbeddedWebView()
-    {
-        DetachWideTopLapRgbConsoleHost();
-        if (_wideTopLapRgbWebView != null)
-        {
-            try { _wideTopLapRgbWebView.Dispose(); } catch { }
-            _wideTopLapRgbWebView = null;
-        }
-        _wideTopLapRgbConsoleHost = null;
-        _wideTopLapRgbCoreConfigured = false;
-        _wideTopLapRgbConsoleNavigatedUrl = null;
-        _wideTopLapRgbConsoleInitializing = false;
-        if (_lightingView != null)
-            _lightingView.LightingPage.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
-    }
-
-    private void DisposeWideTopLapRgbConsole()
-    {
-        CloseWideTopLapRgbSeparateWindow();
-        DisposeWideTopLapRgbEmbeddedWebView();
-        _wideTopLapRgbConsoleOpen = false;
-        _wideTopLapRgbSeparateWindow = false;
-        _wideTopLapRgbConsoleUrl = null;
-    }
-
-    internal void DisposeTopLapRgbConsoleForExit() => DisposeWideTopLapRgbConsole();
-
-    /// <summary>
-    ///  （宽屏 HID / 完整灯光编辑器入口）：与迷你窗 <c>KeyboardLightEdit_Click</c> 同判据 —
-    /// HID 可达（<see cref="KeyboardLightPathPolicy" />）⇒ HID 编辑器；非 HID 固件键盘 ⇒ 完整 <see cref="LightEditorWindow" />。
-    /// </summary>
     private static bool WideIsHidKeyboard()
     {
         // 判据只有服务层一处（Services/KeyboardChannelPolicy），窗口只做转发。
@@ -5393,14 +4631,6 @@ public partial class MainWindow : Window
 
     internal void RefreshKeyboardLightingSourceUi()
     {
-        if (!MROToolkit.Desktop.Services.TopLapRgbHostService.IsKeyboardLightingTopLapRgbSelected
-            && (_wideTopLapRgbConsoleOpen || _wideTopLapRgbSeparateWindow))
-        {
-            _wideTopLapRgbConsoleOpen = false;
-            _wideTopLapRgbSeparateWindow = false;
-            _wideTopLapRgbConsoleUrl = null;
-            DisposeWideTopLapRgbConsole();
-        }
         if (_lightingView != null) RebuildLightingCards();
     }
 

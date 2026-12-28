@@ -3095,7 +3095,6 @@ internal (bool Enabled, (string Label, object? Tag)[] Options, int Selected) Wid
             _appClosing = false;
             return;
         }
-        _wideWindow?.DisposeTopLapRgbConsoleForExit();
         _gcuModeOsdTimer.Stop();
         StopAcpiAndMicrophoneMonitoring();
     }

@@ -1,7 +1,7 @@
 # 构建「增量更新包」：把指定文件 + manifest.json 打进 zip。
 #
 # manifest.json 格式（更新器校验用）：
-# { "version": "0.1.1alpha14", "files": [ { "path": "MROToolkit.dll", "sha256": "<hex>", "size": 123456 }, ... ] }
+# { "version": "0.1.1alpha15", "files": [ { "path": "MROToolkit.dll", "sha256": "<hex>", "size": 123456 }, ... ] }
 # 更新器会逐条核对：同名条目必须存在且字节数一致，否则报「更新包文件缺失或大小不符」。
 # 传入 -VersionJsonOutput 时，会在 zip 生成后另外写出独立 Release 资产 version.json，
 # 其中记录版本、更新包名称、大小、SHA-256 与程序文件版本。

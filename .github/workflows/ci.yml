@@ -25,17 +25,8 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-      # MROToolkit.csproj 从仓库上两级目录引用 TopLapRGB 源码；CI 里放到工作区并通过
-      # -p:TopLapRgbRoot 指过去。固定提交保证构建可复现，升级 TopLapRGB 时需同步改这里。
-      - name: Checkout TopLapRGB dependency
-        uses: actions/checkout@v7
-        with:
-          repository: Motu-Z/TopLapRGB
-          ref: d7e16ee6301307ef39dbc876b9434460f187f8ef
-          path: TopLapRGB-dep
-          persist-credentials: false
       - name: Build solution
-        run: dotnet build MROToolkit.slnx -c Release -warnaserror -p:TopLapRgbRoot=${{ github.workspace }}\TopLapRGB-dep\
+        run: dotnet build MROToolkit.slnx -c Release -warnaserror
       - name: Check desktop boundaries
         run: dotnet run --project source/Build/LayerGuard -c Release --no-build
       - name: Run hardware-independent tests

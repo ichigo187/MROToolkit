@@ -4,22 +4,22 @@
 
 [Setup]
 AppName=MROToolkit
-AppVerName=MROToolkit 0.1.1alpha14
+AppVerName=MROToolkit 0.1.1alpha15
 AppId={{8F4E2C71-9B3A-4D6E-A1C2-7E5B9D0F3A64}
-AppVersion=0.1.1alpha14
+AppVersion=0.1.1alpha15
 AppPublisher=MROToolkit contributors
 AppCopyright=Copyright (C) 2026 L-Mechrevo contributors. GPL-3.0-only.
 LicenseFile=..\source\LICENSES\GPL-3.0.txt
 DefaultDirName={autopf}\MROToolkit
 DefaultGroupName=MROToolkit
-OutputBaseFilename=MRT-0.1.1alpha14-setup
+OutputBaseFilename=MRT-0.1.1alpha15-setup
 OutputDir=..\dist\update
 UninstallDisplayIcon={app}\MROToolkit.exe
 SetupIconFile=files\favicon.ico
-VersionInfoVersion=0.1.1.18
-VersionInfoProductVersion=0.1.1.18
-VersionInfoProductTextVersion=0.1.1alpha14
-UninstallDisplayName=MROToolkit 0.1.1alpha14
+VersionInfoVersion=0.1.1.19
+VersionInfoProductVersion=0.1.1.19
+VersionInfoProductTextVersion=0.1.1alpha15
+UninstallDisplayName=MROToolkit 0.1.1alpha15
 Compression=lzma2
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -58,31 +58,14 @@ Source: "files\LibreHardwareMonitorLib.dll"; DestDir: "{app}"; Flags: ignorevers
 Source: "files\LICENSE,1.txt"; DestDir: "{app}\LICENSES"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "files\Microsoft.Win32.TaskScheduler.dll"; DestDir: "{app}"; Flags: ignoreversion 
 Source: "files\Microsoft.Windows.SDK.NET.dll"; DestDir: "{app}"; Flags: ignoreversion 
-Source: "files\Microsoft.Web.WebView2.Core.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "files\Microsoft.Web.WebView2.WinForms.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "files\Microsoft.Web.WebView2.Wpf.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "files\runtimes\win-x64\native\WebView2Loader.dll"; DestDir: "{app}\runtimes\win-x64\native"; Flags: ignoreversion
 Source: "files\MQTTnet.dll"; DestDir: "{app}"; Flags: ignoreversion 
 Source: "files\Newtonsoft.Json.dll"; DestDir: "{app}"; Flags: ignoreversion 
 Source: "files\NvAPIWrapper.dll"; DestDir: "{app}"; Flags: ignoreversion 
 Source: "files\Probe.dll"; DestDir: "{app}"; Flags: ignoreversion 
 Source: "files\RAMSPDToolkit-NDD.dll"; DestDir: "{app}"; Flags: ignoreversion 
-Source: "files\SharpGen.Runtime.dll"; DestDir: "{app}\TopLapRgb"; Flags: ignoreversion
-Source: "files\SharpGen.Runtime.COM.dll"; DestDir: "{app}\TopLapRgb"; Flags: ignoreversion
 Source: "files\System.Management.dll"; DestDir: "{app}"; Flags: ignoreversion 
 Source: "files\THIRD_PARTY_NOTICES,1.txt"; DestDir: "{app}\LICENSES"; DestName: "THIRD_PARTY_NOTICES.txt"; Flags: ignoreversion
-Source: "files\TopLapRgb.Core.dll"; DestDir: "{app}\TopLapRgb"; Flags: ignoreversion
-Source: "files\TopLapRgb.Drivers.Langtu.dll"; DestDir: "{app}\TopLapRgb"; Flags: ignoreversion
-Source: "files\TopLapRgb.Drivers.Tongfang.dll"; DestDir: "{app}\TopLapRgb"; Flags: ignoreversion
-Source: "files\TopLapRgb.Host.dll"; DestDir: "{app}\TopLapRgb"; Flags: ignoreversion
-Source: "files\TopLapRgb.Platform.Windows.dll"; DestDir: "{app}\TopLapRgb"; Flags: ignoreversion
-Source: "files\Vortice.Direct3D11.dll"; DestDir: "{app}\TopLapRgb"; Flags: ignoreversion
-Source: "files\Vortice.DirectX.dll"; DestDir: "{app}\TopLapRgb"; Flags: ignoreversion
-Source: "files\Vortice.DXGI.dll"; DestDir: "{app}\TopLapRgb"; Flags: ignoreversion
-Source: "files\Vortice.Mathematics.dll"; DestDir: "{app}\TopLapRgb"; Flags: ignoreversion
 Source: "files\WinRT.Runtime.dll"; DestDir: "{app}"; Flags: ignoreversion 
-Source: "files\TopLapRgb\layouts\*.json"; DestDir: "{app}\TopLapRgb\layouts"; Flags: ignoreversion
-Source: "files\TopLapRgb\devices.json"; DestDir: "{app}\TopLapRgb"; Flags: ignoreversion
 Source: "files\Resources\DefaultCurve_Gaming.json"; DestDir: "{app}\Resources"; Flags: ignoreversion 
 Source: "files\Resources\DefaultCurve_Office.json"; DestDir: "{app}\Resources"; Flags: ignoreversion 
 Source: "files\Resources\DefaultCurve_Turbo.json"; DestDir: "{app}\Resources"; Flags: ignoreversion 
@@ -117,20 +100,7 @@ Type: files; Name: "{app}\LICENSE.txt"
 Type: files; Name: "{app}\THIRD_PARTY_NOTICES.txt"
 Type: files; Name: "{app}\用前必看.txt"
 Type: files; Name: "{app}\Docs\用前必看.txt"
-; TopLapRGB 相关 DLL 统一收进 {app}\TopLapRgb：清掉旧版散在根目录的副本。
-Type: files; Name: "{app}\TopLapRgb.*.dll"
-Type: files; Name: "{app}\NAudio.dll"
-Type: files; Name: "{app}\NAudio.*.dll"
-Type: files; Name: "{app}\Vortice.*.dll"
-Type: files; Name: "{app}\SharpGen.*.dll"
-; 灯效布局文件随 TopLapRgb 目录存放：清掉旧版根目录的随包布局，用户自建的文件不动。
 Type: files; Name: "{app}\layouts\tongfang-ansi-101.json"
-Type: files; Name: "{app}\TopLapRgb\NAudio.dll"
-Type: files; Name: "{app}\TopLapRgb\NAudio.Asio.dll"
-Type: files; Name: "{app}\TopLapRgb\NAudio.Midi.dll"
-Type: files; Name: "{app}\TopLapRgb\NAudio.WinForms.dll"
-Type: files; Name: "{app}\TopLapRgb\NAudio.WinMM.dll"
-Type: files; Name: "{app}\TopLapRgb\layouts\generic-ansi-102.json"
 Type: files; Name: "{app}\layouts\generic-ansi-102.json"
 Type: dirifempty; Name: "{app}\layouts"
 
