@@ -29,10 +29,12 @@
   <Import Project="../source/Build/TopLapRgb.targets" />
   <ItemGroup><Compile Remove="GpuWorkerTestHost/**/*.cs" /></ItemGroup>
   <Target Name="CopyGpuWorkerTestHost" AfterTargets="Build">
-    <MSBuild Projects="$(MSBuildProjectDirectory)/../source/GpuWorker/MROToolkit.GpuWorker.csproj" Targets="GetTargetPath">
+    <MSBuild Projects="$(MSBuildProjectDirectory)/../source/GpuWorker/MROToolkit.GpuWorker.csproj" Targets="GetTargetPath"
+             Properties="Configuration=$(Configuration);Platform=$(Platform)">
       <Output TaskParameter="TargetOutputs" ItemName="ProductionHostAssembly" />
     </MSBuild>
-    <MSBuild Projects="$(MSBuildProjectDirectory)/GpuWorkerTestHost/GpuWorkerTestHost.csproj" Targets="GetTargetPath">
+    <MSBuild Projects="$(MSBuildProjectDirectory)/GpuWorkerTestHost/GpuWorkerTestHost.csproj" Targets="GetTargetPath"
+             Properties="Configuration=$(Configuration);Platform=$(Platform)">
       <Output TaskParameter="TargetOutputs" ItemName="TestHostAssembly" />
     </MSBuild>
     <ItemGroup>

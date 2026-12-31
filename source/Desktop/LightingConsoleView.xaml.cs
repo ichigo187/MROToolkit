@@ -125,7 +125,7 @@ public partial class LightingConsoleView : UserControl
     private string _layoutId = "tongfang-ansi-101";
     private bool _baolongdaPreview;
     private string? _whitePreview;
-    private int PreviewBrightnessLevels => _baolongdaPreview ? MROToolkit.Hardware.BaolongdaProfile.KeyboardBrightnessMax : 4;
+    private int PreviewBrightnessLevels => _baolongdaPreview ? WpfBackend.BaolongdaKeyboardBrightnessMax : 4;
     private string _category = "all";
     private Color[] _frame = [];
     private LinearRgba[] _composite = [];

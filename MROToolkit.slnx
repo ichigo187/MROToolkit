@@ -4,6 +4,13 @@
   <Project Path="source/Desktop/MROToolkit.csproj" />
   <Project Path="source/GpuWorker/MROToolkit.GpuWorker.csproj" />
   <Project Path="source/TopLapRGB/MROToolkit.TopLapRGB.csproj" />
+  <Project Path="source/TopLapRGB/Upstream/src/TopLapRgb.Core/TopLapRgb.Core.csproj" />
+  <Project Path="source/TopLapRGB/Upstream/src/TopLapRgb.Platform.Windows/TopLapRgb.Platform.Windows.csproj" />
+  <Project Path="source/TopLapRGB/Upstream/src/TopLapRgb.Drivers/Langtu/TopLapRgb.Drivers.Langtu.csproj" />
+  <Project Path="source/TopLapRGB/Upstream/src/TopLapRgb.Drivers/Rk/TopLapRgb.Drivers.Rk.csproj" />
+  <Project Path="source/TopLapRGB/Upstream/src/TopLapRgb.Drivers/Tongfang/TopLapRgb.Drivers.Tongfang.csproj" />
+  <Project Path="source/TopLapRGB/Upstream/src/TopLapRgb.Host/TopLapRgb.Host.csproj" />
   <Project Path="source/Build/LayerGuard/LayerGuard.csproj" />
+  <Project Path="tests/GpuWorkerTestHost/GpuWorkerTestHost.csproj" />
   <Project Path="tests/MROToolkit.Tests.csproj" />
 </Solution>

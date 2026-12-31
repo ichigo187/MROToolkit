@@ -1930,6 +1930,16 @@ internal static bool XingyaoSetKeyboardSleepTimeout(bool alwaysOn, out string de
 
     internal static bool IsGcuServiceInstalled => SupportsGcuControlMode && MechrevoHw.IsGcuServiceInstalled;
 
+    internal static int BaolongdaKeyboardBrightnessMax => MROToolkit.Hardware.BaolongdaProfile.KeyboardBrightnessMax;
+
+    internal static int KeyboardType => HwOrProgram?.Capabilities.KeyboardType ?? 0;
+
+    internal static bool IsSoftwareCustomModeActive(BackendProbe? probe) =>
+        probe?.Hw?.IsSoftwareCustomModeActive == true;
+
+    internal static Task<bool> ApplyFanIndependentOutputOnCustomEntryAsync(MechrevoHw? hw) =>
+        MROToolkit.Hardware.FanIndependentOutput.ApplyOnCustomEntryAsync(hw);
+
     /// <summary>键盘档位上限：优先读取当前控制后端的键盘灯声明。</summary>
     internal static int KeyboardBrightnessMax()
     {

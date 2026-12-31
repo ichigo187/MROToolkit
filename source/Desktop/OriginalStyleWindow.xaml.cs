@@ -316,7 +316,7 @@ public partial class OriginalStyleWindow : Window
     /// <summary>待确认的 EC 视觉档：连续两次读到同一个新值才认，防止写入中间态把档位打回去。</summary>
     private int _pendingEcOnlyVisual = -1;
     private int _gcuConnectFailures;
-    private readonly MROToolkit.Hardware.GcuControlReadiness _gcuControlReadiness = new();
+    private readonly GcuControlHealthMonitor _gcuControlReadiness = new();
     private bool _gcuControlUnresponsive;
     private bool _gcuHealthPromptQueued;
     private BackendProbe? _gcuHealthProbe;
@@ -4898,7 +4898,7 @@ internal (bool Enabled, (string Label, object? Tag)[] Options, int Selected) Wid
                 _confirmedSilentTurbo = silentTurbo;
 
             if (ok && mode == 3 && _backendProbe?.Hw is { } customHw)
-                await MROToolkit.Hardware.FanIndependentOutput.ApplyOnCustomEntryAsync(customHw);
+                await WpfBackend.ApplyFanIndependentOutputOnCustomEntryAsync(customHw);
 
             _backendStatusResetTimer.Stop();
             BackendStatus.Text = ok ? WpfStrings.OriginalStyleWindow_xaml_Text_8 : WpfStrings.PerfModeFailed;
@@ -6241,7 +6241,7 @@ internal (bool Enabled, (string Label, object? Tag)[] Options, int Selected) Wid
             // GCU 游戏本：按键由固件/GCU 自己处理，MRT 只观察。
             // 不再在这里开 5s 取样循环——ModeChanged 和 300ms 轮询会负责 OSD，
             // 避免按键后长时间占用后台任务、也避免连按时多个循环抢 ResolveDisplayMode。
-            if (probe.Hw?.IsSoftwareCustomModeActive == true)
+            if (WpfBackend.IsSoftwareCustomModeActive(probe))
             {
                 // 自定义档的性能键退出走已确认切档，失败时保留激活状态。
                 await SwitchModeAsync(2);
@@ -9435,19 +9435,18 @@ internal (bool Enabled, (string Label, object? Tag)[] Options, int Selected) Wid
     private void CheckGcuControlReadiness()
     {
         BackendProbe? probe = _backendProbe;
-        long generation = probe?.Hw?.ConnectionGeneration ?? 0;
+        long generation = GcuControlHealthMonitor.Generation(probe);
         bool monitored = !_appClosing && !MROToolkit.Program.UiAuditMode && !MROToolkit.Program.LightingUiPreviewMode
             && WpfBackend.SupportsGcuControlMode && !IsEcModeActive
             && _backendRoute == BackendRoute.Gcu && probe?.IsGcuConnected == true;
         if (!ReferenceEquals(_gcuHealthProbe, probe) || _gcuHealthGeneration != generation)
         {
-            _gcuControlReadiness.Observe(false, false, 0);
+            _gcuControlReadiness.Reset();
             _gcuHealthProbe = probe;
             _gcuHealthGeneration = generation;
         }
         bool previous = _gcuControlUnresponsive;
-        _gcuControlUnresponsive = _gcuControlReadiness.Observe(monitored,
-            probe?.Hw?.OperatingMode is >= 0 and <= 3, MROToolkit.Helpers.UnbiasedTime.NowMs());
+        _gcuControlUnresponsive = _gcuControlReadiness.Observe(probe, monitored, MROToolkit.Helpers.UnbiasedTime.NowMs());
         if (previous != _gcuControlUnresponsive) UpdateBackendStatus();
         if (_gcuControlUnresponsive)
         {
@@ -9458,8 +9457,7 @@ internal (bool Enabled, (string Label, object? Tag)[] Options, int Selected) Wid
             {
                 _gcuHealthPromptQueued = false;
                 if (_appClosing || _gcuOfflineAsked || !_gcuControlUnresponsive || !ReferenceEquals(_backendProbe, probe)
-                    || probe?.Hw?.ConnectionGeneration != generation || !probe.IsGcuConnected
-                    || IsEcModeActive || probe.Hw?.OperatingMode is >= 0 and <= 3)
+                    || probe == null || IsEcModeActive || GcuControlHealthMonitor.IsReady(probe, generation))
                     return;
                 Logger.WriteError("[gcu-health] 桥接已连接但主控制端连续 60 秒未提供有效档位状态");
                 await OfferEcModeForGcuFailureAsync("GCU 主控制端状态未就绪", unresponsive: true);
@@ -11835,7 +11833,7 @@ hasKeyboard = false;
     {
         if (WpfBackend.IsFourZoneKeyboard())
             return LightingFacts.VisibleFirmwareKeyboardEffects(
-                WpfBackend.HwOrProgram?.Capabilities.KeyboardType == 3 ? 3 : 2).ToArray();
+                WpfBackend.KeyboardType == 3 ? 3 : 2).ToArray();
         if (EcKeyboardSingleZone)
         {
             return LightingFacts.SingleZoneFirmwareKeyboardEffects.ToArray();
