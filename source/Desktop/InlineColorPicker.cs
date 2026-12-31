@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Windows;
@@ -35,16 +35,7 @@ internal sealed class InlineColorPicker : UserControl
         {
             int index = paletteIndex + 1;
             System.Drawing.Color color = palette[paletteIndex];
-            Button button = new()
-            {
-                Width = 24, Height = 24, Margin = new Thickness(0, 0, 5, 5),
-                Padding = new Thickness(0), BorderThickness = new Thickness(1),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Top,
-                Background = new SolidColorBrush(Color.FromRgb(color.R, color.G, color.B)),
-                ToolTip = $"#{color.R:X2}{color.G:X2}{color.B:X2}"
-            };
-            button.Template = RoundedColorButtonTemplate();
+            Button button = CreatePresetButton(color);
             button.Click += (_, _) =>
             {
                 int argb = color.ToArgb();
@@ -123,14 +114,30 @@ internal sealed class InlineColorPicker : UserControl
     {
         FrameworkElementFactory border = new(typeof(Border));
         border.SetValue(Border.CornerRadiusProperty, new CornerRadius(5));
-        border.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+        border.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Control.BorderThicknessProperty));
         border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
-        border.SetResourceReference(Border.BorderBrushProperty, "CardBorderBrush");
+        border.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
         FrameworkElementFactory content = new(typeof(ContentPresenter));
         content.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Stretch);
         content.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Stretch);
         border.AppendChild(content);
         return new ControlTemplate(typeof(Button)) { VisualTree = border };
+    }
+
+    internal static Button CreatePresetButton(System.Drawing.Color color)
+    {
+        var button = new Button
+        {
+            Width = 24, Height = 24, Margin = new Thickness(0, 0, 5, 5),
+            Padding = new Thickness(0), BorderThickness = new Thickness(1),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Top,
+            Background = new SolidColorBrush(Color.FromRgb(color.R, color.G, color.B)),
+            ToolTip = $"#{color.R:X2}{color.G:X2}{color.B:X2}",
+            Template = RoundedColorButtonTemplate()
+        };
+        button.SetResourceReference(BorderBrushProperty, "CardBorderBrush");
+        return button;
     }
 
     internal void SetColor(int argb, int? presetIndex)

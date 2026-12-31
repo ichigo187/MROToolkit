@@ -21,7 +21,7 @@
           "pl4": "0x785"
         }
       },
-      "fanCurve": { "channel": "ec", "params": { "fivePoint": "1", "base": "0x743", "gpuCurve": "0" } },
+      "fanCurve": { "channel": "ec", "params": { "fivePoint": "1", "base": "0x743", "defaultBase": "0x789", "gpuCurve": "0", "independentOutput": "0" } },
       "gpuModeSwitch": "none",
       "gpuHotSwap": "none",
       "igpuOnly": "none",
@@ -117,6 +117,7 @@
       "profile": "tongfang.ec.core",
       "match": { "boardPrefixes": ["WJ"], "modelKeywords": ["无界14X", "无界15X", "无界 14X", "无界 15X", "WUJIE14X", "WUJIE15X", "WUJIE 14X", "WUJIE 15X"] },
       "channels": { "performanceMode": { "channel": "wujie-smu" }, "hotkey": { "channel": "ec", "params": { "apNotify": "1" } }, "logoLight": "none", "lightbar": "none", "fanRpm": "none",
+                    "fanCurve": { "channel": "ec", "params": { "independentOutput": "0", "gpuCurve": "0" } },
                     "plCustom": { "channel": "ec", "params": { "trigger": "1", "turbo": "1", "customFlag": "1", "modeIndex": "1" } },
                     "keyboardBacklight": { "channel": "ec-white", "params": { "whiteOnly": "1", "levels": "2", "white": "0x78C", "trigger": "0x767" } }, "customMode": { "channel": "smu" } }
     },
@@ -155,7 +156,7 @@
         "performanceMode": { "channel": "wmi-mailbox" },
         "fanRpm": { "channel": "wmi-mailbox" },
         "keyboardBacklight": { "channel": "wmi-white", "params": { "wmiWhite": "1", "levels": "3" } },
-        "customMode": { "channel": "smu" }
+        "customMode": { "channel": "smu", "params": { "intelChannel": "intel-msr" } }
       }
     },
     {
@@ -196,7 +197,7 @@
             "percentages": "40,40,40,42,44,45,49,54,58,64,74,83,93,100,100,100"
           }
         },
-        "customMode": { "channel": "smu" }
+        "customMode": { "channel": "smu", "params": { "intelChannel": "intel-msr" } }
       }
     },
     {

@@ -1,0 +1,22 @@
+<Project>
+  <Target Name="CollectTopLapRgbFiles" DependsOnTargets="ResolveProjectReferences">
+    <MSBuild Projects="$(MSBuildThisFileDirectory)../TopLapRGB/MROToolkit.TopLapRGB.csproj" Targets="GetTargetPath">
+      <Output TaskParameter="TargetOutputs" ItemName="TopLapRgbAssembly" />
+    </MSBuild>
+    <PropertyGroup><TopLapRgbOutput>@(TopLapRgbAssembly->'%(RootDir)%(Directory)')</TopLapRgbOutput></PropertyGroup>
+    <ItemGroup>
+      <TopLapRgbComponents Include="$(TopLapRgbOutput)**/*" Exclude="$(TopLapRgbOutput)**/*.pdb;$(TopLapRgbOutput)MROToolkit.Contracts.dll" />
+    </ItemGroup>
+  </Target>
+  <Target Name="CopyTopLapRgbAfterBuild" AfterTargets="Build" DependsOnTargets="CollectTopLapRgbFiles">
+    <Copy SourceFiles="@(TopLapRgbComponents)" DestinationFiles="@(TopLapRgbComponents->'$(TargetDir)TopLapRGB/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="PublishTopLapRgb" AfterTargets="ComputeFilesToPublish" BeforeTargets="_HandleFileConflictsForPublish" DependsOnTargets="CollectTopLapRgbFiles">
+    <ItemGroup>
+      <ResolvedFileToPublish Include="@(TopLapRgbComponents)">
+        <RelativePath>TopLapRGB/%(RecursiveDir)%(Filename)%(Extension)</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+</Project>

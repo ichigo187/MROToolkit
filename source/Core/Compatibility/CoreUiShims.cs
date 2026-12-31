@@ -30,6 +30,7 @@ namespace MROToolkit
         internal static Helpers.ToastForm? toast;
 
         internal static bool UiAuditMode { get; set; }
+        internal static bool LightingUiPreviewMode { get; set; }
         internal static bool IsLightingTemporarilySuspended { get; set; }
         internal static bool LightingIdleSuspended { get; set; }
         internal static void NotifyLightingUserIntent() { }

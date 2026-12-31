@@ -210,8 +210,8 @@ public static class PerfModeApplyPlanner
 			{
 				list.Add(Field("CpuTccOffsetSwitch", 0));
 			}
-			if (caps.SupportsTcc && settings.TccTarget.HasValue
-				&& (!caps.SupportsTccSwitch || settings.TccOn != false))
+            if (ShouldWriteTccTarget(caps.SupportsTcc, settings.TccTarget.HasValue, caps.SupportsTccSwitch,
+                settings.TccOn, MROToolkit.Hardware.CustomModeRoute.DeclaredIntelMsr))
 			{
 				list.Add(Field("CpuTccOffset", settings.TccTarget.Value));
 			}
@@ -291,6 +291,11 @@ public static class PerfModeApplyPlanner
 		}
 		return list;
 	}
+
+	internal static bool ShouldWriteTccTarget(bool supportsTcc, bool hasTarget, bool supportsSwitch,
+		bool? enabled, bool intelMsr) => supportsTcc && hasTarget
+		&& (!supportsSwitch || enabled != false)
+		&& (!intelMsr || enabled != false);
 
 	/// <summary>系统电源项已移到「极客调教 → 电源计划调节」，模式切换不再下发这些项。</summary>
 	internal static IReadOnlyList<PerfApplyStep> BuildSystemSettings(PerfModeSettings settings) =>

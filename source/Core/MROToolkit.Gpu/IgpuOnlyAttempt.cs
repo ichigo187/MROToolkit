@@ -1,23 +1,9 @@
-using System;
+﻿using System;
 using MROToolkit.Helpers;
 
 namespace MROToolkit.Gpu;
 
-/// <summary>
-///  D-1「核显模式按钮收尾」——《待办-按功能整理.md》D-1 选项 2
-/// （保留现在的显示方式，但加一句提示与「试过就记住」）。
-///
-/// 40 系没有可靠的自动判据：核显模式按钮只能按「支持切换 &amp;&amp; 支持独显直连」这条代理规则猜出来，
-/// 在某些机器上按了没用。这里只负责两件事：
-///   ① 记住用户对「BIOS/官方控制台里有没有集显模式这一档」的回答有多确定
-///      （有/没有 = 明确表态；不确定/跳过/X、Esc = 未表态），用作「这句提示要不要显示」的依据；
-///   ② 用户在不确认的机型上真点过一次「核显模式」之后，在下次开机回读实际显示路由
-///      （复用 GpuRestartVerifier 既有的开机回读结果，见 GpuRestartVerifier.RunAfterBootAsync），
-///      把「这台机器到底切得过去吗」写进 igpu_route_verified，此后不再靠代理规则猜。
-///
-/// 边界（重要）：本类只读写 config.json，不发任何显卡指令、不写 NVRAM、不读取任何硬件寄存器。
-/// 记录的只是「刚才那次切换有没有生效」这个既有回读的结论。
-/// </summary>
+/// <summary>读取已有核显模式确认记录，并根据重启后的显示路由保存切换验证结果。</summary>
 internal static class IgpuOnlyAttempt
 {
 	/// <summary>用户对「有没有集显模式这一档」的回答：yes / no / unknown（缺省视为 unknown）。</summary>
@@ -33,10 +19,10 @@ internal static class IgpuOnlyAttempt
 
 	internal const string AnswerNo = "no";
 
-	internal const string AnswerUnknown = "unknown";
+
 
 	/// <summary>
-	/// 用户是否没有明确表态（答「不确定」、跳过、直接关掉引导，或根本还没被问过）。
+	/// 用户是否没有明确表态（历史记录缺少明确的支持确认）。
 	/// 只有这一种情况下，界面上的核显模式按钮才是「猜」出来的。
 	/// </summary>
 	internal static bool AnswerIsUncertain
@@ -68,18 +54,6 @@ internal static class IgpuOnlyAttempt
 		{
 			return AppConfig.Get(VerifiedKey, -1) == 1;
 		}
-	}
-
-	/// <summary>用户在设置里拨了「显示核显模式」开关，或在引导里选了「有 / 没有」——都是明确表态。</summary>
-	internal static void RememberAnswer(bool show)
-	{
-		AppConfig.Set(AnswerKey, show ? AnswerYes : AnswerNo);
-	}
-
-	/// <summary>引导里选了「不确定」、或直接关掉引导（X / Esc / 未选）。</summary>
-	internal static void RememberUnknownAnswer()
-	{
-		AppConfig.Set(AnswerKey, AnswerUnknown);
 	}
 
 	/// <summary>

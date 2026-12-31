@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <GenerateDependencyFile>true</GenerateDependencyFile>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="LightingBackend.cs" />
+    <Compile Include="OptionalLightingDevice.cs" />
+    <ProjectReference Include="../Contracts/MROToolkit.Contracts.csproj" />
+    <ProjectReference Include="Upstream/src/TopLapRgb.Host/TopLapRgb.Host.csproj" />
+    <ProjectReference Include="Upstream/src/TopLapRgb.Drivers/Tongfang/TopLapRgb.Drivers.Tongfang.csproj" />
+    <ProjectReference Include="Upstream/src/TopLapRgb.Drivers/Langtu/TopLapRgb.Drivers.Langtu.csproj" />
+    <ProjectReference Include="Upstream/src/TopLapRgb.Drivers/Rk/TopLapRgb.Drivers.Rk.csproj" />
+    <Content Include="Upstream/layouts/**/*.json" Link="layouts/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Upstream/devices/*.json" Link="devices/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Upstream/LICENSE;Upstream/NOTICE" Link="%(Filename)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Upstream/THIRD_PARTY_NOTICES.md" Link="THIRD_PARTY_NOTICES.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

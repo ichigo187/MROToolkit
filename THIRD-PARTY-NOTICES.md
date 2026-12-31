@@ -22,7 +22,8 @@ MROToolkit 以 **GPL-3.0-only** 分发。本文件列出随包或源码中使用
 - LGPL-2.1：`source\LICENSES\LGPL-2.1.txt`（即 namazso/PawnIO.Modules 的 `COPYING`）
 - GPL-3.0：`source\LICENSES\GPL-3.0.txt`（本项目自身许可，见根目录 `LICENSE`）
 - MIT（GaoXanSheng/JiaolongControl）：`source\LICENSES\MIT-JiaolongControl.txt`
-- Apache-2.0（Motu-Z/Zentwik）：`source\LICENSES\APACHE-2.0.txt`
+- Apache-2.0（Motu-Z/Zentwik、Motu-Z/TopLapRGB）：`source\LICENSES\APACHE-2.0.txt`
+- ISC（Lucide Icons and Contributors）：`source\LICENSES\ISC-Lucide.txt`
 
 ---
 
@@ -47,7 +48,7 @@ MROToolkit 以 **GPL-3.0-only** 分发。本文件列出随包或源码中使用
 | faintonce/open-revo                            | <https://github.com/faintonce/open-revo>                          | GPL-3.0                               | 声明式驱动、NUC/UMI EC 与 PL4 保护、UEFI NVRAM 显卡模式参考                                           |
 | Ray-lea/Argus                                  | <https://github.com/Ray-lea/Argus>                                | AGPL-3.0                              | Windows CPU 频率计数器选取与汇总方式参考                                                            |
 | Microsoft Windows UI Library (WinUI)           | <https://github.com/microsoft/microsoft-ui-xaml>                  | MIT                                   | NavigationView 选择指示条拉长切换动画与 Fluent 控件交互方式参考                                           |
-| compose-miuix-ui/miuix | <https://github.com/compose-miuix-ui/miuix> | Apache-2.0 | Miuix Symbols 图标转换为 WPF 路径，开关样式和弹簧动画参数参考；Copyright 2025–2026 compose-miuix-ui contributors |
+| compose-miuix-ui/miuix | <https://github.com/compose-miuix-ui/miuix> | Apache-2.0 | Miuix Symbols 图标转换为 WPF 路径，开关、分段选择样式和弹簧动画参数参考；Copyright 2025–2026 compose-miuix-ui contributors |
 | FluentUI | <https://github.com/zhuzichu520/FluentUI> | MIT | 取色面板样式与交互参考 |
 | iNKORE-NET/UI.WPF.Modern                       | <https://github.com/iNKORE-NET/UI.WPF.Modern>                     | iNKORE.UI.WPF.Modern Software License | NavigationView 选择指示动画、快捷键行、输入框与电池图标样式参考                                               |
 | lepoco/wpfui                                   | <https://github.com/lepoco/wpfui>                                 | MIT                                   | 透明标题栏、窗口按钮命中测试、部分控件样式与 Windows 11 贴靠布局交互参考                                      |
@@ -55,6 +56,8 @@ MROToolkit 以 **GPL-3.0-only** 分发。本文件列出随包或源码中使用
 | BetterRGB（Copyright (c) 2026 Arda Aycan）       | <https://github.com/EpicYamo/BetterRGB>                           | MIT                                   | ITE8291 灯效参考                                                                          |
 | Here-is-Daiyu/Mechrevo-control-center-linux    | <https://github.com/Here-is-Daiyu/Mechrevo-control-center-linux/> | GPL-3.0-only                          | ITE8291 键盘灯效与显示（MUX/ICC）控制参考；keyboardd 的 gousb 为 Apache-2.0、内置 ryzenadj 沿用原许可，均未复制其表达 |
 | Motu-Z/Zentwik                                 | <https://github.com/Motu-Z/Zentwik>                               | Apache-2.0                            | 调校界面与部分硬件协议方式参考                                                                       |
+| Motu-Z/TopLapRGB                               | <https://github.com/Motu-Z/TopLapRGB>                             | Apache-2.0                            | 灯效算法、线性光颜色运算及布局解析源码集成于 LightingPreviewEffects，757f7fcc07 后端运行时与驱动集成于 source/TopLapRGB 并部署到 TopLapRGB 子目录；键盘布局 JSON 原样嵌入 `MROToolkit.dll`；灯效列表与部分控制样式参考；Copyright 2026 TopLapRGB Contributors |
+| Lucide Icons and Contributors                  | <https://github.com/lucide-icons/lucide>                          | ISC                                   | 灯效列表图标路径转换为 WPF 图标；Copyright 2026 Lucide Icons and Contributors，含 Feather 派生图标 |
 | VegQwo/ec-config                               | <https://github.com/VegQwo/ec-config>                             | MIT                                   | 同方 EC 配置字段与编码参考                                                                       |
 
 以上「参考」类组件仅用于协议事实与流程理解，源码中不包含其表达；「派生」类已按对应许可标注来源。
@@ -83,3 +86,4 @@ MROToolkit 以 **GPL-3.0-only** 分发。本文件列出随包或源码中使用
   未确认的情况下并入本项目。
 - LGPL-2.1 的嵌入模块属于静态包含，处理方式见 §3 第 3 条。
 - Zentwik 的 Apache-2.0 许可全文随软件分发，归属与许可文本见 `source\LICENSES\APACHE-2.0.txt`。
+- TopLapRGB 的键盘布局与灯效控制样式参考使用 Apache-2.0，许可全文见 `source\LICENSES\APACHE-2.0.txt`；Lucide 图标使用 ISC，许可全文见 `source\LICENSES\ISC-Lucide.txt`。

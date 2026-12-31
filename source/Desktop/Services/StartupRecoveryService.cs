@@ -99,6 +99,11 @@ internal static class StartupRecoveryService
     {
         Try("IsolationGuard", TongfangControlModeService.RefreshIsolationGuard);
         MechrevoHw? hw = await WaitForConnectedHwAsync(TimeSpan.FromSeconds(60)).ConfigureAwait(false);
+        if (hw != null && TopLapLightingService.Enabled)
+        {
+            try { await TopLapLightingService.StartAsync().ConfigureAwait(false); }
+            catch (Exception ex) { Logger.WriteError("[tlr] 灯光初始化失败 " + ex.Message); }
+        }
         if (hw == null)
         {
             Logger.WriteLine("[startup-recovery] 后端 60s 内未连接 ⇒ 跳过启动恢复（不重试）");

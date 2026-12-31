@@ -9,24 +9,20 @@ namespace MROToolkit.Hardware;
 internal sealed class WujieFanEcController : IDisposable
 {
     private const int MinimumCurvePoints = 4;
-    private const int TableVerifyIntervalMs = 10000;
 
     private enum ControlBackend { Table, Unavailable }
 
     private readonly object _gate = new();
-    private readonly Timer _tableVerifyTimer;
     private ControlBackend _backend = ControlBackend.Unavailable;
     private int _tableLatchBase;
     private int _tableIsolateBase;
     private bool _tableActive;
     private bool _customModeSet;
     private bool _running;
-    private int _verifyBusy;
     private byte[] _cpuTemps = Array.Empty<byte>();
     private int[] _cpuDuties = Array.Empty<int>();
-    private byte[] _tableCpuUp = Array.Empty<byte>();
-    private byte[] _tableCpuDown = Array.Empty<byte>();
-    private byte[] _tableCpuDuty = Array.Empty<byte>();
+    private EcFanTableSnapshot? _tableSnapshot;
+    private string? _modeId;
 
     private static WujieFanEcController? _active;
     private static string? _activeSignature;
@@ -47,15 +43,23 @@ internal sealed class WujieFanEcController : IDisposable
     internal bool Running => _running;
     internal static bool SoftwareFanActive => _active?.Running == true;
 
-    internal WujieFanEcController()
-    {
-        _tableVerifyTimer = new Timer(_ => VerifyTable(), null, Timeout.Infinite, Timeout.Infinite);
-    }
-
     internal static byte[] DefaultTemperatures() => (byte[])FanCurveDefaults.WujieCpuTemperatures.Clone();
     internal static byte[] DefaultGpuTemperatures() => (byte[])FanCurveDefaults.WujieGpuTemperatures.Clone();
 
     internal bool Start(byte[] cpuTemps, int[] cpuDuties, bool independent, byte[] gpuTemps, int[] gpuDuties, out string detail)
+    {
+        EcTransactionGate.Enter();
+        try
+        {
+            return StartCore(cpuTemps, cpuDuties, independent, gpuTemps, gpuDuties, out detail);
+        }
+        finally
+        {
+            EcTransactionGate.Exit();
+        }
+    }
+
+    private bool StartCore(byte[] cpuTemps, int[] cpuDuties, bool independent, byte[] gpuTemps, int[] gpuDuties, out string detail)
     {
         if (!WujieFanEc.IsWujiePlatform())
         {
@@ -70,6 +74,7 @@ internal sealed class WujieFanEcController : IDisposable
         string signature = BuildSignature(paddedTemps, paddedDuties);
         if (_active != null && string.Equals(_activeSignature, signature, StringComparison.Ordinal))
         {
+            _active._modeId = Mode.PerfModeService.Instance?.PendingModeId ?? Mode.PerfModeStore.ActiveModeId;
             detail = "已接管（复用现有会话）";
             return true;
         }
@@ -109,7 +114,8 @@ internal sealed class WujieFanEcController : IDisposable
         }
         ClearChannelRecovery("已接管");
         _activeSignature = signature;
-        _tableVerifyTimer.Change(TableVerifyIntervalMs, TableVerifyIntervalMs);
+        _modeId = Mode.PerfModeService.Instance?.PendingModeId ?? Mode.PerfModeStore.ActiveModeId;
+        RuntimeControlMaintenance.Start(Program.hw);
         detail = "已启动（" + EcIo.Detail + " · " + backendDetail + " · CPU 16 点表 · 独立控制已关闭）";
         Logger.WriteLine("[fan] 无界 EC 曲线启动：" + detail);
         return true;
@@ -117,7 +123,19 @@ internal sealed class WujieFanEcController : IDisposable
 
     internal void Stop(string reason)
     {
-        _tableVerifyTimer.Change(Timeout.Infinite, Timeout.Infinite);
+        EcTransactionGate.Enter();
+        try
+        {
+            StopCore(reason);
+        }
+        finally
+        {
+            EcTransactionGate.Exit();
+        }
+    }
+
+    private void StopCore(string reason)
+    {
         bool release;
         lock (_gate)
         {
@@ -145,7 +163,6 @@ internal sealed class WujieFanEcController : IDisposable
     public void Dispose()
     {
         Stop("窗口关闭");
-        _tableVerifyTimer.Dispose();
     }
 
     internal static void StopActive(string reason)
@@ -154,29 +171,85 @@ internal sealed class WujieFanEcController : IDisposable
         _active?.Stop(reason);
     }
 
-    private void VerifyTable()
+    internal static bool TryRestoreFirmwareControl(out string detail)
     {
-        if (!_running || !_tableActive || Interlocked.Exchange(ref _verifyBusy, 1) != 0) return;
+        EcTransactionGate.Enter();
         try
         {
-            if (!TableMatches(out string detail))
+            ClearChannelRecovery("恢复默认");
+            WujieFanEcController? controller = _active;
+            if (controller == null)
             {
-                Logger.WriteError("[fan] 无界 CPU 风扇表回读不一致：" + detail + " ⇒ 重新写入 16 点表");
-                lock (_gate)
-                {
-                    if (_running) ApplyTable("低频回读修复");
-                }
+                detail = "未接管风扇表";
+                return true;
             }
-        }
-        catch (Exception ex)
-        {
-            Logger.WriteLine("[fan] 无界 CPU 风扇表回读异常：" + ex.GetType().Name);
+            return controller.TryReleaseFirmwareControl(EcIo.TryWriteSequence, out detail);
         }
         finally
         {
-            Volatile.Write(ref _verifyBusy, 0);
+            EcTransactionGate.Exit();
         }
     }
+
+    internal delegate bool ReleaseSequenceWriter(IReadOnlyList<EcWriteStep> writes,
+        IReadOnlyList<EcVerifyStep> checks, out string detail);
+
+    internal bool TryReleaseFirmwareControl(ReleaseSequenceWriter writeSequence, out string detail)
+    {
+        lock (_gate)
+        {
+            List<EcWriteStep> writes = new()
+            {
+                new(WujieFanEc.RegisterFanTableLatch, _tableLatchBase),
+                new(WujieFanEc.RegisterFanIsolate, _tableIsolateBase)
+            };
+            List<EcVerifyStep> checks = new()
+            {
+                new(WujieFanEc.RegisterFanTableLatch, _tableLatchBase),
+                new(WujieFanEc.RegisterFanIsolate, _tableIsolateBase)
+            };
+            if (_customModeSet)
+            {
+                writes.Add(new(WujieFanEc.RegisterCustomMode, 0x40));
+                checks.Add(new(WujieFanEc.RegisterCustomMode, 0x40));
+            }
+            if (!writeSequence(writes, checks, out detail)) return false;
+            _running = false;
+            _tableActive = false;
+            _customModeSet = false;
+            _tableSnapshot = null;
+            _active = null;
+            _activeSignature = null;
+            detail = "风扇已交回固件控制";
+            return true;
+        }
+    }
+
+    internal static void MaintainActiveTable() => _active?.VerifyTable();
+
+    private void VerifyTable()
+    {
+        lock (_gate)
+        {
+            if (!_running || !_tableActive || _tableSnapshot == null
+                || Program.hw is not { IsSoftwareCustomModeActive: true } hw
+                || !RuntimeControlMaintenance.TableMaintenanceAllowed(hw)
+                || !string.Equals(_modeId, Mode.PerfModeStore.ActiveModeId, StringComparison.Ordinal)
+                || Mode.PerfModeStore.LoadSettings(_modeId).FanCurveOn == false) return;
+            if (!TryRead(0x751, out int boost) || (boost & 0x40) != 0) return;
+            bool? matches = _tableSnapshot.MatchesBatch(ReadSnapshotBytes, includeGpu: false);
+            if (!matches.HasValue
+                || !TryRead(WujieFanEc.RegisterCustomMode, out int custom)
+                || !TryRead(WujieFanEc.RegisterFanTableLatch, out int latch)) return;
+            if (matches.Value && (custom & 0x01) != 0 && (latch & WujieFanEc.TableLatchBit) != 0) return;
+            _customModeSet = (custom & 0x01) != 0;
+            bool applied = ApplyTable("低频回读修复");
+            Logger.WriteErrorIfChanged("wujie-fan-maintenance", "[fan] 无界 16 点表维护=" + applied);
+        }
+    }
+
+    private static byte[]? ReadSnapshotBytes(int[] addresses) =>
+        AcpiDriverEc.TryReadMany(addresses, out byte[] values) ? values : null;
 
     private bool SelectBackend(out int latchBase, out int isolateBase, out string detail)
     {
@@ -225,23 +298,9 @@ internal sealed class WujieFanEcController : IDisposable
             Logger.WriteError("[fan] 无界 CPU 风扇表写入失败（" + reason + "）：" + detail);
             return false;
         }
-        _tableCpuUp = cpuUp;
-        _tableCpuDown = cpuDown;
-        _tableCpuDuty = cpuDuty;
+        _tableSnapshot = new EcFanTableSnapshot(cpuUp, cpuDown, cpuDuty, null, null, null, maxDuty, maxDuty);
         _tableActive = true;
         Logger.WriteLineIfChanged("wujie-fan-cpu-table", "[fan] 无界 CPU 16 点风扇表已写入（" + reason + "）");
-        return true;
-    }
-
-    private bool TableMatches(out string detail)
-    {
-        for (int i = 0; i < 16; i++)
-        {
-            if (!TryRead(WujieFanEc.RegisterCpuUpT + i, out int up) || up != _tableCpuUp[i]) { detail = "CPU 升档温度[" + i + "]"; return false; }
-            if (!TryRead(WujieFanEc.RegisterCpuDownT + i, out int down) || down != _tableCpuDown[i]) { detail = "CPU 降档温度[" + i + "]"; return false; }
-            if (!TryRead(WujieFanEc.RegisterFanTableFan1 + i, out int duty) || duty != _tableCpuDuty[i]) { detail = "CPU 占空比[" + i + "]"; return false; }
-        }
-        detail = "";
         return true;
     }
 

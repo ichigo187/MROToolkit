@@ -147,41 +147,73 @@
             <Setter Property="Margin" Value="0,0,6,0" />
         </Style>
         <Style x:Key="SettingsCategoryItem" TargetType="ListBoxItem">
-            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
             <Setter Property="FontSize" Value="13" />
             <Setter Property="Padding" Value="12,10" />
             <Setter Property="Margin" Value="0,0,0,4" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ListBoxItem">
-                        <Border x:Name="CategoryBackground" CornerRadius="7" Background="Transparent">
-                            <Grid>
-                                <Border x:Name="SelectionIndicator" Width="3" Height="18" CornerRadius="1.5"
-                                        HorizontalAlignment="Left" Background="{DynamicResource AccentBrush}" Visibility="Collapsed" />
-                                <Grid Margin="{TemplateBinding Padding}">
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="24" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                    <Path Data="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" Fill="{TemplateBinding Foreground}"
-                                          Width="15" Height="15" Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Center" />
-                                    <ContentPresenter Grid.Column="1" VerticalAlignment="Center" />
-                                </Grid>
-                                <Ellipse x:Name="UpdateDot" Width="8" Height="8" Fill="#EF4444"
-                                         HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,8,0"
-                                         Visibility="Collapsed" IsHitTestVisible="False" />
+                        <Grid Background="Transparent">
+                            <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="9" />
+                            <Border x:Name="SelectionFill" Background="{DynamicResource NavSelectionBrush}" CornerRadius="9"
+                                    Opacity="0" IsHitTestVisible="False" />
+                            <Grid Margin="{TemplateBinding Padding}">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="24" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                <Path Data="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" Fill="{TemplateBinding Foreground}"
+                                      Width="15" Height="15" Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Center" />
+                                <ContentPresenter Grid.Column="1" VerticalAlignment="Center"
+                                                  Content="{TemplateBinding Content}"
+                                                  ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                  TextElement.Foreground="{TemplateBinding Foreground}" />
                             </Grid>
-                        </Border>
+                            <Ellipse x:Name="UpdateDot" Width="8" Height="8" Fill="#EF4444"
+                                     HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,8,0"
+                                     Visibility="Collapsed" IsHitTestVisible="False" />
+                        </Grid>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="CategoryBackground" Property="Background" Value="{DynamicResource NavHoverBrush}" />
-                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsMouseOver" Value="True" />
+                                    <Condition Property="IsSelected" Value="False" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource NavHoverBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+                            </MultiTrigger>
                             <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="CategoryBackground" Property="Background" Value="{DynamicResource NavSelectionBrush}" />
-                                <Setter TargetName="SelectionIndicator" Property="Visibility" Value="Visible" />
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                                <Setter TargetName="CategoryBackground" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
-                                <Setter TargetName="CategoryBackground" Property="BorderThickness" Value="1" />
+                                <Setter TargetName="SelectionFill" Property="Opacity" Value="1" />
+                                <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="SelectionFill"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             From="0" To="1" Duration="0:0:0.167">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <CubicEase EasingMode="EaseOut" />
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="SelectionFill"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             From="1" To="0" Duration="0:0:0.12">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <CubicEase EasingMode="EaseOut" />
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
                             </Trigger>
                             <DataTrigger Binding="{Binding Path=(local:SettingsWindow.ShowUpdateDot), RelativeSource={RelativeSource TemplatedParent}}" Value="True">
                                 <Setter TargetName="UpdateDot" Property="Visibility" Value="Visible" />
@@ -203,10 +235,11 @@
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <Border Grid.RowSpan="2" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,0,1,0" Padding="0,0,16,0">
+        <Border Grid.RowSpan="2" Style="{StaticResource Card}" Margin="0" Padding="8,12">
             <DockPanel>
                 <TextBlock DockPanel.Dock="Top" Text="{x:Static loc:WpfStrings.InlineOverlayTitle_Text}"
-                           FontSize="22" FontWeight="SemiBold" Margin="10,0,0,22" />
+                           FontSize="22" FontWeight="SemiBold" Margin="10,0,0,14" />
+                <Grid>
                 <ListBox x:Name="SettingsNavigation" Background="Transparent" BorderThickness="0"
                          Padding="0" ItemContainerStyle="{StaticResource SettingsCategoryItem}"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
@@ -220,6 +253,17 @@
                     <ListBoxItem Content="{x:Static loc:WpfStrings.SettingsCategoryAdvanced}" Tag="{StaticResource SettingsAdvancedIcon}" />
                     <ListBoxItem x:Name="UpdatesNavItem" Content="{x:Static loc:WpfStrings.SettingsCategoryUpdates}" Tag="{StaticResource SettingsUpdatesIcon}" />
                 </ListBox>
+                <Rectangle x:Name="SettingsNavSelectionIndicatorPrevious" Width="3" Height="16" RadiusX="2" RadiusY="2"
+                           Fill="{DynamicResource AccentBrush}" HorizontalAlignment="Left" VerticalAlignment="Top"
+                           Margin="4,0,0,0" IsHitTestVisible="False" Visibility="Collapsed" Opacity="0">
+                    <Rectangle.RenderTransform><TransformGroup><ScaleTransform x:Name="SettingsNavSelectionIndicatorPreviousScale" ScaleY="1" /><TranslateTransform x:Name="SettingsNavSelectionIndicatorPreviousTransform" Y="0" /></TransformGroup></Rectangle.RenderTransform>
+                </Rectangle>
+                <Rectangle x:Name="SettingsNavSelectionIndicator" Width="3" Height="16" RadiusX="2" RadiusY="2"
+                           Fill="{DynamicResource AccentBrush}" HorizontalAlignment="Left" VerticalAlignment="Top"
+                           Margin="4,0,0,0" IsHitTestVisible="False" Visibility="Collapsed">
+                    <Rectangle.RenderTransform><TransformGroup><ScaleTransform x:Name="SettingsNavSelectionIndicatorScale" ScaleY="1" /><TranslateTransform x:Name="SettingsNavSelectionIndicatorTransform" Y="0" /></TransformGroup></Rectangle.RenderTransform>
+                </Rectangle>
+                </Grid>
             </DockPanel>
         </Border>
         <DockPanel Grid.Column="2">
@@ -389,36 +433,7 @@
                                                 IsEnabled="{Binding IsEnabled, ElementName=MicaTintSlider}" />
                                     </StackPanel>
                                 </Grid>
-                                <Grid Margin="0,8,0,0">
-                                    <TextBlock Text="{x:Static loc:WpfStrings.SettingsWindow_Text_28}" VerticalAlignment="Center" />
-                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                        <Slider x:Name="DockOpacitySlider" Width="150" Style="{DynamicResource RoundSlider}" Minimum="0" Maximum="100" Value="60"
-                                                VerticalAlignment="Center" ValueChanged="DockOpacity_Changed" />
-                                        <TextBlock x:Name="DockOpacityText" Text="60%" Width="40" TextAlignment="Right" VerticalAlignment="Center" />
-                                        <Button Style="{StaticResource SliderDefaultButton}" Tag="ui_dock_opacity"
-                                                Click="ResetAppearanceSlider_Click" />
-                                    </StackPanel>
-                                </Grid>
-                                <Grid Margin="0,6,0,0">
-                                    <TextBlock Text="{x:Static loc:WpfStrings.SettingsWindow_Text_27}" VerticalAlignment="Center" />
-                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                        <Slider x:Name="CardOpacitySlider" Width="150" Style="{DynamicResource RoundSlider}" Minimum="0" Maximum="100" Value="60"
-                                                VerticalAlignment="Center" ValueChanged="CardOpacity_Changed" />
-                                        <TextBlock x:Name="CardOpacityText" Text="60%" Width="40" TextAlignment="Right" VerticalAlignment="Center" />
-                                        <Button Style="{StaticResource SliderDefaultButton}" Tag="ui_card_opacity"
-                                                Click="ResetAppearanceSlider_Click" />
-                                    </StackPanel>
-                                </Grid>
-                                <Grid Margin="0,6,0,0">
-                                    <TextBlock Text="{x:Static loc:WpfStrings.SettingsWindow_Text_26}" VerticalAlignment="Center" />
-                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                        <Slider x:Name="ButtonOpacitySlider" Width="150" Style="{DynamicResource RoundSlider}" Minimum="0" Maximum="100" Value="60"
-                                                VerticalAlignment="Center" ValueChanged="ButtonOpacity_Changed" />
-                                        <TextBlock x:Name="ButtonOpacityText" Text="60%" Width="40" TextAlignment="Right" VerticalAlignment="Center" />
-                                        <Button Style="{StaticResource SliderDefaultButton}" Tag="ui_button_opacity"
-                                                Click="ResetAppearanceSlider_Click" />
-                                    </StackPanel>
-                                </Grid>
+
                             </StackPanel>
                         </Border>
 
@@ -464,6 +479,37 @@
                                                 Click="ResetAppearanceSlider_Click" />
                                     </StackPanel>
                                 </Grid>
+                                <Border Height="1" Background="{DynamicResource CardBorderBrush}" Margin="0,12,0,8" />
+                                <Grid Margin="0,8,0,0">
+                                    <TextBlock Text="{x:Static loc:WpfStrings.SettingsWindow_Text_28}" VerticalAlignment="Center" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <Slider x:Name="DockOpacitySlider" Width="150" Style="{DynamicResource RoundSlider}" Minimum="0" Maximum="100" Value="60"
+                                                VerticalAlignment="Center" ValueChanged="DockOpacity_Changed" />
+                                        <TextBlock x:Name="DockOpacityText" Text="60%" Width="40" TextAlignment="Right" VerticalAlignment="Center" />
+                                        <Button Style="{StaticResource SliderDefaultButton}" Tag="ui_dock_opacity"
+                                                Click="ResetAppearanceSlider_Click" />
+                                    </StackPanel>
+                                </Grid>
+                                <Grid Margin="0,6,0,0">
+                                    <TextBlock Text="{x:Static loc:WpfStrings.SettingsWindow_Text_27}" VerticalAlignment="Center" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <Slider x:Name="CardOpacitySlider" Width="150" Style="{DynamicResource RoundSlider}" Minimum="0" Maximum="100" Value="60"
+                                                VerticalAlignment="Center" ValueChanged="CardOpacity_Changed" />
+                                        <TextBlock x:Name="CardOpacityText" Text="60%" Width="40" TextAlignment="Right" VerticalAlignment="Center" />
+                                        <Button Style="{StaticResource SliderDefaultButton}" Tag="ui_card_opacity"
+                                                Click="ResetAppearanceSlider_Click" />
+                                    </StackPanel>
+                                </Grid>
+                                <Grid Margin="0,6,0,0">
+                                    <TextBlock Text="{x:Static loc:WpfStrings.SettingsWindow_Text_26}" VerticalAlignment="Center" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <Slider x:Name="ButtonOpacitySlider" Width="150" Style="{DynamicResource RoundSlider}" Minimum="0" Maximum="100" Value="60"
+                                                VerticalAlignment="Center" ValueChanged="ButtonOpacity_Changed" />
+                                        <TextBlock x:Name="ButtonOpacityText" Text="60%" Width="40" TextAlignment="Right" VerticalAlignment="Center" />
+                                        <Button Style="{StaticResource SliderDefaultButton}" Tag="ui_button_opacity"
+                                                Click="ResetAppearanceSlider_Click" />
+                                    </StackPanel>
+                                </Grid>
                             </StackPanel>
                         </Border>
 
@@ -506,6 +552,37 @@
                                                 VerticalAlignment="Center" ValueChanged="WideBackgroundScrim_Changed" />
                                         <TextBlock x:Name="WideBackgroundScrimText" Text="35%" Width="40" TextAlignment="Right" VerticalAlignment="Center" />
                                         <Button Style="{StaticResource SliderDefaultButton}" Tag="wide_bg_scrim"
+                                                Click="ResetAppearanceSlider_Click" />
+                                    </StackPanel>
+                                </Grid>
+                                <Border Height="1" Background="{DynamicResource CardBorderBrush}" Margin="0,12,0,8" />
+                                <Grid Margin="0,8,0,0">
+                                    <TextBlock Text="{x:Static loc:WpfStrings.SettingsWindow_Text_28}" VerticalAlignment="Center" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <Slider x:Name="WideDockOpacitySlider" Width="150" Style="{DynamicResource RoundSlider}" Minimum="0" Maximum="100" Value="60"
+                                                VerticalAlignment="Center" ValueChanged="WideDockOpacity_Changed" />
+                                        <TextBlock x:Name="WideDockOpacityText" Text="60%" Width="40" TextAlignment="Right" VerticalAlignment="Center" />
+                                        <Button Style="{StaticResource SliderDefaultButton}" Tag="wide_dock_opacity"
+                                                Click="ResetAppearanceSlider_Click" />
+                                    </StackPanel>
+                                </Grid>
+                                <Grid Margin="0,6,0,0">
+                                    <TextBlock Text="{x:Static loc:WpfStrings.SettingsWindow_Text_27}" VerticalAlignment="Center" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <Slider x:Name="WideCardOpacitySlider" Width="150" Style="{DynamicResource RoundSlider}" Minimum="0" Maximum="100" Value="60"
+                                                VerticalAlignment="Center" ValueChanged="WideCardOpacity_Changed" />
+                                        <TextBlock x:Name="WideCardOpacityText" Text="60%" Width="40" TextAlignment="Right" VerticalAlignment="Center" />
+                                        <Button Style="{StaticResource SliderDefaultButton}" Tag="wide_card_opacity"
+                                                Click="ResetAppearanceSlider_Click" />
+                                    </StackPanel>
+                                </Grid>
+                                <Grid Margin="0,6,0,0">
+                                    <TextBlock Text="{x:Static loc:WpfStrings.SettingsWindow_Text_26}" VerticalAlignment="Center" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <Slider x:Name="WideButtonOpacitySlider" Width="150" Style="{DynamicResource RoundSlider}" Minimum="0" Maximum="100" Value="60"
+                                                VerticalAlignment="Center" ValueChanged="WideButtonOpacity_Changed" />
+                                        <TextBlock x:Name="WideButtonOpacityText" Text="60%" Width="40" TextAlignment="Right" VerticalAlignment="Center" />
+                                        <Button Style="{StaticResource SliderDefaultButton}" Tag="wide_button_opacity"
                                                 Click="ResetAppearanceSlider_Click" />
                                     </StackPanel>
                                 </Grid>
@@ -679,11 +756,11 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="{x:Static loc:WpfStrings.SettingsWindow_Text_17}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0" />
-                                    <ComboBox x:Name="IgpuCombo" Grid.Column="1" Width="190" Style="{DynamicResource RoundCombo}" Tag="igpu_only_ui" SelectionChanged="Correction_Changed">
-                                        <ComboBoxItem Content="{x:Static loc:WpfStrings.LogoAutoButton_Content}" Tag="auto" />
-                                        <ComboBoxItem Content="{x:Static loc:WpfStrings.LogoShowButton_Content}" Tag="show" />
-                                        <ComboBoxItem Content="{x:Static loc:WpfStrings.LogoHideButton_Content}" Tag="hide" />
-                                    </ComboBox>
+                                    <ListBox x:Name="IgpuCombo" Grid.Column="1" Width="190" Style="{DynamicResource InlineChoices}" Tag="3" Uid="igpu_only_ui" SelectionChanged="Correction_Changed">
+                                        <ListBoxItem Content="{x:Static loc:WpfStrings.LogoAutoButton_Content}" Tag="auto" />
+                                        <ListBoxItem Content="{x:Static loc:WpfStrings.LogoShowButton_Content}" Tag="show" />
+                                        <ListBoxItem Content="{x:Static loc:WpfStrings.LogoHideButton_Content}" Tag="hide" />
+                                    </ListBox>
                                 </Grid>
                                 <Grid x:Name="KbdKindCard" Margin="0,8,0,0">
                                     <Grid.ColumnDefinitions>
@@ -705,11 +782,11 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="{x:Static loc:WpfStrings.SettingsWindow_Text_15}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0" />
-                                    <ComboBox x:Name="StripCombo" Grid.Column="1" Width="190" Style="{DynamicResource RoundCombo}" Tag="light_strip_ui" SelectionChanged="Correction_Changed">
-                                        <ComboBoxItem Content="{x:Static loc:WpfStrings.LogoAutoButton_Content}" Tag="auto" />
-                                        <ComboBoxItem Content="{x:Static loc:WpfStrings.LogoShowButton_Content}" Tag="show" />
-                                        <ComboBoxItem Content="{x:Static loc:WpfStrings.LogoHideButton_Content}" Tag="hide" />
-                                    </ComboBox>
+                                    <ListBox x:Name="StripCombo" Grid.Column="1" Width="190" Style="{DynamicResource InlineChoices}" Tag="3" Uid="light_strip_ui" SelectionChanged="Correction_Changed">
+                                        <ListBoxItem Content="{x:Static loc:WpfStrings.LogoAutoButton_Content}" Tag="auto" />
+                                        <ListBoxItem Content="{x:Static loc:WpfStrings.LogoShowButton_Content}" Tag="show" />
+                                        <ListBoxItem Content="{x:Static loc:WpfStrings.LogoHideButton_Content}" Tag="hide" />
+                                    </ListBox>
                                 </Grid>
                                 <Grid x:Name="LogoRowCard" Margin="0,8,0,0">
                                     <Grid.ColumnDefinitions>
@@ -717,11 +794,35 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="{x:Static loc:WpfStrings.SettingsWindow_Text_13}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0" />
-                                    <ComboBox x:Name="LogoCombo" Grid.Column="1" Width="190" Style="{DynamicResource RoundCombo}" Tag="light_logo_ui" SelectionChanged="Correction_Changed">
-                                        <ComboBoxItem Content="{x:Static loc:WpfStrings.LogoAutoButton_Content}" Tag="auto" />
-                                        <ComboBoxItem Content="{x:Static loc:WpfStrings.LogoShowButton_Content}" Tag="show" />
-                                        <ComboBoxItem Content="{x:Static loc:WpfStrings.LogoHideButton_Content}" Tag="hide" />
-                                    </ComboBox>
+                                    <ListBox x:Name="LogoCombo" Grid.Column="1" Width="190" Style="{DynamicResource InlineChoices}" Tag="3" Uid="light_logo_ui" SelectionChanged="Correction_Changed">
+                                        <ListBoxItem Content="{x:Static loc:WpfStrings.LogoAutoButton_Content}" Tag="auto" />
+                                        <ListBoxItem Content="{x:Static loc:WpfStrings.LogoShowButton_Content}" Tag="show" />
+                                        <ListBoxItem Content="{x:Static loc:WpfStrings.LogoHideButton_Content}" Tag="hide" />
+                                    </ListBox>
+                                </Grid>
+                                <Grid x:Name="HingeRowCard" Margin="0,8,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{x:Static loc:WpfStrings.LightingHinge}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0" />
+                                    <ListBox x:Name="HingeCombo" Grid.Column="1" Width="190" Style="{DynamicResource InlineChoices}" Tag="3" Uid="light_hinge_ui" SelectionChanged="Correction_Changed">
+                                        <ListBoxItem Content="{x:Static loc:WpfStrings.LogoAutoButton_Content}" Tag="auto" />
+                                        <ListBoxItem Content="{x:Static loc:WpfStrings.LogoShowButton_Content}" Tag="show" />
+                                        <ListBoxItem Content="{x:Static loc:WpfStrings.LogoHideButton_Content}" Tag="hide" />
+                                    </ListBox>
+                                </Grid>
+                                <Grid x:Name="SyncRowCard" Margin="0,8,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{x:Static loc:WpfStrings.LightingSync}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0" />
+                                    <ListBox x:Name="SyncCombo" Grid.Column="1" Width="190" Style="{DynamicResource InlineChoices}" Tag="3" Uid="light_sync_ui" SelectionChanged="Correction_Changed">
+                                        <ListBoxItem Content="{x:Static loc:WpfStrings.LogoAutoButton_Content}" Tag="auto" />
+                                        <ListBoxItem Content="{x:Static loc:WpfStrings.LogoShowButton_Content}" Tag="show" />
+                                        <ListBoxItem Content="{x:Static loc:WpfStrings.LogoHideButton_Content}" Tag="hide" />
+                                    </ListBox>
                                 </Grid>
                                 <Grid x:Name="LogoChannelRow" Margin="0,8,0,0">
                                     <Grid.ColumnDefinitions>

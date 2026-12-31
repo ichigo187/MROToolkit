@@ -189,6 +189,11 @@ internal static class IteLightingLocal
     /// <summary>灯带：topic = HidLightbar/Ctrl。</summary>
     internal static bool TryApplyLightbar(string effect, bool on, int brightness, int speed, int colorArgb, out string detail)
     {
+        if (ExternalLightingControl.OwnsChannel("HidLightbar/Ctrl"))
+        {
+            detail = "TLR";
+            return ExternalLightingControl.ApplyChannel?.Invoke(new("HidLightbar/Ctrl", effect, on, brightness, speed, colorArgb)) == true;
+        }
         if (HasUsbDevice(LightbarPid, LightbarUsage))
         {
             return TryApply(LightbarPid, LightbarUsage, ControlLightbar, BlankLightbar, effect, on, brightness, speed, colorArgb, out detail);
@@ -210,12 +215,24 @@ internal static class IteLightingLocal
 
     /// <summary>铰链：topic = HidLightbar_Hinge/Ctrl。</summary>
     internal static bool TryApplyHinge(string effect, bool on, int brightness, int speed, int colorArgb, out string detail)
-        => TryApply(HingePid, 0, ControlHinge, BlankHinge, effect, on, brightness, speed, colorArgb, out detail);
+    {
+        if (ExternalLightingControl.OwnsChannel("HidLightbar_Hinge/Ctrl"))
+        {
+            detail = "TLR";
+            return ExternalLightingControl.ApplyChannel?.Invoke(new("HidLightbar_Hinge/Ctrl", effect, on, brightness, speed, colorArgb)) == true;
+        }
+        return TryApply(HingePid, 0, ControlHinge, BlankHinge, effect, on, brightness, speed, colorArgb, out detail);
+    }
 
     /// <summary>Logo：USB 7001 的 lettering 通道；没有 7001 时回退 7000。</summary>
     /// <param name="save">固件保存位：0 = 只进内存（默认），1 = 写进固件，退出软件后仍保持。</param>
     internal static bool TryApplyLogo(string effect, bool on, int brightness, int speed, int colorArgb, out string detail, int save = 0)
     {
+        if (ExternalLightingControl.OwnsChannel("HidLightbar_Logo/Ctrl"))
+        {
+            detail = "TLR";
+            return ExternalLightingControl.ApplyChannel?.Invoke(new("HidLightbar_Logo/Ctrl", effect, on, brightness, speed, colorArgb)) == true;
+        }
         if (HasUsbDevice(LightbarPid, LightbarUsage))
         {
             return TryApply(LightbarPid, LightbarUsage, ControlLogo, BlankLogo,

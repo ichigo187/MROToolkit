@@ -4,6 +4,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 using Microsoft.Win32.SafeHandles;
+using MROToolkit.Gpu;
 
 namespace MROToolkit.Hardware;
 
@@ -112,6 +113,29 @@ internal static class UefiGpuMux
     private static bool? _hasMuxVariable;
     private static bool? _legacyOrUnknownMux;
     private static readonly object _muxGate = new();
+    private static bool _displayRouteResolved;
+    private static GpuRoute? _displayRouteEvidence;
+
+    /// <summary>当前固件显示路由证据；保留未知值，避免将无切换配置的机型当成 MUX 机型。</summary>
+    internal static GpuRoute? DisplayRouteEvidence
+    {
+        get
+        {
+            lock (_muxGate)
+            {
+                if (!_displayRouteResolved)
+                {
+                    _displayRouteEvidence = TryRead(out int raw, out _, out _)
+                        ? DecodeDisplayRouteEvidence(raw, CpuVendor.IsAmd) : null;
+                    _displayRouteResolved = true;
+                }
+                return _displayRouteEvidence;
+            }
+        }
+    }
+
+    internal static GpuRoute? DecodeDisplayRouteEvidence(int raw, bool isAmd) =>
+        raw is >= 0 and <= 255 ? GpuRouteInference.DecodeOemDisplayMode((byte)raw, isAmd) : null;
 
     internal static bool HasMuxVariable
     {

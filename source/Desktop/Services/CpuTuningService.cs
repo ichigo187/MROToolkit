@@ -21,7 +21,7 @@ internal static class CpuTuningService
         return hw != null
             && MROToolkit.Hardware.CpuVendor.IsIntel
             && !hw.IsNucUmiFamily
-            && (!MROToolkit.Hardware.MechrevoHw.IsGcuServiceInstalled || hw.UsesWujie16ProWmi);
+            && (hw.UsesDeclaredIntelMsrPower || !MROToolkit.Hardware.MechrevoHw.IsGcuServiceInstalled || hw.UsesWujie16ProWmi);
     }
 
     internal static string? ConflictDetail => MROToolkit.Hardware.RuntimeCpuTuning.ConflictDetail;

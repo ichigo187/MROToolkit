@@ -62,9 +62,7 @@ public partial class MainWindow
     private TextBlock DisplayParametersHint = null!;
 
     private Pages.LightingPageView? _lightingView;
-    private ScrollViewer LightingPage = null!;
     private Border LightingTypeBar = null!;
-    private WrapPanel LightingTypePanel = null!;
     private ToggleButton LightingOffBatteryToggle = null!;
     private WrapPanel LightingIdlePanel = null!;
     private StackPanel LightingCardsGrid = null!;
@@ -147,9 +145,13 @@ public partial class MainWindow
     {
         if (_lightingView != null) return;
         _lightingView = new Pages.LightingPageView();
-        LightingPage = _lightingView.LightingPage;
+        _lightingView.LightingDevicesChanged += BuildLightingCards;
+        if (MROToolkit.Desktop.Services.WpfBackend.LightingUiPreviewMode)
+        {
+            LightingHost.Content = _lightingView;
+            return;
+        }
         LightingTypeBar = _lightingView.LightingTypeBar;
-        LightingTypePanel = _lightingView.LightingTypePanel;
         LightingOffBatteryToggle = _lightingView.LightingOffBatteryToggle;
         LightingIdlePanel = _lightingView.LightingIdlePanel;
         LightingCardsGrid = _lightingView.LightingCardsGrid;
@@ -554,13 +556,11 @@ public partial class MainWindow
                 break;
             case "lighting":
                 ReleaseLightingEditors();
+                _nativeLightingChannels.Clear();
                 LightingHost.Content = null;
                 _lightingView = null;
-                LightingPage = null!;
                 LightingTypeBar = null!;
-                LightingTypePanel = null!;
                 _lightingCardsByTopic.Clear();
-                _lightingTypeButtons.Clear();
                 LightingOffBatteryToggle = null!;
                 LightingIdlePanel = null!;
                 LightingCardsGrid = null!;

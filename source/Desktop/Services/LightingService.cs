@@ -357,6 +357,11 @@ internal sealed class LightingService : ILightingService
         }
     }
 
+    private static bool PreviewMode => MROToolkit.Program.LightingUiPreviewMode;
+
+    private static ServiceResult PreviewSent() =>
+        ServiceResult.Success(WpfStrings.L("预览模式：未下发硬件", "Preview only: nothing sent"));
+
     public void ApplyHardwareLightIdleTimer()
     {
         // 启动/唤醒重放：自动关灯档位是用户设置过的（配置键存在）就以本地记忆为准下发，
@@ -415,6 +420,8 @@ internal sealed class LightingService : ILightingService
     /// </summary>
     private void SyncHardwareLightIdleTimer(bool userChanged)
     {
+        if (PreviewMode) return;
+        TopLapLightingService.SyncPolicy();
         try
         {
             if (_backend.Probe?.IsIp3Mold == true || _backend.IsBaolongda || UseSoftwareLightIdleTimer())
@@ -508,6 +515,7 @@ internal sealed class LightingService : ILightingService
 
     public async Task<ServiceResult> SetLogoEffectAsync(string effectId)
     {
+        if (PreviewMode) return PreviewSent();
         BackendProbe? probe = _backend.Probe;
         if (probe == null)
         {
@@ -552,6 +560,7 @@ internal sealed class LightingService : ILightingService
 
     public async Task<ServiceResult> SetKeyboardPowerAsync(bool on)
     {
+        if (PreviewMode) return PreviewSent();
         BackendProbe? probe = _backend.Probe;
         if (probe == null)
         {
@@ -575,6 +584,11 @@ internal sealed class LightingService : ILightingService
 
     public async Task<ServiceResult> SetLightPowerAsync(string topic, bool on)
     {
+        if (PreviewMode) return PreviewSent();
+        if (ExternalLightingControl.OwnsChannel(topic))
+            return ExternalLightingControl.ApplyChannel?.Invoke(new(topic, Power: on)) == true
+                ? ServiceResult.Success(on ? WpfStrings.LightPowerOn : WpfStrings.LightPowerOff)
+                : ServiceResult.Fail(WpfStrings.LightPowerFailed);
         BackendProbe? probe = _backend.Probe;
         if (probe == null)
         {
@@ -641,6 +655,8 @@ internal sealed class LightingService : ILightingService
 
     public async Task<ServiceResult> ApplyLightPowerIntentAsync(SetLightPowerIntent intent)
     {
+        if (PreviewMode) return PreviewSent();
+        if (ExternalLightingControl.OwnsChannel(intent.Topic)) return await SetLightPowerAsync(intent.Topic, intent.On);
         BackendProbe? probe = _backend.Probe;
         if (probe == null)
         {
@@ -675,6 +691,10 @@ internal sealed class LightingService : ILightingService
 
     public async Task<ServiceResult> ApplyLightIntentAsync(SetLightIntent intent)
     {
+        if (PreviewMode) return PreviewSent();
+        if (ExternalLightingControl.OwnsChannel(intent.Topic))
+            return ExternalLightingControl.ApplyChannel?.Invoke(new(intent.Topic, intent.Effect, intent.On, intent.Light, intent.Speed, intent.ColorArgb)) == true
+                ? ServiceResult.Success(WpfStrings.LightSavedApplied) : ServiceResult.Fail(WpfStrings.LightSavedUnconfirmed);
         BackendProbe? probe = _backend.Probe;
         if (probe == null)
         {
@@ -904,6 +924,8 @@ internal sealed class LightingService : ILightingService
             {
                 LightingTopics.Lightbar => "light_strip_ui",
                 LightingTopics.Logo => "light_logo_ui",
+                LightingTopics.Hinge => "light_hinge_ui",
+                LightingTopics.Sync => "light_sync_ui",
                 _ => null
             };
             string? visibility = visibilityKey == null ? null : AppConfig.GetString(visibilityKey);
@@ -961,12 +983,14 @@ internal sealed class LightingService : ILightingService
     /// <inheritdoc />
     public bool ApplyEcKeyboard(string effect, bool on, int? light = null)
     {
+        if (PreviewMode) return true;
         return TongfangEcKeyboard.ApplyFromSettings(effect, on, light);
     }
 
     /// <inheritdoc />
     public bool ApplyEcWhiteKeyboard(int level)
     {
+        if (PreviewMode) return true;
         int clamped = Math.Clamp(level, 0, 2);
         return TongfangEcKeyboard.ApplyWhite(clamped > 0, clamped);
     }
@@ -974,6 +998,7 @@ internal sealed class LightingService : ILightingService
     /// <inheritdoc />
     public bool ApplyEcHotkeyBrightness(int level)
     {
+        if (PreviewMode) return true;
         return TongfangEcKeyboard.ApplyHotkeyBrightness(level);
     }
 
@@ -1049,6 +1074,11 @@ internal sealed class LightingService : ILightingService
     /// <inheritdoc />
     public bool TryApplyLocalLightChannel(string topic, string effect, bool on, int light, int speed, int colorArgb, out string detail)
     {
+        if (PreviewMode)
+        {
+            detail = WpfStrings.L("预览模式：未下发硬件", "Preview only: nothing sent");
+            return true;
+        }
         if (string.Equals(topic, LightingTopics.Lightbar, StringComparison.Ordinal))
         {
             if (_backend.Hw?.UsesUmiLightbar == true)
@@ -1094,6 +1124,7 @@ internal sealed class LightingService : ILightingService
 
     public async Task<ServiceResult> ApplyKeyboardIntentAsync(SetKeyboardIntent intent)
     {
+        if (PreviewMode) return PreviewSent();
         BackendProbe? probe = _backend.Probe;
         if (probe == null)
         {
@@ -1114,7 +1145,9 @@ internal sealed class LightingService : ILightingService
             }
             if (TongfangEcKeyboard.Active)
             {
-                bool ecOk = TongfangEcKeyboard.ApplyFromSettings(intent.Effect, intent.On, intent.Light);
+                bool ecOk = TongfangEcKeyboard.IsFourZone
+                    ? await Task.Run(() => TongfangEcKeyboard.ApplyFromSettings(intent.Effect, intent.On, intent.Light)).ConfigureAwait(false)
+                    : TongfangEcKeyboard.ApplyFromSettings(intent.Effect, intent.On, intent.Light);
                 return ecOk ? ServiceResult.Success(WpfStrings.LightSavedApplied) : ServiceResult.Fail(WpfStrings.LightSavedUnconfirmed);
             }
             if (!intent.On)
@@ -1148,6 +1181,7 @@ internal sealed class LightingService : ILightingService
 
     public async Task<ServiceResult> SetIp3BacklightAsync(int level, bool on)
     {
+        if (PreviewMode) return PreviewSent();
         MechrevoHw? hw = _backend.Hw;
         if (hw is not { UsesIp3Wmi: true, Ip3BacklightAvailable: true })
         {
@@ -1182,6 +1216,7 @@ internal sealed class LightingService : ILightingService
     private Task<ServiceResult> RunProbeGatedAsync(FeatureId feature, bool legacySupport,
         Func<BackendProbe, string, Task<bool>> apply, string effectId, string displayName)
     {
+        if (PreviewMode) return Task.FromResult(PreviewSent());
         if (!FeatureGate.ResolveSupportOrLegacy(feature, _backend.Hw, legacySupport))
         {
             return Task.FromResult(ServiceResult.Fail(displayName + WpfStrings.ApplyFailedSuffix));
@@ -1194,6 +1229,7 @@ internal sealed class LightingService : ILightingService
         string effectId,
         string displayName)
     {
+        if (PreviewMode) return PreviewSent();
         BackendProbe? probe = _backend.Probe;
         if (probe == null)
         {

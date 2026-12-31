@@ -66,24 +66,17 @@ internal sealed class SensorService : ISensorService
                 }
 
                 SensorSnapshot snapshot = BuildSnapshot(local, backend);
-                bool fanLogChanged = previous == null
-                    || snapshot.CpuFanRpm != previous.CpuFanRpm
-                    || snapshot.GpuFanRpm != previous.GpuFanRpm
-                    || snapshot.CpuFanDutyPercent != previous.CpuFanDutyPercent
-                    || snapshot.GpuFanDutyPercent != previous.GpuFanDutyPercent
-                    || snapshot.CpuFrequencyMhz != previous.CpuFrequencyMhz
-                    || backend.Usable != _lastBackend.Usable;
+                bool backendChanged = previous == null || backend.Usable != _lastBackend.Usable;
                 _lastLocal = local;
                 _lastBackend = backend;
                 _lastSnapshot = snapshot;
 
-                if (fanLogChanged)
-                {
-                    Logger.WriteErrorIfChanged("sensor-fan",
-                        "[sensor] 风扇 CPU=" + snapshot.CpuFanRpm + "rpm/" + snapshot.CpuFanDutyPercent
-                        + "% · GPU=" + snapshot.GpuFanRpm + "rpm/" + snapshot.GpuFanDutyPercent
-                        + "% · 频率=" + snapshot.CpuFrequencyMhz + "MHz · 后端可用=" + backend.Usable);
-                }
+                if (backendChanged)
+                    Logger.WriteInfo("[sensor] 后端可用=" + backend.Usable);
+                Logger.WriteTelemetry("sensor-fan",
+                    "[sensor] 风扇 CPU=" + snapshot.CpuFanRpm + "rpm/" + snapshot.CpuFanDutyPercent
+                    + "% · GPU=" + snapshot.GpuFanRpm + "rpm/" + snapshot.GpuFanDutyPercent
+                    + "% · 频率=" + snapshot.CpuFrequencyMhz + "MHz · 后端可用=" + backend.Usable);
                 return snapshot;
             }
         }

@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 
 namespace MROToolkit.Hardware.Architecture;
 
@@ -150,10 +150,11 @@ internal sealed class TongfangEcBackend : IBackendModule
 		if (probe.EcKeyboardEvidence == true)
 		{
 			// 键盘灯可能走 USB 单键 HID，也可能走 EC 单区/白光，按探测到的类型如实标注。
-			bool hid = probe.EcKeyboardKind == "HidPerKey";
+			bool hid = probe.EcKeyboardKind is "HidPerKey" or "HidFourZone";
 			string reason = probe.EcKeyboardKind switch
 			{
 				"HidPerKey" => "本地单键 RGB 键盘灯通道",
+				"HidFourZone" => "本地四分区键盘灯通道",
 				"EcSingleZone" => "EC 单区键盘灯通道",
 				"EcWhite" => "EC 白光键盘灯通道",
 				_ => "本地键盘灯通道"
@@ -254,13 +255,13 @@ internal sealed class TongfangEcBackend : IBackendModule
 
         // 显卡模式三项：能力位上报了就按上报判，没上报保持 Unknown（ 不写 Unsupported）。
         FeatureDeclaration gpuMode = probe.GpuModeCapability
-            ? new FeatureDeclaration(FeatureAvailability.Supported, BackendChannel.Local, "能力位上报显卡模式", new[] { "registry:Capabilities.DgpuDirect" })
+            ? new FeatureDeclaration(FeatureAvailability.Supported, BackendChannel.Local, probe.FirmwareDisplayRoute ? "固件显示路由证明支持显卡模式" : "能力位上报显卡模式", new[] { probe.FirmwareDisplayRoute ? "firmware:OemDisplayMode" : "registry:Capabilities.DgpuDirect" })
             : new FeatureDeclaration(FeatureAvailability.Unknown, BackendChannel.None, "能力位未上报显卡模式", new string[0]);
         FeatureDeclaration gpuHotSwap = probe.GpuHotSwapCapability
             ? new FeatureDeclaration(FeatureAvailability.Supported, BackendChannel.Local, "能力位上报免重启热切换", new[] { "registry:Capabilities.GpuHotSwap" })
             : new FeatureDeclaration(FeatureAvailability.Unknown, BackendChannel.None, "能力位未上报免重启热切换", new string[0]);
         FeatureDeclaration igpuOnly = probe.IgpuOnlyCapability
-            ? new FeatureDeclaration(FeatureAvailability.Supported, BackendChannel.Local, "能力位上报仅集显输出", new[] { "registry:Capabilities.IgpuOnly" })
+            ? new FeatureDeclaration(FeatureAvailability.Supported, BackendChannel.Local, probe.FirmwareDisplayRoute ? "固件显示路由证明支持仅集显输出" : "能力位上报仅集显输出", new[] { probe.FirmwareDisplayRoute ? "firmware:OemDisplayMode" : "registry:Capabilities.IgpuOnly" })
             : new FeatureDeclaration(FeatureAvailability.Unknown, BackendChannel.None, "能力位未上报仅集显输出", new string[0]);
 
         // 性能档三项：能力位上报了就按上报判，没上报保持 Unknown（ 不写 Unsupported）。

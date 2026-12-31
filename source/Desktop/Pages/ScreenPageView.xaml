@@ -39,7 +39,7 @@
         <Style x:Key="PageTitle" TargetType="TextBlock"><Setter Property="FontSize" Value="20" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
         <Style x:Key="CardTitle" TargetType="TextBlock" BasedOn="{StaticResource SectionTitle}" />
     </UserControl.Resources>
-<ScrollViewer x:Name="ScreenPage" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" PanningMode="VerticalOnly">
+<ScrollViewer Style="{StaticResource WidePageScrollViewer}" x:Name="ScreenPage" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" PanningMode="VerticalOnly">
                         <StackPanel>
                             <TextBlock Text="{x:Static loc:WpfStrings.NavScreen_Content}" Style="{StaticResource PageTitle}" />
                             <TextBlock Text="{x:Static loc:WpfStrings.ScreenPageView_Text_5}" Style="{StaticResource MutedText}" Margin="0,3,0,10" />

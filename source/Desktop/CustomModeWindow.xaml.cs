@@ -271,8 +271,7 @@ public partial class CustomModeWindow : Window
         {
             return;
         }
-        slider.Minimum = minimum;
-        slider.Maximum = maximum;
+        SetSliderRange(slider, minimum, maximum);
         slider.Value = Math.Clamp(slider.Value, minimum, maximum);
     }
 
@@ -950,6 +949,8 @@ public partial class CustomModeWindow : Window
         try
         {
         bool emdoorSoftware = WpfBackend.MachineIsEmdoorEwmi;
+        // 先确定本次量程，再填入配置，避免切换配置时被上一配置的量程截断。
+        if (WpfBackend.HwOrProgram != null) ApplyHardwareControlLimits();
         SetSlider(Pl1Slider, Pl1Text, s.Pl1 ?? 65);
         SetSlider(Pl2Slider, Pl2Text, s.Pl2 ?? 65);
         SetSlider(Pl4Slider, Pl4Text, s.Pl4 ?? 100);
@@ -996,7 +997,6 @@ public partial class CustomModeWindow : Window
         _ = RefreshGpuPowerLimitAsync(s.GpuPowerLimitW);
         if (MROToolkit.Desktop.Services.WpfBackend.HwOrProgram != null)
         {
-            ApplyHardwareControlLimits();
             if (_smartApcGpuPower is { } gpuRange)
             {
                 // 按本次读到的范围加载，避免旧范围先钳掉已保存的值。
@@ -1216,6 +1216,8 @@ public partial class CustomModeWindow : Window
     {
         if (min >= 0 && max > min)
         {
+            // 先扩展可容纳区间，再收窄边界，避免中间状态强制改写当前值。
+            if (max > slider.Maximum) slider.Maximum = max;
             slider.Minimum = min;
             slider.Maximum = max;
         }
@@ -1747,12 +1749,24 @@ public partial class CustomModeWindow : Window
                 ? WpfBackend.NewProfileGpuPower() : (null, null, null);
             int? shownTgp = settings.GpuTgp ?? defaultTgp;
             int? shownDb = settings.GpuDynamicBoost ?? defaultDb;
-            if (shownTgp.HasValue) SetSlider(GpuTgpSlider, GpuTgpText, shownTgp.Value);
-            else GpuTgpText.Text = "—";
-            if (shownDb.HasValue) SetSlider(DbSlider, DbText, shownDb.Value);
-            else DbText.Text = "—";
+            // 功耗范围未知时，禁用的控件仍完整显示已保存值，不按占位量程截断配置。
+            ShowUnavailableGpuPower(GpuTgpSlider, GpuTgpText, shownTgp);
+            ShowUnavailableGpuPower(DbSlider, DbText, shownDb);
             DbSwitch.IsChecked = settings.GpuDynamicBoostOn ?? defaultDbOn;
         }
+    }
+
+    private static void ShowUnavailableGpuPower(Slider slider, TextBox text, int? savedWatts)
+    {
+        if (!savedWatts.HasValue)
+        {
+            text.Text = "—";
+            return;
+        }
+        // 这里只扩展禁用控件的显示范围，不作为硬件可写范围。
+        SetSliderRange(slider, Math.Min((int)slider.Minimum, savedWatts.Value),
+            Math.Max((int)slider.Maximum, savedWatts.Value));
+        SetSlider(slider, text, savedWatts.Value);
     }
 
     private void SyncLinkedGpuPower(int gpuWatts)
@@ -2246,7 +2260,8 @@ public partial class CustomModeWindow : Window
                 && MROToolkit.Desktop.Services.WpfBackend.IsIntelCpu()
                 && !MROToolkit.Desktop.Services.WpfBackend.MachineIsNucUmiFamily
                 && MROToolkit.Desktop.Services.WpfBackend.IsXingyaoPlatform;
-            if (xingyaoIntelMsr && _current?.IsCustom == true && WpfBackend.Service != null)
+            if (xingyaoIntelMsr && WpfBackend.HwOrProgram?.UsesDeclaredIntelMsrPower != true
+                && _current?.IsCustom == true && WpfBackend.Service != null)
             {
                 Dictionary<string, string> fields = new();
                 if (edited.Pl1.HasValue) fields["PL1"] = edited.Pl1.Value.ToString();

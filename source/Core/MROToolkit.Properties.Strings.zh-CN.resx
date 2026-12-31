@@ -1364,127 +1364,6 @@
     
   
   </data>
-<data name="FirstRun" xml:space="preserve">
-    
-    
-    <value>首次使用</value>
-    
-  
-  </data>
-<data name="FirstRunIntro" xml:space="preserve">
-    
-    
-    <value>完成下面三步，保留硬件服务并避免控制冲突。</value>
-    
-  
-  </data>
-<data name="FirstRunStep1Body" xml:space="preserve">
-    
-    
-    <value>安装器已经装好 GCU 服务与驱动，本程序自带全部必要组件。厂商「官方控制台」已由安装器清理并替换为 MROToolkit，不需要再下载或安装它。</value>
-    
-  
-  </data>
-<data name="FirstRunStep1Title" xml:space="preserve">
-    
-    
-    <value>无需安装任何其他控制台</value>
-    
-  
-  </data>
-<data name="FirstRunStep2Body" xml:space="preserve">
-    
-    
-    <value>打开本程序的“系统”页即可设置开机启动、性能模式、显卡模式与灯效；GCU 服务在后台运行，无需额外操作。</value>
-    
-  
-  </data>
-<data name="FirstRunStep2Title" xml:space="preserve">
-    
-    
-    <value>直接开始使用</value>
-    
-  
-  </data>
-<data name="FirstRunStep3Body" xml:space="preserve">
-    
-    
-    <value>不要同时运行 BetterRGB、OpenRGB 或其他厂商灯效程序，否则多个程序抢占 HID 设备可能导致灯效失效或设备访问冲突。</value>
-    
-  
-  </data>
-<data name="FirstRunStep3Title" xml:space="preserve">
-    
-    
-    <value>退出其他灯效控制软件</value>
-    
-  
-  </data>
-<data name="FirstRunStep4Body" xml:space="preserve">
-    
-    
-    <value>请在 BIOS 或官方控制台里找一下：有没有「集显模式 / 核显模式 / iGPU Only」这一档？选「有」会显示「核显模式」按钮，选「没有」会隐藏它；选「不确定」保持显示，之后可在设置里随时修改。</value>
-    
-  
-  </data>
-<data name="FirstRunStep4BodyShort" xml:space="preserve">
-    
-    
-    <value>在 BIOS 或官方控制台里找「集显模式 / 核显模式 / iGPU Only」这一档。</value>
-    
-  
-  </data>
-<data name="FirstRunStep4No" xml:space="preserve">
-    
-    
-    <value>没有</value>
-    
-  
-  </data>
-<data name="FirstRunStep4Title" xml:space="preserve">
-    
-    
-    <value>你的电脑有「集显模式」这一档吗？</value>
-    
-  
-  </data>
-<data name="FirstRunStep4Unknown" xml:space="preserve">
-    
-    
-    <value>不确定</value>
-    
-  
-  </data>
-<data name="FirstRunStep4Yes" xml:space="preserve">
-    
-    
-    <value>有</value>
-    
-  
-  </data>
-<data name="FirstRunStep5Body" xml:space="preserve">
-    
-    
-    <value>每 5 分钟上报一次匿名统计（版本、机型、BIOS、CPU/显卡与键盘型号、是否连上 GCU、系统版本、是否以管理员运行、错误次数），启动或出错时附带一份本程序自己的脱敏日志（用户名、计算机名、用户目录路径、MAC 地址都会替换成占位符）。可随时在「设置 → 隐私与反馈」里关闭。</value>
-    
-    
-  
-  </data>
-<data name="FirstRunStep5Title" xml:space="preserve">
-    
-    
-    <value>匿名使用统计与匿名日志</value>
-    
-    
-  
-  </data>
-<data name="FirstRunWelcome" xml:space="preserve">
-    
-    
-    <value>开始使用 MROToolkit</value>
-    
-  
-  </data>
 <data name="FlowFault" xml:space="preserve">
     
     
@@ -1594,13 +1473,6 @@
     
     
     <value>换挡延迟 (ms)</value>
-    
-  
-  </data>
-<data name="GoToSystemPage" xml:space="preserve">
-    
-    
-    <value>前往系统页</value>
     
   
   </data>
@@ -1862,20 +1734,6 @@
     
   
   </data>
-<data name="IgpuOnlyGuideIntro" xml:space="preserve">
-    
-    
-    <value>回答后仍可在设置里随时修改。</value>
-    
-  
-  </data>
-<data name="IgpuOnlyGuideTitle" xml:space="preserve">
-    
-    
-    <value>核显模式显示设置</value>
-    
-  
-  </data>
 <data name="IgpuOnlyShowToggle" xml:space="preserve">
     
     
@@ -2086,13 +1944,6 @@
     
     
     <value>目标在保护名单内或不满足安全条件</value>
-    
-  
-  </data>
-<data name="Later" xml:space="preserve">
-    
-    
-    <value>稍后</value>
     
   
   </data>

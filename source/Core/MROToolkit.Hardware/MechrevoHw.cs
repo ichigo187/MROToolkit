@@ -792,17 +792,14 @@ public partial class MechrevoHw : IDisposable
 		}
 	}
 
-	public bool SupportsDgpuDirect => DgpuDirectStatusSupport
-		?? (Capabilities.DgpuDirect || (!IsGcuConnected && UefiGpuMux.HasMuxVariable));
+    public bool SupportsDgpuDirect => HasFirmwareDisplayRoute
+        || (DgpuDirectStatusSupport ?? Capabilities.DgpuDirect);
 
-	public bool SupportsIgpuOnly => Capabilities.IgpuOnly;
+    internal bool HasFirmwareDisplayRoute => IsTongfangFamily && !IsNucOnly && UefiGpuMux.DisplayRouteEvidence.HasValue;
 
-	/// <summary>
-	/// 判断是否存在可靠的核显模式能力位（IGpuOnlyConnectionSwitch_Support）。
-	/// 40 系的静态字段 iGPUModeOnlySupport 不可靠，因此相关判断交由用户开关、
-	/// 已尝试记录与代理判据处理。该属性用于决定首次引导提示是否出现。
-	/// </summary>
-	public bool HasReliableIgpuOnlyCapability => SupportsIgpuOnly && DgpuGeneration != DgpuGenerationKind.Gen40;
+    private bool HasFirmwareIgpuRoute => HasFirmwareDisplayRoute && UefiGpuMux.DisplayRouteEvidence == GpuRoute.IgpuOnly;
+
+	public bool SupportsIgpuOnly => Capabilities.IgpuOnly || HasFirmwareIgpuRoute;
 
 	/// <summary>
 	///  D-1：这个「核显模式」按钮是不是猜出来的 ——
@@ -855,12 +852,13 @@ public partial class MechrevoHw : IDisposable
 	{
 		get
 		{
-			if (_dgpuEverPresent.HasValue)
+			if (_dgpuEverPresent == true)
 			{
 				return _dgpuEverPresent.Value;
 			}
 			bool present;
-			if (DgpuGeneration != DgpuGenerationKind.NoDgpu)
+			if (GpuGenerationProvider.Current().HasDgpu || HasFirmwareDisplayRoute
+                || Capabilities.DgpuDirect || Capabilities.IgpuOnly || DgpuDirectStatusSupport == true)
 			{
 				present = true;
 				if (MROToolkit.AppConfig.Get("dgpu_ever_present", 0) == 0)
@@ -930,13 +928,12 @@ public partial class MechrevoHw : IDisposable
 			if (string.Equals(igpuOnlyUi, IgpuOnlyUiMode.Show, StringComparison.OrdinalIgnoreCase))
 			{
 				//  后路：强制显示。即使 auto 判定为隐藏，用户也能在设置里把核显模式开回来。
-				// 唯一底线：当前设备确实存在 NVIDIA 独显（NoDgpu = 枚举成功但没有 NV 适配器），
-				// 避免在无独显机型上凭一个回答造出显卡面板/托盘项。
-				return DgpuGeneration != DgpuGenerationKind.NoDgpu;
+                // 独显存在性接受当前枚举、固件路由、能力回报与本机记忆。
+				return DgpuEverPresent;
 			}
-			// 判据优先级：NVRAM > 独显存在性。固件里真的有显示模式变量 ⇒ 当前设备存在 MUX，
-			// 这个结论压过能力位和"有没有独显"的推断（dGPU 会被停用或摘出设备树，注册表残留还会凭空造出一张卡）。
-			if (UefiGpuMux.HasMuxVariable)
+			// 有效固件显示路由优先于当前独显枚举结果。
+			// 不可解码的字节不作为切换能力证据，机型声明继续控制功能显隐。
+			if (HasFirmwareDisplayRoute)
 			{
 				Logger.WriteLineIfChanged("igpu-mux-nvram", "IgpuOnly offered: firmware exposes display-mode NVRAM (NVRAM outranks dGPU presence)");
 				return IsGpuActionAllowedByGeneration("DGPU_DIRECT_CONNECT_TOGGLE_IGPU");
@@ -974,10 +971,10 @@ public partial class MechrevoHw : IDisposable
 			//   切成功 -> 一直显示；没切成功 -> 不再显示（他仍可在设置里选「强制显示」，那是明确表态）。
 			// 这条必须排在下面的 ask 代理规则之前，否则"试过没用"会被代理规则盖住。
 			// 不变式：MarkAttempt 只在 IgpuOnlyUiIsGuess=true（即硬件结论未知 + AnswerIsUncertain）时记录，
-			// 而选三态/引导作答都会把 igpu_only_answer 写成 yes/no——所以走到这里时二者不会冲突。
+			// 历史确认记录会将 igpu_only_answer 保存为 yes/no——所以走到这里时二者不会冲突。
 			if (IgpuOnlyAttempt.AnswerIsUncertain && IgpuOnlyAttempt.HasVerdict)
 			{
-				return IgpuOnlyAttempt.TrySucceeded && DgpuGeneration != DgpuGenerationKind.NoDgpu;
+				return IgpuOnlyAttempt.TrySucceeded && DgpuEverPresent;
 			}
 			// L5：ask 代理规则 —— 只在硬件结论未知（null）时才可能走到这里（行为与改动前逐字一致）：
 			// 先显示，等用户表态；表态后由上面的 L2 三态分支接管。
@@ -1000,7 +997,8 @@ public partial class MechrevoHw : IDisposable
 				Logger.WriteLineIfChanged("gpu-switch-no-silicon", "GPU mode switch hidden: CPU has no physical iGPU silicon (7435H/7235H/Core-F)");
 				return false;
 			}
-			bool flag = CanOfferGpuModeSwitchCore(DgpuDirectStatusSupport, SupportsDgpuDirect, SupportsIgpuOnly, DgpuGeneration, ThreeModeCapability);
+			bool flag = CanOfferGpuModeSwitchCore(HasFirmwareDisplayRoute ? true : DgpuDirectStatusSupport,
+                SupportsDgpuDirect, SupportsIgpuOnly, DgpuGeneration, ThreeModeCapability);
 			if (!flag && DgpuDirectStatusSupport == false)
 			{
 				// （gcu 门）要求：判定变化时留一行可读日志，便于日后排查。
@@ -1361,13 +1359,14 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 	{
 		get
 		{
-			if (TccStatusSeen)
+			// 宝龙达按本地后端提供的范围声明能力，温度墙当前值由各自通道提供。
+			if (UsesBaolongda || TccStatusSeen)
 			{
 				return IsAdjustable(TccMinimum, TccMaximum);
 			}
 			// 同方 Intel + GCU 机型状态里可能不带 CPU_TccOffset* 字段；
 			// GCU 本身支持 TCC（写 EC 0x786），这里按“支持”处理，范围由界面兜底。
-			return IsGcuConnected && !UsesAmdPowerFields;
+			return IsTongfangFamily && IsGcuConnected && !UsesAmdPowerFields;
 		}
 	}
 
@@ -1895,11 +1894,11 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 			TccSwitch = WujieLnlSnapshot?.TccEnabled == true;
 			if (WujieLnlSnapshot is not { } snapshot)
 			{
-				OperatingMode = -1;
+				if (!IsSoftwareCustomModeActive) OperatingMode = -1;
 				foreach (string key in new[] { "fnkey", "winkey", "usb", "acrecovery", "fanboost", "webcam" }) QuickSwitches.TryRemove(key, out _);
 				return;
 			}
-			OperatingMode = snapshot.OperatingMode;
+			if (!IsSoftwareCustomModeActive) OperatingMode = snapshot.OperatingMode;
 			UpdateLnlSwitch("fnkey", snapshot.Registers[0x74E], 0x10);
 			UpdateLnlSwitch("winkey", snapshot.Registers[0x768], 0x01);
 			UpdateLnlSwitch("usb", snapshot.Registers[0x767], 0x10);
@@ -2340,9 +2339,8 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 	internal bool UsesBuiltInModes => _legacyMifs != null || _baolongda != null || UsesIp3Wmi || UsesWujie16ProWmi;
 
     internal bool UsesIp3Wmi => _ip3Wmi != null;
-    private volatile bool _wujie16ProSoftwareCustomActive;
-    internal bool Wujie16ProSoftwareCustomActive => UsesWujie16ProWmi && _wujie16ProSoftwareCustomActive;
-    internal void SetWujie16ProSoftwareCustomActive(bool active) => _wujie16ProSoftwareCustomActive = active;
+    internal bool Wujie16ProSoftwareCustomActive => UsesWujie16ProWmi && IsSoftwareCustomModeActive;
+    internal void SetWujie16ProSoftwareCustomActive(bool active) => SetSoftwareCustomModeActive(active);
     internal bool UsesWujie16ProWmi => _wujie16ProWmi != null;
     internal bool Wujie16ProCanSetMode => _wujie16ProWmi?.CanSetMode == true;
     internal bool IsIp3Mold => UsesIp3Wmi || BackendRouter.LastDecision?.Identity.WujieIp3 == true
@@ -2358,9 +2356,8 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
     internal void StopIp3FanControl() => _ip3Wmi?.StopFanControl();
     internal (bool Success, string Detail) SaveIp3FanCurve(string modeId, Ip3FanProfile.Settings? settings) =>
         _ip3Wmi?.SaveFanCurve(modeId, settings) ?? (false, "无界 14+ 风扇控制未就绪");
-    private volatile bool _ip3SoftwareCustomActive;
-    internal bool Ip3SoftwareCustomActive => _ip3SoftwareCustomActive && Ip3AmdSmuApu;
-    internal void SetIp3SoftwareCustomActive(bool active) => _ip3SoftwareCustomActive = active;
+    internal bool Ip3SoftwareCustomActive => IsSoftwareCustomModeActive && Ip3AmdSmuApu;
+    internal void SetIp3SoftwareCustomActive(bool active) => SetSoftwareCustomModeActive(active);
     internal bool Ip3SmuCandidate => IsIp3Mold
         && WujieSmuGate.IsIp3SmuCandidate(BackendRouter.CurrentIdentity, CpuVendor.IsAmd);
     internal void RefreshBackendFanSpeeds()
@@ -2453,7 +2450,6 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
     {
         _wujie16ProWmi = backend;
         CpuFanRpm = GpuFanRpm = -1;
-        _wujie16ProSoftwareCustomActive = false;
         _activeBackend = MechrevoBackendKind.Wujie16ProWmi;
         MachineIdentity identity = BackendRouter.CurrentIdentity;
         Capabilities = new MechrevoDeviceCapabilities
@@ -3706,6 +3702,7 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 		await _legacyRefreshGate.WaitAsync(ct).ConfigureAwait(continueOnCapturedContext: false);
 		try
 		{
+            if (SuspendBuiltInModeReads) return true;
             LegacyMifsSnapshot? snapshot = await Task.Run(ReadBuiltInMode, ct).ConfigureAwait(false);
             return snapshot is { } mode && ApplyBuiltInModeSnapshot(mode)
                 && (!UsesIp3Wmi || mode.OperatingMode >= 0);
@@ -3732,6 +3729,7 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 	/// </summary>
     private bool ApplyBuiltInModeSnapshot(LegacyMifsSnapshot snapshot)
     {
+        if (SuspendBuiltInModeReads) return true;
         bool changed;
         lock (_legacyStateGate)
         {
@@ -3739,8 +3737,6 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
                 return IsConnected;
             _legacySnapshotVersion = snapshot.Version;
             changed = OperatingMode != snapshot.OperatingMode;
-            if (UsesIp3Wmi && changed && OperatingMode >= 0 && snapshot.OperatingMode >= 0)
-                _ip3SoftwareCustomActive = false;
             OperatingMode = snapshot.OperatingMode;
             FanStatusSeen = true;
         }
@@ -3758,10 +3754,9 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 		{
 			return false;
 		}
-		bool wasWujie16ProCustom = UsesWujie16ProWmi && _wujie16ProSoftwareCustomActive;
+		bool wasWujie16ProCustom = UsesWujie16ProWmi && IsSoftwareCustomModeActive;
 		bool confirmed = await SwitchBuiltInModeAsync(operatingMode, ct).ConfigureAwait(continueOnCapturedContext: false);
-		if (UsesIp3Wmi && confirmed) _ip3SoftwareCustomActive = false;
-		if (UsesWujie16ProWmi && confirmed) _wujie16ProSoftwareCustomActive = false;
+		if (confirmed) SetSoftwareCustomModeActive(false);
 		bool readback = await RefreshLegacyModeAsync(ct).ConfigureAwait(continueOnCapturedContext: false);
 		if (UsesWujie16ProWmi && confirmed && wasWujie16ProCustom)
 		{
@@ -3791,6 +3786,7 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 	/// <summary>读一次档位（ 老同方 或 宝龙达，谁在管事读谁 ）。两者都没有时抛异常（ 调用方已先判 <see cref="UsesBuiltInModes" /> ）。</summary>
 	private LegacyMifsSnapshot? ReadBuiltInMode()
 	{
+		if (SuspendBuiltInModeReads) return null;
 		if (_ip3Wmi is Ip3Wmi ip3) return ip3.ReadMode();
 		if (_wujie16ProWmi is Wujie16ProWmi wujie16Pro) return wujie16Pro.ReadMode();
 		BaolongdaWmi baolongda = _baolongda?.Wmi;
@@ -5723,7 +5719,7 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 	{
 		confirmed = false;
 		BaolongdaWmi wmi = _baolongda?.Wmi;
-		if (wmi == null && !_disposed && CpuVendor.IsIntel && !IsNucUmiFamily)
+		if (!_disposed && (UsesDeclaredIntelMsrPower || (wmi == null && CpuVendor.IsIntel && !IsNucUmiFamily)))
 		{
 			return TryApplyIntelMsrPowerLimit(enable, pl1Watts, pl2Watts, tempWallC, out confirmed);
 		}
@@ -6046,6 +6042,9 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 	/// </summary>
 	internal bool T14AmdSmuApu => WujieSmuGate.IsT14SmuAllowed();
 
+	/// <summary>机型声明按 Intel 处理器选择的本地 MSR 自定义功耗通道。</summary>
+	internal bool UsesDeclaredIntelMsrPower => CpuVendor.IsIntel && !IsNucUmiFamily && CustomModeRoute.DeclaredIntelMsr;
+
 	/// <summary> SMU 自定义后端合并判据：无界 APU / 星耀 AMD / T14 / IP3（仅 SMU 链路使用）。</summary>
 	internal bool SmuCustomApu => IsIp3Mold ? Ip3AmdSmuApu : WujieSmuApu || XingyaoAmdSmuApu || T14AmdSmuApu;
 
@@ -6068,46 +6067,9 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 	/// <summary>没有独立固件自定义槽位的统一机型判据。</summary>
 	internal bool IsLocalCustomMode => CustomModeIsLocalOnly;
 
-	/// <summary>
-	/// 自定义档状态需要由软件保持（防固件回读覆盖）的统一标记：
-	/// 没有独立固件自定义槽位的机型，以及固件可能清掉自定义位的同方 30 系、Code 01、
-	/// Intel MSR 自定义功耗机型。回读保护与激活状态都按这一个标记走，加机型只改这里。
-	/// </summary>
-	internal bool CustomModeStateIsSoftwareHeld =>
-		CustomModeIsLocalOnly
-		|| IsTongfang30SoftwareCustomMachine
-		|| IsCode01SoftwareCustomMachine
-		|| IsIntelMsrCustomPowerMachine;
-
-	private bool IsTongfang30SoftwareCustomMachine =>
-		IsTongfang30FirmwareFor(BackendRouter.CurrentIdentity);
-
-	/// <summary>Code 01（PF 平台）：自定义位会被固件清掉，按软件状态保持。</summary>
-	private bool IsCode01SoftwareCustomMachine
-	{
-		get
-		{
-			if (string.Equals(DeclarationRuntime.Manifest?.Id, "code-01-pf", StringComparison.OrdinalIgnoreCase))
-			{
-				return true;
-			}
-			string model = BackendRouter.CurrentIdentity.Model ?? string.Empty;
-			return model.Contains("CODE 01", StringComparison.OrdinalIgnoreCase)
-				|| model.Contains("CODE01", StringComparison.OrdinalIgnoreCase);
-		}
-	}
-
-	private bool IsIntelXingyaoIdentity =>
-		CpuVendor.IsIntel && !IsNucUmiFamily && XingyaoPmc2.IsXingyaoPlatform();
-
-	/// <summary>Intel 自定义功耗走 MSR 的机型（星耀 Intel、无界 LNL、无 GCU 的 Intel 机型）。</summary>
-	private bool IsIntelMsrCustomPowerMachine =>
-		CpuVendor.IsIntel
-		&& !IsNucUmiFamily
-		&& (IsIntelXingyaoIdentity
-			|| BackendRouter.CurrentIdentity.WujieLnlFamily
-			|| !IsGcuServiceInstalled
-			|| UsesWujie16ProWmi);
+	/// <summary>支持自定义档的平台统一使用会话激活状态保护。</summary>
+	internal bool CustomModeStateIsSoftwareHeld => !CustomModeRoute.DeclaredNone
+		&& (CustomModeIsLocalOnly || IsTongfangFamily || UsesDeclaredIntelMsrPower);
 
 	/// <summary>无界机型身份：后端未就绪的启动早期同样按无独立自定义槽处理。</summary>
 	internal bool IsWujieMachineIdentity
@@ -6120,21 +6082,28 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 		}
 	}
 
-	private int _softwareCustomModeActive;
+	private readonly CustomModeProtection _customModeProtection = new();
 
-	/// <summary>当前软件自定义档状态的统一入口。</summary>
-	internal bool IsSoftwareCustomModeActive =>
-		CustomModeStateIsSoftwareHeld
-		&& (Ip3SoftwareCustomActive
-			|| EmdoorSoftwareCustomActive
-			|| Wujie16ProSoftwareCustomActive
-			|| TongfangEcControl.IsSoftwareCustomActive(this)
-			|| Volatile.Read(ref _softwareCustomModeActive) != 0
-			|| PerfModeStore.ActiveModeId?.StartsWith("custom", StringComparison.OrdinalIgnoreCase) == true);
+	/// <summary>只由已确认的模式激活与明确切档更新，后台回读不覆盖。</summary>
+	internal bool IsSoftwareCustomModeActive => _customModeProtection.Active;
+	internal bool ControlSessionDisposed => _disposed;
+	internal bool SuspendBuiltInModeReads
+	{
+		get
+		{
+			var pending = GetModeSwitchPendingState();
+			return CustomModeProtection.ShouldSuspend(IsSoftwareCustomModeActive, pending.Active, pending.ExpectedOperatingMode);
+		}
+	}
 
 	internal void SetSoftwareCustomModeActive(bool active)
 	{
-		Volatile.Write(ref _softwareCustomModeActive, active ? 1 : 0);
+		_customModeProtection.SetActive(active);
+        if (active && UsesEmdoorEwmi)
+        {
+            lock (_emdoorStateGate) _emdoorModeConfirmedAt = Environment.TickCount64;
+        }
+		if (active) RuntimeControlMaintenance.Start(this);
 	}
 
 	/// <summary>同方 GCU 体系：无界、星耀，以及已连接 GCU 的同方机型（不含 NUC/UMI/宝龙达）。</summary>
@@ -6317,6 +6286,7 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 		{
 			return false;
 		}
+		EcTransactionGate.Enter();
 		try
 		{
 			byte target;
@@ -6345,12 +6315,17 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 				_fanBoostActive = on;
 			}
 			Logger.WriteError("[fan] EC强冷=" + on + " clamp=0x" + target.ToString("X2") + " confirmed=" + confirmed);
+			if (confirmed && !on && Program.hw?.IsSoftwareCustomModeActive != true) EcFanFivePointMaintenance.Check();
 			return true;
 		}
 		catch (Exception ex)
 		{
 			Logger.WriteError("[fan] EC强冷失败：" + ex.GetType().Name + " " + ex.Message);
 			return false;
+		}
+		finally
+		{
+			EcTransactionGate.Exit();
 		}
 	}
 
@@ -6419,11 +6394,11 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 			confirmed = !FanBoostReleasePending || TryReleaseBaolongdaFanBoost(onlyIfOwned: false);
 			return true;
 		}
+		// 先清除上次待交回状态，确认成功后继续本次开启。
 		if (FanBoostReleasePending)
 		{
 			Interlocked.Exchange(ref _fanBoostStopRequested, 1);
-			TryReleaseBaolongdaFanBoost(onlyIfOwned: false);
-			return true;
+			if (!TryReleaseBaolongdaFanBoost(onlyIfOwned: false)) return true;
 		}
 		if (MROToolkit.Hardware.DeclarationRuntime.FeatureBlocked("fanBoost", "ec", "gcu", "wmi-mailbox"))
 		{
@@ -6436,22 +6411,15 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 			confirmed = true;
 			return true;
 		}
-		//  （回归修复 · 当前设备「宝龙达强冷点不了，点一下闪一下」）：
-		//   懒加载改造后「点强冷」这条路径漏了 `EnsureFanCurveReady` ⇒ EC 通道没打开 ⇒
-		//   `FanWriter` 写入直接失败（日志 `通道=None` / `读 3 次仅成功 0 次`）⇒ 乐观勾选又被回滚 = "闪一下"。
-		//   ⇒ 每次开强冷前先做一次闸门/通道就绪（进程内缓存，幂等，纯只读探测）
+		// 开启前初始化风扇控制通道。
 		EnsureFanCurveReady();
-		// （诊断包实证：当前设备 EC 读 0/3 成功、`通道=None`）：根因常是 PawnIO 未安装
-		//   （EC 写入靠 PawnIO 模块；WMI 转速读取不需要它，所以"能看转速却点不了强冷"）。
-		//   ⇒ 这里先探一次，缺失时如实提示用户去装，而不是只报"EC 写入失败"。
-		// 宝龙达模具走厂商 EC 窗口时不依赖 PawnIO，只有两条通道都不可用才提示。
+		// 厂商 EC 通道与 PawnIO 均不可用时记录错误，下发结果由写入及回读确认。
 		if (!PawnIO.RyzenSmuService.IsPawnInstalled() && !BaolongdaVendorEc.EnsureReady())
 		{
-			// 是否真的成功由后面的 FanWriter 写入/回读决定，失败再回滚。
+			// 写入失败时执行交回流程。
 			Logger.WriteError("[fan] PawnIO 驱动未安装且厂商 EC 通道不可用 ⇒ EC 写入会失败，请安装后再试");
 		}
-		//  （当前设备：30/40 系均已实测可用 ⇒ 删除闸门）：强冷直接走 `FanWriter`（无需 cfg 验证）
-		//    仍保留：EC 写失败回滚、单次写、13 轮询确认、交回固件安全顺序
+		// 保存当前曲线，强冷结束后恢复。
 		_fanBoostSavedCurve = LoadBaolongdaFanCurve();
 		_fanBoostSavedCurveModeId = _fanCurveModeId;
 		ResetBaolongdaFanCurveSmoothing();
@@ -6497,7 +6465,7 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 			_fanBoostUnits = units;
 			_fanBoostReassertFailures = 0;
 			_fanBoostNextReassertTick = start + FanBoostReassertMs;
-			// 升速慢的机型要给足时间；一旦有响应就立刻返回，不必等满窗口。
+			// 在确认窗口内采样，双路连续满足条件后结束等待。
 			int timeoutMs = takeoverVerified ? 20_000 : 30_000;
 			var response = new BaolongdaFanBoostResponse(targetRpm, baselineFirst, baselineSecond, takeoverVerified, requireFullSpeed);
 			while (!FanBoostReleasePending && Environment.TickCount64 - start < timeoutMs)
@@ -11275,6 +11243,7 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 	private void OnFanStatus(JObject o)
 	{
 		int num = Int(o, "OperatingMode");
+		if (SuspendBuiltInModeReads && num != 3) num = -1;
 		int num2 = OptionalInt(o, "CustomProfileIndex", -1);
 		PendingModeSwitch pendingModeSwitch = Volatile.Read(in _pendingModeSwitch);
 		if ((object)pendingModeSwitch != null && Environment.TickCount64 <= pendingModeSwitch.ExpiresAtTick)
@@ -13078,6 +13047,8 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 		// （取消循环 + 恢复用户单色）⇒ 退出后不再有任何周期性 WMI 写入
 		StopKeyboardRainbow();
 		_disposed = true;
+		RuntimeControlMaintenance.Stop(this);
+		EcFanFivePointMaintenance.Stop();
 		_subscriptionsReady = false;
 		bool flag = false;
 		try

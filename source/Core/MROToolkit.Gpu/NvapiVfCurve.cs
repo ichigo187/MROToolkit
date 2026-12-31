@@ -84,9 +84,9 @@ public static class NvapiVfCurve
                 }
                 WriteInt32(control, 100 + (i - 1) * 36 + 24, (int)deltaKhz);
             }
-            if (!Call(_setControl!, control)) { detail = "NVAPI VF 曲线写入失败"; return false; }
+            if (!Call(IdSetControl, control)) { detail = "NVAPI VF 曲线写入失败"; return false; }
             byte[] readback = CreateBuffer(ControlSize, control);
-            if (!Call(_getControl!, readback)) { WriteControl(backup); detail = "写入后回读失败，已尝试恢复"; return false; }
+            if (!Call(IdGetControl, readback)) { WriteControl(backup); detail = "写入后回读失败，已尝试恢复"; return false; }
             for (int i = 1; i < points.Count; i++)
             {
                 int requested = ReadInt32(control, 100 + (i - 1) * 36 + 24);
@@ -120,7 +120,7 @@ public static class NvapiVfCurve
                 if (offset + 4 > control.Length) break;
                 WriteInt32(control, offset, 0);
             }
-            bool ok = Call(_setControl!, control);
+            bool ok = Call(IdSetControl, control);
             if (ok)
             {
                 AppConfig.Set("gpu_vf_curve_enabled", 0);
@@ -223,14 +223,14 @@ public static class NvapiVfCurve
                 }
                 WriteInt32(control, 100 + (i - 1) * 36 + 24, (int)deltaKhz);
             }
-            if (!Call(_setControl!, control))
+            if (!Call(IdSetControl, control))
             {
                 WriteControl(backup);
                 detail = "NVAPI VF 曲线写入失败，已尝试恢复";
                 return false;
             }
             byte[] readback = CreateBuffer(ControlSize, control);
-            bool confirmed = Call(_getControl!, readback);
+            bool confirmed = Call(IdGetControl, readback);
             for (int i = 1; confirmed && i < current.Count; i++)
             {
                 int offset = 100 + (i - 1) * 36 + 24;
@@ -303,7 +303,18 @@ public static class NvapiVfCurve
         return points;
     }
 
+    private static string _remoteSession;
+
     private static bool Open(out string error)
+    {
+        if (GpuWorkerRuntime.IsWorker) return OpenNative(out error);
+        GpuWorkerResponse response = GpuWorkerServices.Native.Execute(new("vf-open"));
+        error = response.Error;
+        _remoteSession = response.Success ? response.Session : null;
+        return response.Success;
+    }
+
+    internal static bool OpenNative(out string error)
     {
         error = "";
         try
@@ -333,34 +344,55 @@ public static class NvapiVfCurve
         byte[] mask = CreateBuffer(MaskSize);
         status = Array.Empty<byte>();
         control = Array.Empty<byte>();
-        if (!Call(_getMask!, mask)) return false;
+        if (!Call(IdMask, mask)) return false;
         status = CreateBuffer(StatusSize, mask);
         control = CreateBuffer(ControlSize, mask);
-        return Call(_getStatus!, status) && Call(_getControl!, control);
+        return Call(IdStatus, status) && Call(IdGetControl, control);
     }
 
-    private static bool Call(GetBuffer function, byte[] data)
+    private static bool Call(uint functionId, byte[] data)
     {
+        if (GpuWorkerRuntime.IsWorker) return ExecuteNativeBuffer(functionId, data, out _);
+        if (_remoteSession == null) return false;
+        var response = GpuWorkerServices.Native.Execute(new("vf-buffer")
+        {
+            FunctionId = functionId, Buffer = data, ExpectedSession = _remoteSession
+        });
+        if (!response.Success || response.Buffer?.Length != data.Length) return false;
+        response.Buffer.CopyTo(data, 0);
+        return true;
+    }
+
+    internal static bool ExecuteNativeBuffer(uint functionId, byte[] data, out byte[] result)
+    {
+        result = data;
+        int expectedSize = functionId switch
+        {
+            IdMask => MaskSize, IdStatus => StatusSize,
+            IdGetControl or IdSetControl => ControlSize, _ => 0
+        };
+        if (!GpuWorkerRuntime.IsNativeWorker || expectedSize == 0 || data?.Length != expectedSize
+            || !OpenNative(out _)) return false;
         IntPtr buffer = Marshal.AllocHGlobal(data.Length);
         try
         {
             Marshal.Copy(data, 0, buffer, data.Length);
-            int result = function(_gpu, buffer);
-            if (result != 0)
+            int status = functionId switch
             {
-                Logger.WriteLine("[gpu-vf] NVAPI 读取返回 " + result);
-                return false;
-            }
+                IdMask => _getMask!(_gpu, buffer),
+                IdStatus => _getStatus!(_gpu, buffer),
+                IdGetControl => _getControl!(_gpu, buffer),
+                IdSetControl => _setControl!(_gpu, buffer),
+                _ => -1
+            };
+            if (status != 0) return false;
             Marshal.Copy(buffer, data, 0, data.Length);
             return true;
         }
-        finally
-        {
-            Marshal.FreeHGlobal(buffer);
-        }
+        finally { Marshal.FreeHGlobal(buffer); }
     }
-    private static bool Call(SetBuffer f, byte[] data) { IntPtr p = Marshal.AllocHGlobal(data.Length); try { Marshal.Copy(data, 0, p, data.Length); return f(_gpu, p) == 0; } finally { Marshal.FreeHGlobal(p); } }
-    private static void WriteControl(byte[] data) => Call(_setControl!, data);
+
+    private static void WriteControl(byte[] data) => Call(IdSetControl, data);
     private static int ReadInt32(byte[] data, int offset) => BitConverter.ToInt32(data, offset);
     private static void WriteInt32(byte[] data, int offset, int value) => BitConverter.GetBytes(value).CopyTo(data, offset);
 }

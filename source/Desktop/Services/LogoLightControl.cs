@@ -32,6 +32,11 @@ internal static class LogoLightControl
         int colorArgb,
         out string detail)
     {
+        if (ExternalLightingControl.OwnsChannel(Topic))
+        {
+            detail = "TLR";
+            return ExternalLightingControl.ApplyChannel?.Invoke(new(Topic, effect, on, light, speed, colorArgb)) == true;
+        }
         string channel = route.Channel switch
         {
             BackendChannel.Ec => "EC",

@@ -503,6 +503,9 @@ internal static class TongfangEcQuickSwitches
         }
         // NUC/UMI 30 官方 SetEcFanBoost：开写 0x40，关写 0x00；
         // 保留同字节其它位，避免踩到 Q-Key/其它 clamp 状态。
+        EcTransactionGate.Enter();
+        try
+        {
         lock (TongfangEcFanControlByte.Gate)
         {
             if (!TryRead(FanBoostAddress, out int current))
@@ -519,7 +522,13 @@ internal static class TongfangEcQuickSwitches
             confirmed = TryRead(FanBoostAddress, out int after)
                 && ((after & TongfangEcFanControlByte.FanBoostBit) != 0) == on;
         }
+        if (confirmed && !on && Program.hw?.IsSoftwareCustomModeActive != true) EcFanFivePointMaintenance.Check();
         return confirmed;
+        }
+        finally
+        {
+            EcTransactionGate.Exit();
+        }
     }
 
     private const string SystemTouchpadTool = @"C:\Windows\System32\SystemSettingsAdminFlows.exe";

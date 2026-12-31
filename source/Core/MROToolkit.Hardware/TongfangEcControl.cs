@@ -16,37 +16,9 @@ internal static class TongfangEcControl
     private const int CustomModeFlagAddress = 1798;
     private static long _lastSelfWriteTicks;
     private static int _lastReadVisual = -1;
-    private static int _selfCustomMode;
-    internal const int SoftwareCustomGraceMs = 60000;
     internal static readonly object ModeWriteGate = new();
     private static long _modeStateVersion;
     internal static void CancelPendingModeCleanup() => _modeStateVersion++;
-
-    /// <summary>
-    /// 30 系 EC 自定义档由软件维护，直到明确切换到其它档位。
-    /// </summary>
-    internal static bool IsSoftwareCustomActive(MechrevoHw hw)
-    {
-        if (!Enabled || !hw.IsTongfangFamily || hw.IsGcuConnected
-            || hw.DgpuGeneration != MROToolkit.Gpu.DgpuGenerationKind.Gen30)
-        {
-            return false;
-        }
-        if (hw.UsesNucPerformanceMode)
-        {
-            if (hw.CustomModeStateIsSoftwareHeld)
-            {
-                return NucPerformanceMode.SoftwareCustomActive;
-            }
-            return NucPerformanceMode.SoftwareCustomActive
-                && NucPerformanceMode.TryGetRecentLocalVisualMode(SoftwareCustomGraceMs, out int recentMode)
-                && recentMode == 3;
-        }
-        return Volatile.Read(ref _selfCustomMode) != 0
-            && (hw.CustomModeStateIsSoftwareHeld
-                || PlSwitch("customByMemory")
-                || SelfWroteRecently(SoftwareCustomGraceMs));
-    }
 
     /// <summary>当前功耗槽是否等于声明里某一档的取值（用于区分同一档位字节下的标准/节能）。</summary>
     private static bool TierSlotsMatch(string key)
@@ -98,10 +70,11 @@ internal static class TongfangEcControl
         {
             return;
         }
+        EcFanFivePointMaintenance.Start();
         // EC 模式启动即挂上 AP 位掉位守护（配置关闭接管时不动，见 ShouldOwnApBit）。
         if (ShouldOwnApBit())
         {
-            StartApBitHeartbeat();
+            RuntimeControlMaintenance.Start(Program.hw);
         }
         MachineIdentity identity = BackendRouter.CurrentIdentity;
         if ((identity.IsIntelNuc || identity.IsUmi)
@@ -200,7 +173,7 @@ internal static class TongfangEcControl
                 Logger.WriteErrorIfChanged("hotkey-notify-present",
                     "[hotkey] 1857=0x" + ap.ToString("X2") + " · AP 位已在位（由掉位守护维持）");
                 Volatile.Write(ref _apBitActive, 1);
-                StartApBitHeartbeat();
+                RuntimeControlMaintenance.Start(Program.hw);
                 return true;
             }
             byte target = (byte)(ap | 0x01);
@@ -214,7 +187,7 @@ internal static class TongfangEcControl
             Volatile.Write(ref _apBitActive, ok ? 1 : 0);
             if (ok)
             {
-                StartApBitHeartbeat();
+                RuntimeControlMaintenance.Start(Program.hw);
             }
             return ok;
         }
@@ -225,9 +198,6 @@ internal static class TongfangEcControl
         }
     }
 
-    private static Timer? _apBitHeartbeat;
-    private static int _apBitHeartbeatStarted;
-    private static int _apBitHeartbeatBusy;
     private static int _apBitActive;
 
     /// <summary>AP 位当前是否在位（最近一次读回结果，避免界面线程现读 EC）。</summary>
@@ -259,80 +229,23 @@ internal static class TongfangEcControl
             && MROToolkit.AppConfig.Get("hotkey_ap_notify", 1) == 0);
     }
 
-    /// <summary>
-    /// 维持 1857 bit0（AP 存在位）：固件在按键/状态变化时会把它清掉，
-    /// 只写一次不保证一直在位，掉位后按键又会回到固件自己按内置三档切。
-    /// </summary>
-    private static void StartApBitHeartbeat()
+    /// <summary>由统一低频调度维持 AP 存在位，已在位时只读。</summary>
+    internal static void MaintainEcHeartbeat()
     {
-        if (Interlocked.Exchange(ref _apBitHeartbeatStarted, 1) != 0)
+        if (!ShouldOwnApBit())
         {
+            Volatile.Write(ref _apBitActive, 0);
             return;
         }
-        ScheduleApBitCheck(TimeSpan.FromSeconds(2));
-    }
-
-    /// <summary>单次定时：回调结束才排下一次，驱动卡住时不会在队列里堆回调。</summary>
-    private static void ScheduleApBitCheck(TimeSpan delay)
-    {
-        Timer? timer = _apBitHeartbeat;
-        if (timer == null)
-        {
-            timer = new Timer(_ => MaintainApBit(), null, delay, Timeout.InfiniteTimeSpan);
-            _apBitHeartbeat = timer;
-            return;
-        }
-        try
-        {
-            timer.Change(delay, Timeout.InfiniteTimeSpan);
-        }
-        catch (ObjectDisposedException)
-        {
-        }
-    }
-
-    private static void MaintainApBit()
-    {
-        // 上一次还没结束就跳过这一拍，避免读驱动阻塞时叠加。
-        if (Interlocked.Exchange(ref _apBitHeartbeatBusy, 1) != 0)
-        {
-            ScheduleApBitCheck(TimeSpan.FromSeconds(2));
-            return;
-        }
-        try
-        {
-            if (!ShouldOwnApBit())
-            {
-                // 切到 GCU / 只读 / 用户关掉接管：停掉守护，后续重新接管时再拉起。
-                Interlocked.Exchange(ref _apBitHeartbeatStarted, 0);
-                Volatile.Write(ref _apBitActive, 0);
-                return;
-            }
-            if (!AcpiDriverEc.TryReadByte(1857, out byte ap))
-            {
-                return;
-            }
-            bool active = (ap & 0x01) != 0;
-            Volatile.Write(ref _apBitActive, active ? 1 : 0);
-            if (active)
-            {
-                return;
-            }
-            byte target = (byte)(ap | 0x01);
-            bool ok = AcpiDriverEc.TryWriteByte(1857, target)
-                && AcpiDriverEc.TryReadByte(1857, out byte back) && (back & 0x01) != 0;
-            Volatile.Write(ref _apBitActive, ok ? 1 : 0);
-            Logger.WriteErrorIfChanged("hotkey-ap-heartbeat",
-                "[hotkey] AP 位掉位 0x" + ap.ToString("X2") + " → 0x" + target.ToString("X2") + " · 重新接管=" + ok);
-        }
-        catch
-        {
-        }
-        finally
-        {
-            Interlocked.Exchange(ref _apBitHeartbeatBusy, 0);
-            ScheduleApBitCheck(TimeSpan.FromSeconds(2));
-        }
+        if (!AcpiDriverEc.TryReadByte(1857, out byte ap)) return;
+        bool active = (ap & 0x01) != 0;
+        Volatile.Write(ref _apBitActive, active ? 1 : 0);
+        if (active) return;
+        byte target = (byte)(ap | 0x01);
+        bool ok = AcpiDriverEc.TryWriteByte(1857, target)
+            && AcpiDriverEc.TryReadByte(1857, out byte back) && (back & 0x01) != 0;
+        Volatile.Write(ref _apBitActive, ok ? 1 : 0);
+        Logger.WriteErrorIfChanged("hotkey-ap-heartbeat", "[hotkey] AP 位恢复=" + ok);
     }
 
     /// <summary>GCU 服务进程是否仍在运行（EC 模式下它与本程序会抢同一批寄存器）。</summary>
@@ -442,15 +355,14 @@ internal static class TongfangEcControl
         {
             return false;
         }
-        if (TongfangEcLegacyPerformanceMode.InUse)
-        {
-            return TongfangEcLegacyPerformanceMode.TryRead(out visualMode);
-        }
-        // 无独立固件自定义槽位时，回读内置档不能改变软件自定义状态。
-        if (Program.hw is { } hw && IsSoftwareCustomActive(hw))
+        if (Program.hw?.SuspendBuiltInModeReads == true)
         {
             visualMode = 3;
             return true;
+        }
+        if (TongfangEcLegacyPerformanceMode.InUse)
+        {
+            return TongfangEcLegacyPerformanceMode.TryRead(out visualMode);
         }
         try
         {
@@ -471,7 +383,7 @@ internal static class TongfangEcControl
             // 只认本程序的软件记忆，不看 0x0706。
             bool customByMemory = PlSwitch("customByMemory");
             bool customLatch = !customByMemory && (custom & 0x3F) != 0;
-            bool selfCustom = System.Threading.Volatile.Read(ref _selfCustomMode) != 0;
+            bool selfCustom = Program.hw?.IsSoftwareCustomModeActive == true;
             // bit6（0x40）是强冷位，不是档位的一部分：开着强冷时 clamp 会变成 0xE0/0x50，
             // 直接取高半字节会把档位误判成狂暴，所以先把它剔掉再判档位。
             int clampMode = clamp & ~0x40;
@@ -522,20 +434,6 @@ internal static class TongfangEcControl
             if (!(customLatch && selfCustom) && !clampSaysSilent && modeSaysTurbo != clampSaysTurbo)
             {
                 Logger.WriteErrorIfChanged("ec-mode-conflict-" + mode + "-" + clamp, "[tongfang-ec] 档位判据冲突：mode=0x" + mode.ToString("X2") + " clamp=0x" + clamp.ToString("X2") + " ⇒ 以 clamp 为准（判为 " + visualMode + "）");
-            }
-            // 没有独立固件自定义槽位的机型按软件状态保持自定义。固件回读可能清掉自定义位，
-            // 不能因此让 UI 和统一状态回到内置档。
-            if (visualMode != 3 && System.Threading.Volatile.Read(ref _selfCustomMode) != 0)
-            {
-                if (customByMemory || SelfWroteRecently(60000)
-                    || (Program.hw?.CustomModeStateIsSoftwareHeld == true && Program.hw.IsSoftwareCustomModeActive))
-                {
-                    visualMode = 3;
-                }
-                else
-                {
-                    System.Threading.Volatile.Write(ref _selfCustomMode, 0);
-                }
             }
             // 声明了本映射的机型：工作档下「标准/节能」由节能开关位（0x07A5 bit2）区分 —— 位为 0 是标准（按平衡显示），
             // 位为 1 是节能（按静音显示）。位读不到时才退回软件记忆（OfficePreset）。
@@ -705,7 +603,6 @@ internal static class TongfangEcControl
     private static void NoteAppliedMode(int visualMode)
     {
         Interlocked.Exchange(ref _lastSelfWriteTicks, Environment.TickCount64);
-        Volatile.Write(ref _selfCustomMode, visualMode == 3 ? 1 : 0);
         Program.hw?.SetSoftwareCustomModeActive(visualMode == 3);
         if (Program.hw?.UsesNucPerformanceMode == true)
         {
@@ -724,7 +621,9 @@ internal static class TongfangEcControl
         }
         if (TongfangEcLegacyPerformanceMode.InUse)
         {
-            return TongfangEcLegacyPerformanceMode.TryApply(visualMode, out detail);
+            bool applied = TongfangEcLegacyPerformanceMode.TryApply(visualMode, out detail);
+            if (applied) EcFanFivePointMaintenance.Check();
+            return applied;
         }
         // 当前设备固件没有自定义档位：自定义只由软件记忆表达，不能落到 EC 档位字节上。
         // 自定义档的档位/功耗字节当前设备由软件记忆表达，不落到 EC 上；
@@ -757,7 +656,7 @@ internal static class TongfangEcControl
             // 「是否从自定义退出」只看软件记忆：门控字节会被固件周期性锁存回自定义槽，
             // 拿它当状态位会让每次内置档切换都被当成「退出自定义」，还会把切换误判成失败。
             bool flagReadable = AcpiDriverEc.TryReadByte(CustomModeFlagAddress, out byte flagBefore);
-            bool memoryWasCustom = System.Threading.Volatile.Read(ref _selfCustomMode) != 0;
+            bool memoryWasCustom = Program.hw?.IsSoftwareCustomModeActive == true;
             bool leavingCustom = visualMode != 3 && memoryWasCustom;
             if (visualMode != 3 && !memoryWasCustom && flagReadable && (flagBefore & 0x3F) != 0)
             {
@@ -964,7 +863,6 @@ internal static class TongfangEcControl
     /// <summary>离开自定义后的延迟复查：固件可能在模式写完之后又把自定义使能位锁回去。</summary>
     internal static void NoteBuiltInModeApplied()
     {
-        Volatile.Write(ref _selfCustomMode, 0);
         Program.hw?.SetSoftwareCustomModeActive(false);
         Interlocked.Exchange(ref _lastSelfWriteTicks, Environment.TickCount64);
         ScheduleCustomFlagRecheck();
@@ -999,7 +897,7 @@ internal static class TongfangEcControl
                     lock (ModeWriteGate)
                     {
                         if (scheduledVersion != _modeStateVersion || !Enabled
-                            || Program.hw?.IsGcuConnected == true || Volatile.Read(ref _selfCustomMode) != 0)
+                            || Program.hw?.IsGcuConnected == true || Program.hw?.IsSoftwareCustomModeActive == true)
                         {
                             return;
                         }

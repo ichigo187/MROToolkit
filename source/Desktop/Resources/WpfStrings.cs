@@ -688,7 +688,6 @@ public static class WpfStrings
     public static string OriginalStyleWindow_xaml_Text_46 => Get("OriginalStyleWindow_xaml_Text_46");
     public static string OriginalStyleWindow_xaml_Text_47 => Get("OriginalStyleWindow_xaml_Text_47");
     public static string OriginalStyleWindow_xaml_Text_48 => Get("OriginalStyleWindow_xaml_Text_48");
-    public static string OriginalStyleWindow_xaml_Text_49 => Get("OriginalStyleWindow_xaml_Text_49");
     public static string OriginalStyleWindow_xaml_Text_50 => Get("OriginalStyleWindow_xaml_Text_50");
     public static string OriginalStyleWindow_xaml_Content_3 => Get("OriginalStyleWindow_xaml_Content_3");
     public static string OriginalStyleWindow_xaml_Text_51 => Get("OriginalStyleWindow_xaml_Text_51");

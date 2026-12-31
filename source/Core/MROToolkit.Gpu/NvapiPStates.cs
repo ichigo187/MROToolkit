@@ -4,7 +4,7 @@ using System.Text;
 using System.Threading;
 
 namespace MROToolkit.Gpu;
-// 字段下发必然失败。NVAPI 的 <c>NvAPI_GPU_SetPstates20</c> 是驱动级接口，不依赖 GCU。</para>
+/// <summary>显卡 P0 偏移入口，原生调用仅在原生显卡子进程执行。</summary>
 internal static class NvapiPStates
 {
 	// （UI 范围）：宝龙达下 UI 取「驱动读到的范围」与这个区间的交集。
@@ -34,13 +34,7 @@ internal static class NvapiPStates
 	//   NvAPI_GPU_GetPstates20 0x6FF81213
 	//   NvAPI_GPU_SetPstates20 0x0F4DAE6B
 	//
-	//  （当前设备实测崩溃，别再改回去）：正常路径绝不调用 NvAPI_Unload。
-	//   LM 进程里 NvAPIWrapper（`NvidiaGpuControl`）也调 P-States20，它把 `nvapi_QueryInterface`
-	//   返回的函数指针缓存起来且从不 Initialize。只要本类 Unload 一次，wrapper 下一次
-	//   `GPUApi.EnumPhysicalGPUs` 就直接 0xC0000005（当前设备 `nvapi-p0-probe --interop` 已复现，
-	//   dump：crash at NvAPIWrapper.Native.GPUApi.EnumPhysicalGPUs）。
-	//   ⇒ 本类改成「进程内只 Initialize 一次（静态标志、失败可重试）+ 永不 Unload」；
-	//     进程退出由系统回收 NVAPI 状态。互操作实测 10/10 一致、无崩溃（同一探针的 --interop）。
+	// 原生显卡子进程内共享 NVAPI 会话，保持初始化状态直到进程退出，避免缓存函数失效。
 	private const uint FunctionIdInitialize = 0x0150E828u;
 
 	private const uint FunctionIdGetErrorMessage = 0x6C2D048Cu;
@@ -55,8 +49,19 @@ internal static class NvapiPStates
 
 	internal static object SyncRoot => Gate;
 
+    private static GpuWorkerResponse ExecuteRemote(GpuWorkerRequest request)
+    {
+        lock (Gate) return GpuWorkerServices.Native.Execute(request);
+    }
+
 	internal static bool TryOpenPhysicalGpu(out IntPtr gpu, out string error)
 	{
+        if (!GpuWorkerRuntime.IsNativeWorker)
+        {
+            gpu = IntPtr.Zero;
+            error = "原生显卡句柄仅供原生显卡子进程使用";
+            return false;
+        }
 		lock (Gate)
 		{
 			bool opened = TryOpen(out NvapiApi api, out gpu, out error);
@@ -66,11 +71,10 @@ internal static class NvapiPStates
 	}
 
 	//  进程内只 Initialize 一次：0=未初始化 / 1=已初始化。失败不置 1（下次调用可重试）。
-	//    配套纪律：绝不 Unload（原因见文件上方 FunctionId 注释里的崩溃实测）。
+	// 会话由原生显卡子进程生命周期管理。
 	private static int _initialized;
 
-	//  ThreadStatic：UI 线程（读范围）与后台应用线程（写偏移）可能同时调用 NVAPI；
-	//    用线程本地错误串，避免 A 线程刚失败、B 线程读到 A 的原因（只影响日志，不影响控制流）。
+	// 调用方线程分别保存请求错误，避免并发读取范围与应用偏移时混用失败原因。
 	[ThreadStatic]
 	private static string _lastError;
 
@@ -84,6 +88,14 @@ internal static class NvapiPStates
 	{
 		coreMhz = 0;
 		memMhz = 0;
+        if (!GpuWorkerRuntime.IsWorker)
+        {
+            var response = ExecuteRemote(new("p0-read"));
+            _lastError = response.Error;
+            coreMhz = response.Value;
+            memMhz = response.OtherValue;
+            return response.Success;
+        }
 		lock (Gate)
 		{
 			_lastError = string.Empty;
@@ -126,6 +138,17 @@ internal static class NvapiPStates
 		coreMaxMhz = 0;
 		memMinMhz = 0;
 		memMaxMhz = 0;
+        if (!GpuWorkerRuntime.IsWorker)
+        {
+            var response = ExecuteRemote(new("p0-range"));
+            _lastError = response.Error;
+            if (!response.Success || response.Values?.Length != 4) return false;
+            coreMinMhz = response.Values[0];
+            coreMaxMhz = response.Values[1];
+            memMinMhz = response.Values[2];
+            memMaxMhz = response.Values[3];
+            return true;
+        }
 		lock (Gate)
 		{
 			_lastError = string.Empty;
@@ -177,11 +200,19 @@ internal static class NvapiPStates
 	{
 		appliedCoreMhz = 0;
 		appliedMemMhz = 0;
-		if (coreMhz != 0 && NvapiVfCurve.IsCurveActive)
+		if (!GpuWorkerRuntime.IsWorker && coreMhz != 0 && NvapiVfCurve.IsCurveActive)
 		{
 			_lastError = "VF 曲线调节开启中，拒绝 P0 核心偏移";
 			return false;
 		}
+        if (!GpuWorkerRuntime.IsWorker)
+        {
+            var response = ExecuteRemote(new("p0-set") { Value = coreMhz, OtherValue = memMhz });
+            _lastError = response.Error;
+            appliedCoreMhz = response.Value;
+            appliedMemMhz = response.OtherValue;
+            return response.Success;
+        }
 		lock (Gate)
 		{
 			_lastError = string.Empty;
@@ -320,7 +351,7 @@ internal static class NvapiPStates
 
 	/// <summary>
 	/// 进程内只调一次 <c>NvAPI_Initialize</c>；成功后永久置位，永不 Unload
-	/// （与 NvAPIWrapper 共用同一份 nvapi64 状态，Unload 会让 wrapper 后续调用 0xC0000005，已复现）。
+	/// 原生显卡子进程内共用 NVAPI 状态，由系统在进程退出时回收。
 	/// <para>初始化失败时不置位，下一次调用可重试；错误通过 <paramref name="error" /> 如实返回。</para>
 	/// </summary>
 	private static bool EnsureInitialized(NvapiApi api, out string error)
@@ -519,6 +550,7 @@ internal static class NvapiPStates
 
 	internal static T GetDelegate<T>(uint functionId) where T : Delegate
 	{
+        if (!GpuWorkerRuntime.IsNativeWorker) throw new InvalidOperationException("NVAPI is restricted to the native GPU worker.");
 		IntPtr pointer = NvapiQueryInterface(functionId);
 		if (pointer == IntPtr.Zero)
 		{

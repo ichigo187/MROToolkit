@@ -13,6 +13,7 @@ namespace MROToolkit.Hardware;
 public class LhmMonitor : IDisposable
 {
 	private readonly Computer _computer;
+    private readonly bool _gpuTelemetryEnabled;
 
 	private readonly object _updateLock = new object();
 
@@ -33,7 +34,7 @@ public class LhmMonitor : IDisposable
 
 	private bool _reopenGaveUp;
 
-	/// <summary>(e)：NVIDIA 硬件的原生化更新单独降频（LHM 的 NVML/NVAPI 调用是本次崩溃点所在）。</summary>
+	/// <summary>NVIDIA 原生采样间隔，限制隔离进程内的驱动调用频率。</summary>
 	internal const int NvidiaUpdateIntervalMs = 2000;
 
 	/// <summary>(b) 连续失败到该阈值，调用方（HardwareControl）应重建监控对象。</summary>
@@ -49,7 +50,7 @@ public class LhmMonitor : IDisposable
 
 	private bool _updateHadFailure;
 
-	private readonly bool _nvidiaGpuSkipped;
+	private readonly bool _gpuSamplingIsRemote;
 
 	public float? CpuPower { get; private set; }
 
@@ -325,33 +326,17 @@ public class LhmMonitor : IDisposable
 		}
 	}
 
-	/// <summary>
-	///  （"接传感器"）：GPU 温度（摄氏度） —— 同样来自 LM 自带的 LHM。
-	/// <para> <b>生产上多半是 <c>null</c></b>：因为本类一旦检测到 NVIDIA 就
-	/// <c>IsGpuEnabled = false</c>（ 历史上的 NVML 原生崩溃修复 ）
-	/// ⇒ NVIDIA 机型拿不到；AMD/Intel 独显或无独显机型可以拿到。</para>
-	/// <para> 这正是"LHM 能读就用 LHM、读不到才用厂商接口/ NVML" 这条通用规则里的"读不到"情形
-	/// ⇒ 调用方（<c>HardwareControl.ApplySensorPriority</c>）会自动回退。</para>
-	/// </summary>
+	/// <summary>GPU 温度快照，由原生显卡子进程采集，读取失败时为空。</summary>
 	public float? GpuTemperature { get; private set; }
 
-	/// <summary>
-	///  （"接传感器"）：GPU 核心频率（MHz） —— 同样来自 LM 自带的 LHM。
-	/// <para> 依据：「 显卡 / cpu 频率温度 LHM 应该都能读」</para>
-	/// <para> 与 <see cref="GpuTemperature" /> 同一个限制：NVIDIA 机型下 LHM 的 GPU 那支被关
-	/// ⇒ 那些机型由加固过的 <c>NvmlHelper</c> 提供 （ 见 <c>HardwareControl.ApplySensorPriority</c> ）</para>
-	/// </summary>
+	/// <summary>原生显卡子进程提供的 GPU 核心频率（MHz）。</summary>
 	public float? GpuClockMhz { get; private set; }
 	internal float? AmdGpuMemoryClockMhz { get; private set; }
 
-	/// <summary>
-	///  （当前设备：GPU 占用率显示不对）：<b>GPU 核心负载（0–100 %）</b> ——
-	///  来自 LHM 的 <c>SensorType.Load</c>（ 只在 非 NVIDIA 机型才可能命中：
-	/// 本类检测到 NVIDIA 会把 LHM 的 GPU 那支整体关掉 —— 那些机型由 <c>NvmlHelper.GetGpuUtilization</c> 提供 ）。
-	/// <para> 每轮 <see cref="Update" /> 都会清空重读（ 不重蹈 CPU 温度"只写一次"的覆辙；
-	/// 取不到时保持 <c>null</c> ⇒ 界面显示「—」，不用 0% 冒充 ）。</para>
-	/// <para> 与"显存占用"不是一回事：这里只取 <c>Load</c> 里核心/3D 那一支（ 显存/视频/总线负载一律排除 ）。</para>
-	/// </summary>
+    /// <summary>
+    /// GPU 核心或 3D 负载（0–100%），由原生显卡子进程采集。
+    /// 每轮替换快照，缺失时为空，排除显存、视频与总线负载。
+    /// </summary>
 	public int? GpuLoadPercent { get; private set; }
 
 	/// <summary> 实际选中的 GPU 负载传感器名（ 诊断用 ）。</summary>
@@ -462,19 +447,16 @@ public class LhmMonitor : IDisposable
 
 	public LhmMonitor(bool temperatureOnly = false)
 	{
-		// （NVML 原生崩溃修复）：检测到 NVIDIA 独显时不启用 LHM 的 GPU 监控。
-		// 事故栈顶正是 LibreHardwareMonitor.Interop.NvidiaML.NvmlDeviceGetPowerUsage ← Gpu.NvidiaGpu.Update：
-		// LHM 内部把 NVML 设备句柄/导出地址长期缓存，NVML 上下文或 nvml.dll 映射失效后调用它会踩到未映射内存，
-		// 在 CoreCLR 的 P/Invoke 桩里触发 0xc0000005（出错模块 coreclr.dll），这类 AV 不可捕获、直接带走进程。
-		// GPU 功耗/显存改由加固后的 NvmlHelper 提供（每次现取句柄 + 模块存活守卫 + 失败降级），数据来源同样是 NVML，
-		// 功能不损失；AMD/Intel 机器不受影响（LHM 走 ADL/自有路径，根本不涉及 NVML）。
-		_nvidiaGpuSkipped = !temperatureOnly && (Program.hw?.DgpuEverPresent == true || DetectNvidiaPresentSafe());
-		_computer = new Computer
-		{
-			IsCpuEnabled = true,
-			IsGpuEnabled = !temperatureOnly && !_nvidiaGpuSkipped,
-			IsMemoryEnabled = !temperatureOnly
-		};
+        // 主进程采样 CPU/内存，GPU 枚举和采样在原生显卡子进程运行。
+        // 子进程保留 CPU 枚举以发现 Intel 核显，采样时仅更新 GPU。
+        _gpuTelemetryEnabled = !temperatureOnly;
+        _gpuSamplingIsRemote = !GpuWorkerRuntime.IsNativeWorker;
+        _computer = new Computer
+        {
+            IsCpuEnabled = true,
+            IsGpuEnabled = !temperatureOnly && GpuWorkerRuntime.IsNativeWorker,
+            IsMemoryEnabled = !temperatureOnly && !GpuWorkerRuntime.IsNativeWorker
+        };
 		try
 		{
 			_computer.Open();
@@ -488,32 +470,9 @@ public class LhmMonitor : IDisposable
 		// 就说明缓存的导出地址/句柄已失效，必须停用对应原生路径（见 IsNvidiaNativeStale）。
 		RememberNativeModule("nvml.dll");
 		RememberNativeModule("nvapi64.dll");
-		if (_nvidiaGpuSkipped)
+		if (_gpuSamplingIsRemote)
 		{
-			Logger.WriteLine("LHM: 检测到 NVIDIA 独显，未启用 LHM 的 GPU 监控（避开 LHM/NVML 缓存句柄的原生崩溃路径），GPU 功耗/显存改用加固后的 NvmlHelper");
-		}
-	}
-
-	/// <summary>
-	/// 只读即插即用设备状态判断 NVIDIA 独显是否在线。
-	/// 探测不可用时保守跳过 LHM GPU 监控，避免进入无法确认状态的 NVIDIA 路径。
-	/// </summary>
-	internal static bool DetectNvidiaPresentSafe()
-	{
-		try
-		{
-			DgpuPresence presence = GpuRouteProbe.ReadPresence();
-			if (presence == DgpuPresence.Unknown)
-			{
-				Logger.WriteLineThrottled("lhm-nvidia-detect", "NVIDIA 设备状态不可确认，保守跳过 LHM GPU 监控", 60000);
-				return true;
-			}
-			return presence is DgpuPresence.Present or DgpuPresence.Disabled;
-		}
-		catch (Exception ex)
-		{
-			Logger.WriteLineThrottled("lhm-nvidia-detect", "NVIDIA 设备状态探测异常，保守跳过 LHM GPU 监控：" + ex.Message, 60000);
-			return true;
+			Logger.WriteLine("LHM: CPU/内存在当前进程采样，GPU 采样通过独立原生显卡进程获取");
 		}
 	}
 
@@ -589,6 +548,8 @@ public class LhmMonitor : IDisposable
 				List<(string Name, float Value)> gpuTemps = new List<(string, float)>();
 				foreach (IHardware item in _computer.Hardware)
 				{
+                    if (GpuWorkerRuntime.IsNativeWorker && !IsGpuHardwareType(item.HardwareType)) continue;
+                    if (!GpuWorkerRuntime.IsNativeWorker && IsGpuHardwareType(item.HardwareType)) continue;
 					flag |= item.HardwareType == HardwareType.GpuNvidia;
 					flag2 |= item.HardwareType == HardwareType.GpuAmd;
 					if (IsGpuHardwareType(item.HardwareType))
@@ -599,6 +560,7 @@ public class LhmMonitor : IDisposable
 					{
 						cpuHardwareCount++;
 					}
+					bool updateHardware = true;
 					if (item.HardwareType == HardwareType.GpuNvidia)
 					{
 						// (b) NVIDIA 原生路径守卫：nvml.dll/nvapi64.dll 被卸载或换址后，LHM 缓存的句柄/函数地址已失效，
@@ -609,13 +571,11 @@ public class LhmMonitor : IDisposable
 							continue;
 						}
 						// (e) 降频：NVIDIA 原生化更新单独限频，降低触发面（其余硬件仍 1s）。
-						if (tickCount - Interlocked.Read(in _lastNvidiaUpdateTicks) < NvidiaUpdateIntervalMs)
-						{
-							continue;
-						}
-						Interlocked.Exchange(ref _lastNvidiaUpdateTicks, tickCount);
+						updateHardware = tickCount - Interlocked.Read(in _lastNvidiaUpdateTicks) >= NvidiaUpdateIntervalMs;
+						if (updateHardware) Interlocked.Exchange(ref _lastNvidiaUpdateTicks, tickCount);
 					}
-					if (!TryUpdateHardware(item))
+					// 限频期间继续读取 LHM 已缓存的传感器值，避免把有效快照替换为空值。
+					if (updateHardware && !TryUpdateHardware(item))
 					{
 						continue;
 					}
@@ -746,8 +706,8 @@ public class LhmMonitor : IDisposable
 					}
 					if (!string.IsNullOrEmpty(gcuDetail) && Logger.TryMarkChanged("gpu-power-gcu-style", gcuDetail + " · " + gcuTempDetail))
 					{
-						Logger.WriteError(gcuDetail);
-						Logger.WriteError(gcuTempDetail);
+						Logger.WriteTelemetry("gpu-power-gcu-detail", gcuDetail);
+						Logger.WriteTelemetry("gpu-temp-gcu-detail", gcuTempDetail);
 					}
 				}
 				float? amdIgpuPower = null;
@@ -769,10 +729,25 @@ public class LhmMonitor : IDisposable
 					LogGpuPowerTick(gpuPowerSensors, gpuTemps, amdIgpuSource, GpuPower, gpuLoad, GpuTemperature);
 					if (!_dumpedSensors)
 					{
-						Logger.WriteError("[gpu-power] LHM 启用检查：IsGpuEnabled=" + _computer.IsGpuEnabled + " · nvidiaSkipped=" + _nvidiaGpuSkipped
+						Logger.WriteError("[gpu-power] LHM 启用检查：IsGpuEnabled=" + _computer.IsGpuEnabled + " · remoteGpu=" + _gpuSamplingIsRemote
 							+ " · GPU 硬件数=" + _computer.Hardware.Count((IHardware h) => IsGpuHardwareType(h.HardwareType)));
 					}
 				}
+                if (!GpuWorkerRuntime.IsWorker && _gpuTelemetryEnabled)
+                {
+                    LhmGpuSnapshot gpu = IsolatedGpuTelemetry.Read();
+                    GpuPower = gpu?.Power;
+                    GpuTemperature = gpu?.Temperature;
+                    GpuClockMhz = gpu?.Clock;
+                    AmdGpuMemoryClockMhz = gpu?.MemoryClock;
+                    GpuLoadPercent = gpu?.Load;
+                    GpuLoadSensorName = gpu?.LoadName;
+                    GpuHardwareSeen = gpu?.HardwareSeen == true;
+                    GpuMemoryTotalMb = gpu?.MemoryTotal ?? 0;
+                    GpuMemoryUsedMb = gpu?.MemoryUsed ?? 0;
+                    GpuSharedMemoryTotalMb = gpu?.SharedTotal ?? 0;
+                    GpuSharedMemoryUsedMb = gpu?.SharedUsed ?? 0;
+                }
 				if (!_updateHadFailure && Interlocked.Exchange(ref _consecutiveFailures, 0) != 0)
 				{
 					Logger.WriteLine("LHM 传感器更新已恢复（连续失败计数清零）");
@@ -785,7 +760,7 @@ public class LhmMonitor : IDisposable
 				try
 				{
 					IEnumerable<string> contents = _computer.Hardware.SelectMany((IHardware h) => h.Sensors.Select((ISensor s) => $"{h.HardwareType}/{s.SensorType}/{s.Name}")).Distinct();
-					File.WriteAllLines(Path.Combine(SettingsBackup.RoamingDirectory, "lhm_sensors.txt"), contents);
+					File.WriteAllLines(Path.Combine(SettingsBackup.RoamingDirectory, GpuWorkerRuntime.IsNativeWorker ? "lhm_gpu_sensors.txt" : "lhm_sensors.txt"), contents);
 				}
 				catch (Exception ex)
 				{
@@ -902,7 +877,7 @@ public class LhmMonitor : IDisposable
 		}
 		return true;
 	}
-	// <para> 只读；只影响 AMD 核显，NVIDIA 机型仍走 NVML/原路径 </para>
+	// 仅从 AMD 核显传感器选择功耗，NVIDIA 功耗由独立采样路径处理。
 	private bool ContainsAmdGpuHardware()
 	{
 		foreach (IHardware hardware in _computer.Hardware)
@@ -1123,7 +1098,7 @@ public class LhmMonitor : IDisposable
 		return true;
 	}
 
-	/// <summary> 诊断（去重、默认可见）：把 LHM 上所有 GPU 功耗/温度传感器名+值打印一次 </summary>
+	/// <summary>限频记录 LHM GPU 功耗与温度传感器明细。</summary>
 	private static void LogGpuPowerDiagnostics(List<(HardwareType Type, string Hardware, string Name, float Value)> sensors,
 		List<(string Name, float Value)> temps, bool nvidiaPresent, bool amdPresent, string selectedSource, float? selectedValue)
 	{
@@ -1145,7 +1120,7 @@ public class LhmMonitor : IDisposable
 		string keys = hardwareType + hardwareName + detail;
 		if (Logger.TryMarkChanged("gpu-power-lhm-sensors", keys))
 		{
-			Logger.WriteError("[gpu-power] LHM GPU 硬件：type=" + hardwareType + " · name=" + hardwareName + " · 传感器：" + detail.TrimStart(' ', '·'));
+			Logger.WriteTelemetry("gpu-power-lhm-sensors", "[gpu-power] LHM GPU 硬件：type=" + hardwareType + " · name=" + hardwareName + " · 传感器：" + detail.TrimStart(' ', '·'));
 		}
 		if (!string.IsNullOrEmpty(selectedSource))
 		{
@@ -1153,7 +1128,7 @@ public class LhmMonitor : IDisposable
 				+ "W（变化次数=" + _gpuPowerChangeCount + "）";
 			if (Logger.TryMarkChanged("gpu-power-lhm-selected-" + selectedSource, selected))
 			{
-				Logger.WriteError(selected);
+				Logger.WriteTelemetry("gpu-power-lhm-selected", selected);
 			}
 		}
 	}
@@ -1196,12 +1171,12 @@ public class LhmMonitor : IDisposable
 		return _gpuPowerFrozen ? ((float?)null) : value;
 	}
 
-	/// <summary> 逐 tick 日志（10s 节流）：load/temp/全部功耗传感器/选源/变化状态 </summary>
+	/// <summary> 采样日志（30s 节流）：load/temp/全部功耗传感器/选源/变化状态 </summary>
 	private static void LogGpuPowerTick(List<(HardwareType Type, string Hardware, string Name, float Value)> sensors,
 		List<(string Name, float Value)> temps, string selectedSource, float? selectedValue, int? gpuLoad, float? gpuTemp)
 	{
 		long now = Environment.TickCount64;
-		if (now - _lastGpuPowerLogTick < 10000)
+		if (now - _lastGpuPowerLogTick < Logger.TelemetryLogIntervalMs)
 		{
 			return;
 		}
@@ -1221,7 +1196,7 @@ public class LhmMonitor : IDisposable
 		{
 			_lastGpuPowerLoggedValue = selectedValue.Value;
 		}
-		Logger.WriteError("[gpu-power] tick：load=" + (gpuLoad.HasValue ? gpuLoad.Value.ToString() + "%" : "—")
+		Logger.WriteInfo("[gpu-power] tick：load=" + (gpuLoad.HasValue ? gpuLoad.Value.ToString() + "%" : "—")
 			+ " · temp=" + (gpuTemp.HasValue ? gpuTemp.Value.ToString("F1") + "℃" : "—")
 			+ " · 传感器：" + detail.TrimEnd(' ', '/')
 			+ " · 选源=" + (string.IsNullOrEmpty(selectedSource) ? "未选中" : selectedSource)
@@ -1252,7 +1227,7 @@ public class LhmMonitor : IDisposable
 		{
 			return false;
 		}
-		// 上限/容量类已在上面排除；不改变 NVIDIA 路径（NVML 仍优先）
+		// 上限和容量类传感器已排除，此处仅选择 AMD 核显功耗。
 		if (text.Contains("GPU", StringComparison.OrdinalIgnoreCase) && text.Contains("Power", StringComparison.OrdinalIgnoreCase))
 		{
 			return true;

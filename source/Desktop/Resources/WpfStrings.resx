@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
   <resheader name="resmimetype">
     <value>text/microsoft-resx</value>
@@ -1523,9 +1523,6 @@
   </data>
   <data name="OriginalStyleWindow_xaml_Text_48" xml:space="preserve">
     <value>GCU status check failed: </value>
-  </data>
-  <data name="OriginalStyleWindow_xaml_Text_49" xml:space="preserve">
-    <value>Failed to show first-run guide: </value>
   </data>
   <data name="OriginalStyleWindow_xaml_Text_50" xml:space="preserve">
     <value>Creating MechrevoHw and connecting (up to 15 seconds)…</value>
@@ -3131,10 +3128,10 @@ Continue?</value>
     <value>Mica strength: 100 = maximum Mica, 0 = fully opaque</value>
   </data>
   <data name="SettingsMiniBackground" xml:space="preserve">
-    <value>Mini-window background</value>
+    <value>迷你窗</value>
   </data>
   <data name="SettingsWideBackground" xml:space="preserve">
-    <value>Wide-window background</value>
+    <value>宽屏</value>
   </data>
   <data name="SettingsWideBackgroundBlur" xml:space="preserve">
     <value>Wide-window background blur</value>

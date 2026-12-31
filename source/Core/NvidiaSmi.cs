@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using MROToolkit.Helpers;
@@ -39,28 +39,8 @@ public static class NvidiaSmi
 		return list;
 	}
 
-	private static string RunNvidiaSmiCommand(string arguments = "-i 0 -q")
-	{
-		ProcessStartInfo startInfo = new ProcessStartInfo
-		{
-			FileName = "nvidia-smi",
-			Arguments = arguments,
-			RedirectStandardOutput = true,
-			UseShellExecute = false,
-			CreateNoWindow = true
-		};
-		try
-		{
-			using Process process = new Process
-			{
-				StartInfo = startInfo
-			};
-			process.Start();
-			return ProcessHelper.TryCollectOutput(process, 5_000, out string result, out _) ? result : string.Empty;
-		}
-		catch (Exception)
-		{
-		}
-		return "";
-	}
+	private static string RunNvidiaSmiCommand(string arguments)
+    {
+        return NvmlHelper.RunSmi("nvidia-smi.exe", arguments, 3000, out string output) ? output : "";
+    }
 }

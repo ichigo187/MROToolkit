@@ -50,6 +50,12 @@ internal static class XingyaoPerformanceMode
 
     internal static bool TryReadVisualMode(out int visualMode, out string detail)
     {
+        if (Program.hw?.SuspendBuiltInModeReads == true)
+        {
+            visualMode = 3;
+            detail = "自定义档已激活";
+            return true;
+        }
         visualMode = -1;
         detail = "";
         try

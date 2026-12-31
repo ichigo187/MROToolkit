@@ -24,7 +24,7 @@ namespace MROToolkit.Hardware
 			FanCurveBackendKind kind, MechrevoHw? hw)
 		{
 			bool connected = hw?.IsGcuConnected == true;
-			return (kind == FanCurveBackendKind.Gcu && connected, hw?.FanRespective == true,
+			return (FanIndependentOutput.Available(hw), FanIndependentOutput.Enabled(hw),
 				connected, hw?.SupportsFanRespective == true);
 		}
 

@@ -69,13 +69,22 @@ internal static class AcpiDriverEc
     }
 
     internal static bool TryReadSmartApcTable(out byte[] table)
+        => TryReadSmartApcTable(out table, out _, out _);
+
+    internal static bool TryReadSmartApcTable(out byte[] table, out int bytesRead, out string detail)
     {
         const byte readCommand = 0xBB;
         table = new byte[12];
+        bytesRead = 0;
+        detail = "";
         lock (Gate)
         {
             using SafeFileHandle handle = CreateFileW(DevicePath, GenericRead | GenericWrite, FileShareReadWrite, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
-            if (handle.IsInvalid) return false;
+            if (handle.IsInvalid)
+            {
+                detail = "无法打开 ACPIDriver，Win32=" + Marshal.GetLastWin32Error();
+                return false;
+            }
 
             byte[] input = { readCommand, 0 };
             byte[] output = new byte[4];
@@ -83,12 +92,15 @@ internal static class AcpiDriverEc
             {
                 input[1] = index;
                 Array.Fill(output, byte.MaxValue);
-                if (!DeviceIoControl(handle, IoctlSmartApcTable, input, 2, output, 4, out uint returned, IntPtr.Zero)
-                    || returned < 1)
+                bool ok = DeviceIoControl(handle, IoctlSmartApcTable, input, 2, output, 4, out uint returned, IntPtr.Zero);
+                int error = ok ? 0 : Marshal.GetLastWin32Error();
+                if (!ok || returned < 1)
                 {
+                    detail = $"索引 {index} 读取失败，返回字节数={returned}，Win32={error}";
                     return false;
                 }
                 table[index] = output[0];
+                bytesRead++;
                 if (index + 1 < table.Length) System.Threading.Thread.Sleep(10);
             }
             return true;

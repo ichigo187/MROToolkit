@@ -12,6 +12,45 @@ namespace MROToolkit.Tests;
 public class CorePolicyTests
 {
     [Theory]
+    [InlineData(6000, 5800)]
+    [InlineData(4900, 4655)]
+    public void FullSpeedConfirmationUsesEachGenerationTarget(int targetRpm, int threshold)
+    {
+        var response = new BaolongdaFanBoostResponse(targetRpm, targetRpm, targetRpm,
+            takeoverVerified: false, requireFullSpeed: true);
+        Assert.False(response.Observe(true, threshold - 1, threshold));
+        Assert.False(response.Observe(true, threshold, threshold));
+        Assert.True(response.Observe(true, threshold, threshold));
+    }
+
+    [Fact]
+    public void ThirtySeriesAlreadyAt4900ConfirmsWithoutAdditionalRise()
+    {
+        var response = new BaolongdaFanBoostResponse(4900, 4900, 4900, takeoverVerified: false);
+        Assert.False(response.Observe(true, 4900, 4900));
+        Assert.True(response.Observe(true, 4900, 4900));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AlreadyNearFullSpeedDoesNotRequireAdditionalRise(bool requireFullSpeed)
+    {
+        var response = new BaolongdaFanBoostResponse(6000, 5811, 5811,
+            takeoverVerified: false, requireFullSpeed: requireFullSpeed);
+        Assert.False(response.Observe(true, 5827, 5811));
+        Assert.True(response.Observe(true, 5827, 5843));
+    }
+
+    [Fact]
+    public void OneNearFullSpeedFanDoesNotConfirmUnchangedSlowFan()
+    {
+        var response = new BaolongdaFanBoostResponse(6000, 5811, 4300, takeoverVerified: false);
+        Assert.False(response.Observe(true, 5827, 4300));
+        Assert.False(response.Observe(true, 5843, 4300));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void FullSpeedRequiresTwoConsecutiveNearTargetSamplesOnBothFans(bool verified)
@@ -23,7 +62,9 @@ public class CorePolicyTests
         Assert.False(response.Observe(true, 5800, 5800));
         Assert.False(response.Observe(false, 5800, 5800));
         Assert.False(response.Observe(true, 5780, 5800));
-        Assert.True(response.Observe(true, 5800, 5790));
+        Assert.False(response.Observe(true, 5800, 5790));
+        Assert.False(response.Observe(true, 5800, 5811));
+        Assert.True(response.Observe(true, 5811, 5800));
     }
 
     [Fact]

@@ -1,4 +1,4 @@
-using System.CodeDom.Compiler;
+﻿using System.CodeDom.Compiler;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
@@ -197,8 +197,6 @@ internal class Strings
 
 	internal static string OneZone => ResourceManager.GetString("OneZone", resourceCulture);
 
-
-
 	internal static string Other => ResourceManager.GetString("Other", resourceCulture);
 
 	internal static string Overdrive => ResourceManager.GetString("Overdrive", resourceCulture);
@@ -297,7 +295,6 @@ internal class Strings
 
 	internal static string NotConnected => ResourceManager.GetString("NotConnected", resourceCulture);
 
-
 	internal static string AdminRequired => ResourceManager.GetString("AdminRequired", resourceCulture);
 
 	internal static string AlreadyDonated => ResourceManager.GetString("AlreadyDonated", resourceCulture);
@@ -308,7 +305,6 @@ internal class Strings
 
 	internal static string AutoOffOnBattery => ResourceManager.GetString("AutoOffOnBattery", resourceCulture);
 	internal static string LightingAutoOffTime => ResourceManager.GetString("LightingAutoOffTime", resourceCulture);
-
 
 	internal static string BalancedMode => ResourceManager.GetString("BalancedMode", resourceCulture);
 
@@ -635,40 +631,6 @@ internal class Strings
 
 	internal static string FanTablePrefix => ResourceManager.GetString("FanTablePrefix", resourceCulture);
 
-	internal static string FirstRun => ResourceManager.GetString("FirstRun", resourceCulture);
-
-	internal static string FirstRunIntro => ResourceManager.GetString("FirstRunIntro", resourceCulture);
-
-	internal static string FirstRunStep1Body => ResourceManager.GetString("FirstRunStep1Body", resourceCulture);
-
-	internal static string FirstRunStep1Title => ResourceManager.GetString("FirstRunStep1Title", resourceCulture);
-
-	internal static string FirstRunStep2Body => ResourceManager.GetString("FirstRunStep2Body", resourceCulture);
-
-	internal static string FirstRunStep2Title => ResourceManager.GetString("FirstRunStep2Title", resourceCulture);
-
-	internal static string FirstRunStep3Body => ResourceManager.GetString("FirstRunStep3Body", resourceCulture);
-
-	internal static string FirstRunStep3Title => ResourceManager.GetString("FirstRunStep3Title", resourceCulture);
-
-	internal static string FirstRunStep4Body => ResourceManager.GetString("FirstRunStep4Body", resourceCulture);
-
-	internal static string FirstRunStep4BodyShort => ResourceManager.GetString("FirstRunStep4BodyShort", resourceCulture);
-
-	internal static string FirstRunStep4No => ResourceManager.GetString("FirstRunStep4No", resourceCulture);
-
-	internal static string FirstRunStep4Title => ResourceManager.GetString("FirstRunStep4Title", resourceCulture);
-
-	internal static string FirstRunStep4Unknown => ResourceManager.GetString("FirstRunStep4Unknown", resourceCulture);
-
-	internal static string FirstRunStep4Yes => ResourceManager.GetString("FirstRunStep4Yes", resourceCulture);
-
-	internal static string FirstRunStep5Body => ResourceManager.GetString("FirstRunStep5Body", resourceCulture);
-
-	internal static string FirstRunStep5Title => ResourceManager.GetString("FirstRunStep5Title", resourceCulture);
-
-	internal static string FirstRunWelcome => ResourceManager.GetString("FirstRunWelcome", resourceCulture);
-
 	internal static string FlowFault => ResourceManager.GetString("FlowFault", resourceCulture);
 
 	internal static string FollowSystem => ResourceManager.GetString("FollowSystem", resourceCulture);
@@ -708,8 +670,6 @@ internal class Strings
 	internal static string GcuUnknownTooltip => ResourceManager.GetString("GcuUnknownTooltip", resourceCulture);
 
 	internal static string GearShiftDelay => ResourceManager.GetString("GearShiftDelay", resourceCulture);
-
-	internal static string GoToSystemPage => ResourceManager.GetString("GoToSystemPage", resourceCulture);
 
 	internal static string GpuCannotResolveSid => ResourceManager.GetString("GpuCannotResolveSid", resourceCulture);
 
@@ -778,10 +738,6 @@ internal class Strings
 	internal static string IgpuModeTooltip => ResourceManager.GetString("IgpuModeTooltip", resourceCulture);
 
 	internal static string IgpuOnNextRestart => ResourceManager.GetString("IgpuOnNextRestart", resourceCulture);
-
-	internal static string IgpuOnlyGuideIntro => ResourceManager.GetString("IgpuOnlyGuideIntro", resourceCulture);
-
-	internal static string IgpuOnlyGuideTitle => ResourceManager.GetString("IgpuOnlyGuideTitle", resourceCulture);
 
 	internal static string IgpuOnlyForceSecondConfirm => ResourceManager.GetString("IgpuOnlyForceSecondConfirm", resourceCulture);
 
@@ -856,8 +812,6 @@ internal class Strings
 	internal static string KillPidReusedStartTime => ResourceManager.GetString("KillPidReusedStartTime", resourceCulture);
 
 	internal static string KillTargetProtected => ResourceManager.GetString("KillTargetProtected", resourceCulture);
-
-	internal static string Later => ResourceManager.GetString("Later", resourceCulture);
 
 	internal static string Layout => ResourceManager.GetString("Layout", resourceCulture);
 
@@ -1257,7 +1211,6 @@ internal class Strings
 
 	internal static string DeepSleepResult(bool enabled) => ResourceManager.GetString(enabled ? "DeepSleepOn" : "DeepSleepOff", resourceCulture);
 
-
 	internal static string AccessibleColorCalibration => ResourceManager.GetString("AccessibleColorCalibration", resourceCulture);
 
 	internal static string IdleOff10Min => ResourceManager.GetString("IdleOff10Min", resourceCulture);
@@ -1313,8 +1266,6 @@ internal class Strings
 	internal static string ThemeImageScrim => ResourceManager.GetString("ThemeImageScrim", resourceCulture);
 
 	internal static string ThemeContentTransparent => ResourceManager.GetString("ThemeContentTransparent", resourceCulture);
-
-
 
 	internal static string QuickAcRecovery => ResourceManager.GetString("QuickAcRecovery", resourceCulture);
 
@@ -1427,7 +1378,6 @@ internal class Strings
 	internal static string QuickUsb => ResourceManager.GetString("QuickUsb", resourceCulture);
 
 	internal static string QuickWinkey => ResourceManager.GetString("QuickWinkey", resourceCulture);
-
 
 	internal static string UpdateAlreadyLatest => ResourceManager.GetString("UpdateAlreadyLatest", resourceCulture);
 

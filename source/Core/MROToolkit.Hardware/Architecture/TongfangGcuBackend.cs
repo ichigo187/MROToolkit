@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 
 namespace MROToolkit.Hardware.Architecture;
 
@@ -236,13 +236,13 @@ internal sealed class TongfangGcuBackend : IBackendModule
 
         // 显卡模式三项：能力位上报了就按上报判，没上报保持 Unknown（ 不写 Unsupported）。
         FeatureDeclaration gpuMode = probe.GpuModeCapability
-            ? new FeatureDeclaration(FeatureAvailability.Supported, BackendChannel.Gcu, "能力位上报显卡模式", new[] { "registry:Capabilities.DgpuDirect" })
+            ? new FeatureDeclaration(FeatureAvailability.Supported, BackendChannel.Gcu, probe.FirmwareDisplayRoute ? "固件显示路由证明支持显卡模式" : "能力位上报显卡模式", new[] { probe.FirmwareDisplayRoute ? "firmware:OemDisplayMode" : "registry:Capabilities.DgpuDirect" })
             : new FeatureDeclaration(FeatureAvailability.Unknown, BackendChannel.None, "能力位未上报显卡模式", new string[0]);
         FeatureDeclaration gpuHotSwap = probe.GpuHotSwapCapability
             ? new FeatureDeclaration(FeatureAvailability.Supported, BackendChannel.Gcu, "能力位上报免重启热切换", new[] { "registry:Capabilities.GpuHotSwap" })
             : new FeatureDeclaration(FeatureAvailability.Unknown, BackendChannel.None, "能力位未上报免重启热切换", new string[0]);
         FeatureDeclaration igpuOnly = probe.IgpuOnlyCapability
-            ? new FeatureDeclaration(FeatureAvailability.Supported, BackendChannel.Gcu, "能力位上报仅集显输出", new[] { "registry:Capabilities.IgpuOnly" })
+            ? new FeatureDeclaration(FeatureAvailability.Supported, BackendChannel.Gcu, probe.FirmwareDisplayRoute ? "固件显示路由证明支持仅集显输出" : "能力位上报仅集显输出", new[] { probe.FirmwareDisplayRoute ? "firmware:OemDisplayMode" : "registry:Capabilities.IgpuOnly" })
             : new FeatureDeclaration(FeatureAvailability.Unknown, BackendChannel.None, "能力位未上报仅集显输出", new string[0]);
 
         // 性能档三项：能力位上报了就按上报判，没上报保持 Unknown（ 不写 Unsupported）。

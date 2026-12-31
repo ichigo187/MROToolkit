@@ -1,33 +1,33 @@
-; Created by "innounp" version 2.67.11
+﻿; Created by "innounp" version 2.67.11
 ; Setup file: pkg-20260919-195709-a076c697.exe
 ; Inno Setup Version: 6.7.0 (Unicode)
 
 [Setup]
 AppName=MROToolkit
-AppVerName=MROToolkit 0.1.1alpha15
+AppVerName=MROToolkit 0.1.1alpha16
 AppId={{8F4E2C71-9B3A-4D6E-A1C2-7E5B9D0F3A64}
-AppVersion=0.1.1alpha15
+AppVersion=0.1.1alpha16
 AppPublisher=MROToolkit contributors
 AppCopyright=Copyright (C) 2026 L-Mechrevo contributors. GPL-3.0-only.
 LicenseFile=..\source\LICENSES\GPL-3.0.txt
 DefaultDirName={autopf}\MROToolkit
 DefaultGroupName=MROToolkit
 #ifdef NOGCU
-OutputBaseFilename=MRT-0.1.1alpha15-setup
+OutputBaseFilename=MRT-0.1.1alpha16-setup
 #else
 #ifdef NOGCU_PAYLOAD
-OutputBaseFilename=MRT-0.1.1alpha15-nopayload-setup
+OutputBaseFilename=MRT-0.1.1alpha16-nopayload-setup
 #else
-OutputBaseFilename=MRT-0.1.1alpha15-full-setup
+OutputBaseFilename=MRT-0.1.1alpha16-full-setup
 #endif
 #endif
 OutputDir=..\dist\update
 UninstallDisplayIcon={app}\MROToolkit.exe
 SetupIconFile=files\favicon.ico
-VersionInfoVersion=0.1.1.19
-VersionInfoProductVersion=0.1.1.19
-VersionInfoProductTextVersion=0.1.1alpha15
-UninstallDisplayName=MROToolkit 0.1.1alpha15
+VersionInfoVersion=0.1.1.20
+VersionInfoProductVersion=0.1.1.20
+VersionInfoProductTextVersion=0.1.1alpha16
+UninstallDisplayName=MROToolkit 0.1.1alpha16
 Compression=lzma2
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -49,7 +49,12 @@ Source: "files\MROToolkit.deps.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "files\MROToolkit.dll"; DestDir: "{app}"; Flags: ignoreversion 
 Source: "files\MROToolkit.dll.config"; DestDir: "{app}"; Flags: ignoreversion
 Source: "files\MROToolkit.Core.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "files\MROToolkit.GpuWorker.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "files\MROToolkit.GpuWorker.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "files\MROToolkit.GpuWorker.deps.json"; DestDir: "{app}"; Flags: ignoreversion
+Source: "files\MROToolkit.GpuWorker.runtimeconfig.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "files\MROToolkit.Contracts.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "files\TopLapRGB\*"; DestDir: "{app}\TopLapRGB"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "files\MROToolkit.exe"; DestDir: "{app}"; Flags: ignoreversion 
 ; 安装完成后直接启动 MROToolkit.exe。缺少 .NET 10 桌面运行时由安装阶段自动下载并静默安装，
 ; 失败时显示选择框。若运行时最终仍缺失，apphost 会显示运行时缺失提示。
@@ -100,6 +105,7 @@ Source: "..\source\LICENSES\README.md"; DestDir: "{app}\LICENSES"; Flags: ignore
 Source: "..\source\LICENSES\MIT-JiaolongControl.txt"; DestDir: "{app}\LICENSES"; Flags: ignoreversion
 Source: "..\source\LICENSES\MIT-ec-config.txt"; DestDir: "{app}\LICENSES"; Flags: ignoreversion
 Source: "..\source\LICENSES\APACHE-2.0.txt"; DestDir: "{app}\LICENSES"; Flags: ignoreversion
+Source: "..\source\LICENSES\ISC-Lucide.txt"; DestDir: "{app}\LICENSES"; Flags: ignoreversion
 ; (repack9)：随包的两份文档都指向它（根 LICENSE 的横幅与
 ; LICENSES\README.md 的 "..\THIRD-PARTY-NOTICES.md"）——不纳入则目标机上这两处引用悬空；
 ; 它也是包内内嵌模块 IntelMSR.bin 的权威清单（§1.2 B4）。ATTRIBUTION-PATCH-PLAN.md 属内部文档，不纳入。

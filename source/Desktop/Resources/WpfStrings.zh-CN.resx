@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
   <resheader name="resmimetype">
     <value>text/microsoft-resx</value>
@@ -1523,9 +1523,6 @@
   </data>
   <data name="OriginalStyleWindow_xaml_Text_48" xml:space="preserve">
     <value>GCU 状态检查失败：</value>
-  </data>
-  <data name="OriginalStyleWindow_xaml_Text_49" xml:space="preserve">
-    <value>首次引导显示失败：</value>
   </data>
   <data name="OriginalStyleWindow_xaml_Text_50" xml:space="preserve">
     <value>正在创建 MechrevoHw 并 ConnectAsync（最长 15 秒）…</value>
@@ -3131,10 +3128,10 @@ GCU：{0} · 宝龙达：{1} · 无界：{2}</value>
     <value>云母强度：100 = 云母最强，0 = 完全不透明</value>
   </data>
   <data name="SettingsMiniBackground" xml:space="preserve">
-    <value>迷你窗背景</value>
+    <value>迷你窗</value>
   </data>
   <data name="SettingsWideBackground" xml:space="preserve">
-    <value>宽屏背景</value>
+    <value>宽屏</value>
   </data>
   <data name="SettingsWideBackgroundBlur" xml:space="preserve">
     <value>宽屏背景模糊</value>

@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Windows;
@@ -141,11 +141,12 @@ public partial class MainWindow : Window
     private HidKeyboardWindow? _inlineHidKeyboardEditor;
     private string? _activeLightingTopic;
     private readonly Dictionary<string, Border> _lightingCardsByTopic = new();
-    private readonly List<ToggleButton> _lightingTypeButtons = new();
+    private readonly List<NativeLightingChannel> _nativeLightingChannels = new();
 
     internal MainWindow(OriginalStyleWindow? owner = null, BackendProbe? probe = null)
     {
         InitializeComponent();
+        AppTheme.ApplyWindowOpacity(this);
         EcTakeoverInteraction.Attach(ControlPages);
         EcTakeoverInteraction.AttachBadge(this, EcReadOnlyBadge);
         UpdateNavItems();
@@ -1420,6 +1421,11 @@ public partial class MainWindow : Window
             else
                 ApplyPage(page);
         }
+    }
+
+    internal void ShowPreviewLightingPage()
+    {
+        ApplyPage("lighting");
     }
 
     private void EnsureSwitchesView()
@@ -3569,7 +3575,7 @@ public partial class MainWindow : Window
                 || MROToolkit.Desktop.Services.WpfBackend.IteHasLightbar
                 || MROToolkit.Desktop.Services.WpfBackend.IteHasUsbLogo
                 || MROToolkit.Desktop.Services.WpfBackend.IteHasHinge));
-        NavLighting.Visibility = hasLighting || WpfBackend.IsIp3BacklightReadOnly(_probe)
+        NavLighting.Visibility = hasLighting || WpfBackend.IsIp3BacklightReadOnly(_probe) || WpfBackend.KeyboardLightHardwareAutonomous
             ? Visibility.Visible : Visibility.Collapsed;
         NavCustom.Visibility = customAllowed && ip3SmuTip == null ? Visibility.Visible : Visibility.Collapsed;
         NavFan.Visibility = !WpfBackend.HideIp3FanCurvePage && (WpfBackend.MachineIsIntelNuc
@@ -4171,6 +4177,11 @@ public partial class MainWindow : Window
 
     private void BuildLightingCards()
     {
+        if (MROToolkit.Desktop.Services.WpfBackend.LightingUiPreviewMode)
+        {
+            if (_lightingView?.Content is LightingConsoleView preview) preview.RefreshSimulatedChannels();
+            return;
+        }
         if (LightingCardsGrid == null)
         {
             return;
@@ -4181,8 +4192,7 @@ public partial class MainWindow : Window
 
         LightingCardsGrid.Children.Clear();
         _lightingCardsByTopic.Clear();
-        _lightingTypeButtons.Clear();
-        if (LightingTypePanel != null) LightingTypePanel.Children.Clear();
+        _nativeLightingChannels.Clear();
         BuildLightingGlobalControls();
         var hw = WpfBackend.HwOrProgram;
         _ip3BacklightStatus = null;
@@ -4234,7 +4244,12 @@ public partial class MainWindow : Window
             ("HidLightbar_Hinge/Ctrl", WpfStrings.LightingHinge, LightingCatalog.HingeEffects),
             ("HidLightbar_Sync/Ctrl", WpfStrings.LightingSync, LightingCatalog.SyncEffects)
         };
-        bool hasKeyboard = MROToolkit.Desktop.Services.WpfBackend.FeatureState("KeyboardLight") == 1;
+        var lightingDevices = TopLapLightingService.Backend?.GetDevices() ?? [];
+        foreach (var device in lightingDevices.Where(item => item.Topic.StartsWith("ExternalLighting/", StringComparison.Ordinal)))
+            channels.Add((device.Topic, device.Name, []));
+        bool hasKeyboard = MROToolkit.Desktop.Services.WpfBackend.FeatureState("KeyboardLight") == 1
+            || WpfBackend.KeyboardLightHardwareAutonomous || TopLapLightingService.SupportsBuiltInKeyboard
+            || lightingDevices.Any(item => item.Topic == LightingTopics.Keyboard);
         if (MROToolkit.Desktop.Services.WpfBackend.MachineIsNucUmiFamily == true)
         {
             // NUC/UMI：HID 单键 RGB 优先；没有 HID 时看 EC 单区支持位（0x766 bit2）。
@@ -4246,21 +4261,25 @@ public partial class MainWindow : Window
         {
             hasKeyboard = MROToolkit.Desktop.Services.WpfBackend.EcKeyboardControllableNow;
         }
+        hasKeyboard |= TopLapLightingService.SupportsBuiltInKeyboard;
         bool legacyKeyboard = hasKeyboard;
         hasKeyboard = _owner?.ResolveLightChannelForMini("Keyboard/Ctrl", legacyKeyboard) ?? legacyKeyboard;
         if (WpfBackend.KeyboardKindOverride != "auto" && WpfBackend.IsTongfangFamily)
             hasKeyboard = true;
         if (hw?.IsIp3Mold == true) hasKeyboard = hw.Ip3BacklightAvailable;
         bool hasLightbar = (hw?.SupportsLightbar ?? false)
-            || MROToolkit.Desktop.Services.WpfBackend.LocalLightbarSupported;
+            || MROToolkit.Desktop.Services.WpfBackend.LocalLightbarSupported
+            || lightingDevices.Any(item => item.Topic == LightingTopics.Lightbar);
         bool legacyLightbar = hasLightbar;
         hasLightbar = _owner?.ResolveLightChannelForMini("HidLightbar/Ctrl", legacyLightbar) ?? legacyLightbar;
         bool hasLogo = (hw?.SupportsLogoLight ?? false)
-            || MROToolkit.Desktop.Services.WpfBackend.LocalLogoSupported;
+            || MROToolkit.Desktop.Services.WpfBackend.LocalLogoSupported
+            || lightingDevices.Any(item => item.Topic == LightingTopics.Logo);
         bool logoSupport = _owner?.ResolveLightChannelForMini("HidLightbar_Logo/Ctrl", hasLogo) ?? hasLogo;
         bool logoVisible = ResolveWideLightVisible("light_logo_ui", logoSupport);
         bool hasHinge = (hw?.SupportsHingeLight ?? false)
-            || MROToolkit.Desktop.Services.WpfBackend.LocalHingeSupported;
+            || MROToolkit.Desktop.Services.WpfBackend.LocalHingeSupported
+            || lightingDevices.Any(item => item.Topic == LightingTopics.Hinge);
         bool hasSync = hw?.SupportsSyncLight ?? false;
         bool legacyHinge = hasHinge;
         bool legacySync = hasSync;
@@ -4273,11 +4292,13 @@ public partial class MainWindow : Window
             {
                 "Keyboard/Ctrl" => hasKeyboard,
                 "HidLightbar/Ctrl" => ResolveWideLightVisible("light_strip_ui", hasLightbar),
-                "HidLightbar_Logo/Ctrl" => logoVisible,
-                "HidLightbar_Hinge/Ctrl" => hasHinge,
-                _ => hasSync
+                "HidLightbar_Logo/Ctrl" => logoVisible && !WpfBackend.MachineIsBaolongda,
+                "HidLightbar_Hinge/Ctrl" => ResolveWideLightVisible("light_hinge_ui", hasHinge),
+                LightingTopics.Sync => ResolveWideLightVisible("light_sync_ui", hasSync),
+                _ => lightingDevices.Any(item => item.Topic == topic)
             };
-            if (effects.Length > 0 && supported)
+            if (supported && (effects.Length > 0 || topic == LightingTopics.Keyboard && whiteKeyboard
+                || lightingDevices.Any(item => item.Topic == topic)))
             {
                 bool isKeyboard = string.Equals(topic, "Keyboard/Ctrl", StringComparison.Ordinal);
                 availableChannels.Add((topic, title, effects, isKeyboard && hidKeyboard, isKeyboard && whiteKeyboard));
@@ -4294,39 +4315,46 @@ public partial class MainWindow : Window
             if (LightingTypeBar != null) LightingTypeBar.Visibility = Visibility.Collapsed;
             return;
         }
-        if (_activeLightingTopic == null || !availableChannels.Any(item => string.Equals(item.Topic, _activeLightingTopic, StringComparison.Ordinal)))
+        if (_activeLightingTopic == null
+            || !availableChannels.Any(item => string.Equals(item.Topic, _activeLightingTopic, StringComparison.Ordinal)))
         {
             // 优先落到有内容的通道，避免默认停在空白键盘卡。
             _activeLightingTopic = availableChannels.FirstOrDefault(item => item.Effects.Length > 0).Topic
                 ?? availableChannels[0].Topic;
         }
-        if (LightingTypePanel != null)
-        {
-            foreach (var channel in availableChannels)
-            {
-                ToggleButton button = new()
-                {
-                    Content = channel.Title,
-                    Tag = channel.Topic,
-                    Style = (Style)FindResource("SegmentButton"),
-                    Padding = new Thickness(10, 4, 10, 4),
-                    Margin = new Thickness(0, 0, 6, 3),
-                    IsChecked = string.Equals(channel.Topic, _activeLightingTopic, StringComparison.Ordinal)
-                };
-                button.Click += LightingType_Click;
-                LightingTypePanel.Children.Add(button);
-                _lightingTypeButtons.Add(button);
-            }
-            if (LightingTypeBar != null) LightingTypeBar.Visibility = Visibility.Visible;
-        }
+        if (LightingTypeBar != null) LightingTypeBar.Visibility = Visibility.Visible;
         foreach (var channel in availableChannels)
         {
-            bool wideConsoleKeyboard = false;
+            if (lightingDevices.Any(item => item.Topic == channel.Topic && item.Topic != LightingTopics.Keyboard
+                && (item.Controlled || item.Topic.StartsWith("ExternalLighting/", StringComparison.Ordinal))))
+            {
+                var runtimeCard = BuildKeyboardCard(new TextBlock
+                {
+                    Text = WpfStrings.L("选择接管后可调整灯光", "Take control to adjust lighting"), Margin = new Thickness(8)
+                });
+                runtimeCard.Visibility = channel.Topic == _activeLightingTopic ? Visibility.Visible : Visibility.Collapsed;
+                _lightingCardsByTopic[channel.Topic] = runtimeCard;
+                LightingCardsGrid.Children.Add(runtimeCard);
+                _nativeLightingChannels.Add(new NativeLightingChannel(channel.Topic, channel.Title, [], () => null, _ => { }, CustomContent: true));
+                continue;
+            }
+            if (channel.Topic == LightingTopics.Keyboard && WpfBackend.KeyboardLightHardwareAutonomous)
+            {
+                var timeout = _owner?.CreateWhiteKeyboardTimeoutControl() ?? new Border();
+                var timeoutCard = BuildKeyboardCard(timeout);
+                timeoutCard.Style = null;
+                timeoutCard.Padding = new Thickness(0);
+                timeoutCard.Background = Brushes.Transparent;
+                timeoutCard.Visibility = channel.Topic == _activeLightingTopic ? Visibility.Visible : Visibility.Collapsed;
+                _lightingCardsByTopic[channel.Topic] = timeoutCard;
+                LightingCardsGrid.Children.Add(timeoutCard);
+                _nativeLightingChannels.Add(new NativeLightingChannel(channel.Topic, channel.Title, [], () => null,
+                    _ => { }, SingleZoneLayout: true));
+                continue;
+            }
             Border card = channel.HidKeyboard
-                ? wideConsoleKeyboard
-                    ? BuildKeyboardCard(new StackPanel())
-                    : BuildInlineHidKeyboardCard()
-                : channel.Effects.Length == 0
+                ? BuildInlineHidKeyboardCard()
+                : channel.Effects.Length == 0 && !channel.WhiteKeyboard
                 ? BuildKeyboardCard(new StackPanel())
                 : BuildInlineEditorCard(
                     channel.Topic,
@@ -4343,36 +4371,24 @@ public partial class MainWindow : Window
                 : Visibility.Collapsed;
             _lightingCardsByTopic[channel.Topic] = card;
             LightingCardsGrid.Children.Add(card);
+            if (!_nativeLightingChannels.Any(item => item.Topic == channel.Topic))
+                _nativeLightingChannels.Add(new NativeLightingChannel(channel.Topic, channel.Title, [], () => null, _ => { }));
         }
+        _lightingView?.Console?.SetBuiltInChannels(_nativeLightingChannels.ToArray(), _activeLightingTopic, SelectLightingTopic);
     }
 
-    private void LightingType_Click(object sender, RoutedEventArgs e)
+    private void SelectLightingTopic(string topic)
     {
-        if (sender is not ToggleButton button || button.Tag is not string topic)
-        {
-            return;
-        }
         if (!_lightingCardsByTopic.ContainsKey(topic))
         {
-            RefreshLightingTypeSelection();
             return;
         }
         _activeLightingTopic = topic;
-        bool keyboard = string.Equals(topic, LightingTopics.Keyboard, StringComparison.Ordinal);
         foreach ((string key, Border card) in _lightingCardsByTopic)
         {
             card.Visibility = string.Equals(key, topic, StringComparison.Ordinal)
                 ? Visibility.Visible
                 : Visibility.Collapsed;
-        }
-        RefreshLightingTypeSelection();
-    }
-
-    private void RefreshLightingTypeSelection()
-    {
-        foreach (ToggleButton button in _lightingTypeButtons)
-        {
-            button.IsChecked = string.Equals(button.Tag as string, _activeLightingTopic, StringComparison.Ordinal);
         }
     }
 
@@ -4381,11 +4397,13 @@ public partial class MainWindow : Window
         if (_owner == null || _lightingView == null) return;
         LightingOffBatteryToggle.IsChecked = _owner.WideLightOffOnBattery;
         bool? alwaysOn = _owner.Ip3BacklightAlwaysState;
-        _lightingView.LightingIdleControls.Visibility = _owner.UsesIp3Lighting ? Visibility.Collapsed : Visibility.Visible;
+        _lightingView.LightingIdleControls.Visibility = _owner.UsesIp3Lighting || WpfBackend.KeyboardLightHardwareAutonomous
+            ? Visibility.Collapsed : Visibility.Visible;
+        LightingOffBatteryToggle.Visibility = WpfBackend.KeyboardLightHardwareAutonomous ? Visibility.Collapsed : Visibility.Visible;
         _lightingView.Ip3BacklightAlwaysSwitch.Visibility = alwaysOn.HasValue ? Visibility.Visible : Visibility.Collapsed;
         if (_lightingView.Ip3BacklightAlwaysSwitch.IsEnabled)
             _lightingView.Ip3BacklightAlwaysSwitch.IsChecked = alwaysOn == true;
-        if (_owner.UsesIp3Lighting) return;
+        if (_owner.UsesIp3Lighting || WpfBackend.KeyboardLightHardwareAutonomous) return;
 
         ComboBox combo = new() { Style = (Style)FindResource("RoundCombo"), Width = 100, Height = 30,
             HorizontalAlignment = HorizontalAlignment.Left };
@@ -4429,11 +4447,20 @@ public partial class MainWindow : Window
 
     private Border BuildInlineHidKeyboardCard()
     {
+        if (TopLapLightingService.SupportsBuiltInKeyboard || TopLapLightingService.OwnsKeyboard)
+        {
+            _nativeLightingChannels.Add(new NativeLightingChannel(LightingTopics.Keyboard, WpfStrings.LightingKeyboard,
+                [], () => null, _ => { }, CustomContent: true));
+            return BuildKeyboardCard(new TextBlock { Text = WpfStrings.L("等待键盘连接", "Waiting for keyboard connection"), Margin = new Thickness(8) });
+        }
         var view = PerKeyRgbView.Attach();
         if (view == null) return BuildKeyboardCard(new StackPanel());
         HidKeyboardWindow editor = new(view);
         editor.ObservePowerFrom(_owner);
         editor.PrepareWideInline();
+        editor.PrepareConsole();
+        _nativeLightingChannels.Add(new NativeLightingChannel(LightingTopics.Keyboard, WpfStrings.LightingKeyboard,
+            editor.ConsoleEffects, () => editor.ConsoleSelectedEffect, editor.SelectConsoleEffect, view));
         UIElement? content = editor.Content as UIElement;
         editor.Content = null;
         _inlineHidKeyboardEditor = editor;
@@ -4445,6 +4472,10 @@ public partial class MainWindow : Window
         LightEditorWindow editor = new(topic, title, effects, whiteBacklightOnly, ApplyWideLightIntentAsync);
         editor.ObservePowerFrom(_owner);
         editor.PrepareWideInline();
+        editor.PrepareConsole();
+        _nativeLightingChannels.Add(new NativeLightingChannel(topic, title, editor.ConsoleEffects,
+            () => editor.ConsoleSelectedEffect, editor.SelectConsoleEffect, SingleZoneColor: editor.ConsoleSingleZoneColor,
+            SingleZoneLayout: editor.ConsoleSingleZoneLayout));
         UIElement? editorContent = editor.Content as UIElement;
         editor.Content = null;
         CheckBox power = new()
@@ -4459,6 +4490,8 @@ public partial class MainWindow : Window
         StackPanel header = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         header.Children.Add(new TextBlock { Text = title, Style = (Style)FindResource("CardTitle"), VerticalAlignment = VerticalAlignment.Center });
         header.Children.Add(power);
+        if (editor.CreateKeyboardLogoSwitch() is { } logoSwitch)
+            header.Children.Add(logoSwitch);
         if (topic == LightingTopics.Keyboard && !whiteBacklightOnly && WpfBackend.SupportsFirmwareWelcome)
         {
             Button welcome = new()

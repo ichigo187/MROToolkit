@@ -19,6 +19,7 @@ internal sealed class BackendProbe : IDisposable
     private static readonly Type? ShellType = typeof(MechrevoHw).Assembly.GetType("MROToolkit.Helpers.ShellPersonalization");
     private static readonly Type? SleepType = typeof(MechrevoHw).Assembly.GetType("MROToolkit.Helpers.PowerSleepGuard");
     private bool _disposed;
+    private readonly object _lifetimeGate = new();
     private int _cameraSyncBusy;
     private int _cameraQuickState = -1;
     private int _gpuOcReplayStarted;
@@ -59,36 +60,40 @@ internal sealed class BackendProbe : IDisposable
     {
         try
         {
-            _hw = new MechrevoHw();
-            bool ok = await _hw.ConnectAsync().ConfigureAwait(false);
-            if (!ok && (_hw.IsNucUmiFamily))
+            MechrevoHw hw;
+            lock (_lifetimeGate)
             {
-                // NUC/UMI 的性能档、快捷键和大部分灯光/传感器走本地 ACPI/EC；
-                // GCU 服务没起来时仍让窗口进入“已就绪”，否则性能键监听不会启动。
-                ok = true;
-                LastError = "";
-                Logger.WriteLine("[backend] NUC/UMI GCU 未连接，使用本地 ACPI/EC 模式");
+                if (_disposed) return false;
+                _hw = hw = new MechrevoHw();
             }
-            if (!ok && MROToolkit.Hardware.XingyaoPmc2.IsXingyaoPlatform())
+            bool ok = await hw.ConnectAsync().ConfigureAwait(false);
+            lock (_lifetimeGate)
             {
-                // 星耀不再安装 GCU：性能档/风扇/快捷开关走 WMAA；窗口仍要进入已就绪。
-                _hw.MarkXingyaoLocalReady();
-                _service ??= new MechrevoService(_hw);
-                ok = true;
-                LastError = "";
-                Logger.WriteLine("[backend] 星耀 P916F GCU 未连接，使用 WMAA 本地模式");
+                if (_disposed) return false;
+                if (!ok && hw.IsNucUmiFamily)
+                {
+                    // NUC/UMI 的性能档、快捷键和大部分灯光/传感器走本地 ACPI/EC。
+                    ok = true;
+                    LastError = "";
+                    Logger.WriteLine("[backend] NUC/UMI GCU 未连接，使用本地 ACPI/EC 模式");
+                }
+                if (!ok && MROToolkit.Hardware.XingyaoPmc2.IsXingyaoPlatform())
+                {
+                    hw.MarkXingyaoLocalReady();
+                    ok = true;
+                    LastError = "";
+                    Logger.WriteLine("[backend] 星耀 P916F GCU 未连接，使用 WMAA 本地模式");
+                }
+                if (ok)
+                {
+                    MROToolkit.Program.HwReady = true;
+                    _service = new MechrevoService(hw);
+                }
+                Connected = ok;
+                if (!ok)
+                    LastError = WpfStrings.L("ConnectAsync 返回 false", "ConnectAsync returned false");
+                return ok;
             }
-            if (ok)
-            {
-                MROToolkit.Program.HwReady = true;
-                _service = new MechrevoService(_hw);
-            }
-            Connected = ok;
-            if (!ok)
-            {
-                LastError = WpfStrings.L("ConnectAsync 返回 false", "ConnectAsync returned false");
-            }
-            return ok;
         }
         catch (Exception ex)
         {
@@ -2334,21 +2339,23 @@ internal sealed class BackendProbe : IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
+        MechrevoHw? hw;
+        lock (_lifetimeGate)
         {
-            return;
+            if (_disposed) return;
+            _disposed = true;
+            hw = _hw;
+            _hw = null;
+            _service = null;
+            Connected = false;
         }
-        _disposed = true;
         lock (_fanBoostStateGate) _fanBoostRequest?.Cancel();
         try
         {
-            _hw?.Dispose();
+            hw?.Dispose();
         }
         catch
         {
         }
-        _hw = null;
-        _service = null;
-        Connected = false;
     }
 }

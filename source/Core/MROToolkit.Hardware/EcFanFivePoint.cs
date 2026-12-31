@@ -26,14 +26,30 @@ internal static class EcFanFivePoint
 	/// <summary>读当前五个占空比。</summary>
 	internal static bool TryRead(out int[] duties)
 	{
+		EcTransactionGate.Enter();
+		try
+		{
+			return TryReadRaw(BaseAddress, ReadValue, out duties) && IsValid(duties);
+		}
+		finally
+		{
+			EcTransactionGate.Exit();
+		}
+	}
+
+	private static byte? ReadValue(int address) => ReadByte(address, out byte value) ? value : null;
+
+	internal static bool TryReadRaw(int address, Func<int, byte?> read, out int[] duties)
+	{
 		duties = new int[PointCount];
 		for (int i = 0; i < PointCount; i++)
 		{
-			if (!ReadByte(BaseAddress + i, out byte value))
+			byte? value = read(address + i);
+			if (!value.HasValue)
 			{
 				return false;
 			}
-			duties[i] = value > 100 ? 100 : value;
+			duties[i] = value.Value;
 		}
 		return true;
 	}
@@ -98,41 +114,70 @@ internal static class EcFanFivePoint
 	/// <summary>写入五个占空比并回读确认；任一失败都还原原值。</summary>
 	internal static bool TrySet(int[] duties, out string detail)
 	{
+		EcTransactionGate.Enter();
+		try
+		{
+			if (!TongfangEcControl.Enabled || !InUse
+				|| MROToolkit.Helpers.OfficialConsoleIsolation.EcReadOnly)
+			{
+				detail = "五点风扇表不可写";
+				return false;
+			}
+			return TrySetCore(duties, BaseAddress, ReadValue, WriteByte, out detail);
+		}
+		finally
+		{
+			EcTransactionGate.Exit();
+		}
+	}
+
+	internal static bool IsValid(int[]? duties)
+	{
+		if (duties is not { Length: PointCount }) return false;
+		for (int i = 0; i < duties.Length; i++)
+		{
+			if (duties[i] is < 0 or > 100 || (i > 0 && duties[i] < duties[i - 1])) return false;
+		}
+		return true;
+	}
+
+	internal static bool TrySetCore(int[] duties, int address, Func<int, byte?> read,
+		Func<int, byte, bool> write, out string detail)
+	{
 		if (duties == null || duties.Length != PointCount)
 		{
 			detail = "五点曲线必须是 5 段";
 			return false;
 		}
-		int[] target = new int[PointCount];
-		for (int i = 0; i < PointCount; i++)
-		{
-			target[i] = Math.Clamp(duties[i], 0, 100);
-		}
-		if (!TryRead(out int[] before))
+		int[] target = Direct(duties);
+		if (!TryReadRaw(address, read, out int[] before))
 		{
 			detail = "读不到当前五点值，未写入";
 			return false;
 		}
 		for (int i = 0; i < PointCount; i++)
 		{
-			if (!WriteByte(BaseAddress + i, (byte)target[i]))
+			if (before[i] == target[i]) continue;
+			if (!write(address + i, (byte)target[i]))
 			{
-				Restore(before);
-				detail = "第 " + (i + 1) + " 点写入失败，已还原原值";
+				bool restored = Restore(before, address, read, write);
+				detail = "第 " + (i + 1) + " 点写入失败" + (restored ? "，已还原原值" : "，原值恢复未确认");
 				return false;
 			}
 		}
-		if (!TryRead(out int[] after))
+		if (!TryReadRaw(address, read, out int[] after))
 		{
-			detail = "写后回读失败（写入值 " + string.Join("/", target) + "）";
+			bool restored = Restore(before, address, read, write);
+			detail = "写后回读失败" + (restored ? "，已还原原值" : "，原值恢复未确认");
 			return false;
 		}
 		for (int i = 0; i < PointCount; i++)
 		{
 			if (after[i] != target[i])
 			{
-				Restore(before);
-				detail = "回读不一致（写 " + string.Join("/", target) + "，读回 " + string.Join("/", after) + "），已还原原值";
+				bool restored = Restore(before, address, read, write);
+				detail = "回读不一致（写 " + string.Join("/", target) + "，读回 " + string.Join("/", after)
+					+ (restored ? "），已还原原值" : "），原值恢复未确认");
 				return false;
 			}
 		}
@@ -140,11 +185,14 @@ internal static class EcFanFivePoint
 		return true;
 	}
 
-	private static void Restore(int[] values)
+	private static bool Restore(int[] values, int address, Func<int, byte?> read, Func<int, byte, bool> write)
 	{
+		bool restored = true;
 		for (int i = 0; i < values.Length && i < PointCount; i++)
 		{
-			WriteByte(BaseAddress + i, (byte)values[i]);
+			restored &= write(address + i, (byte)values[i]);
 		}
+		for (int i = 0; i < PointCount; i++) restored &= read(address + i) == values[i];
+		return restored;
 	}
 }

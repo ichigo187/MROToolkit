@@ -1,4 +1,4 @@
-// NUC/UMI：风扇曲线写入 EC 表（后端）。表写入、风扇切换斜坡、隔离位一起处理。
+﻿// NUC/UMI：风扇曲线写入 EC 表（后端）。表写入、风扇切换斜坡、隔离位一起处理。
 using System;
 using MROToolkit.Mode;
 
@@ -17,18 +17,18 @@ namespace MROToolkit.Hardware
 				return new FanCurveApplyOutcome(FanCurveApplyStatus.SavedNotPushed);
 			}
 			bool ok = NucFanTable.TryApply(cpuTemps, cpu, gpuTemps, gpu, out string detail);
-			// 曲线没写进去就别再动斜坡/隔离位，避免留下半截状态。
+			// 曲线成功后再写斜坡，独立输出由自定义档入口处理。
 			string rampDetail = "斜坡未改（曲线未写入）";
-			string isolatedDetail = "隔离位未改（曲线未写入）";
+
 			bool rampOk = false;
-			bool isolatedOk = false;
+
 			if (ok)
 			{
 				rampOk = NucFanTable.TrySetFanRamp(true, 300, out rampDetail);
-				isolatedOk = NucFanTable.TrySetFanIsolated(true, out isolatedDetail);
+
 			}
-			ok = ok && rampOk && isolatedOk;
-			detail += " " + rampDetail + " " + isolatedDetail;
+			ok = ok && rampOk;
+			detail += " " + rampDetail;
 			Logger.WriteLine("[nuc-fan] 自定义风扇应用 ok=" + ok + " detail=" + detail);
 			PerfModeService.Instance?.RecordFanCurves(modeId, cpu, gpu);
 			if (ok)

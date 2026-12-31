@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using MROToolkit.Helpers;
 
 namespace MROToolkit.Gpu;
@@ -12,7 +12,7 @@ namespace MROToolkit.Gpu;
 ///   * <c>hide</c> —— 强制隐藏（老值，语义不变）。
 ///
 /// 向后兼容与迁移：老装机只有 show / hide 两个值，其中 <c>show</c> 曾是放行值
-/// （含首次引导的 fail-safe「不确定 → show」），它不等于"强制显示"。因此本类在首次读取时
+/// ，其含义不等同于当前的强制显示。本类在首次读取时
 /// 做一次迁移：<c>show → auto</c>（同时把标记键 <see cref="MarkerKey"/> 置 1），<c>hide</c> 保持不变。
 /// 迁移标记缺失期间（老装机 / 审计模式）读到 <c>show</c> 也一律按 <c>auto</c> 解读 ——
 /// 这样即使迁移没落盘，也不会退回"旧 show = 无条件放行"的旧行为。
@@ -47,7 +47,7 @@ internal static class IgpuOnlyUiMode
 	internal static bool IsForcedHide => string.Equals(Current(), Hide, StringComparison.OrdinalIgnoreCase);
 
 	/// <summary>
-	/// 用户在本项上做了明确选择（或引导落盘）—— 写值并置迁移标记。
+	/// 用户在本项上做了明确选择—— 写值并置迁移标记。
 	/// 直接用 <see cref="AppConfig.Set(string, string)"/> 写 show 会被 <see cref="Normalize"/> 当成老值，
 	/// 所以本项的一切写入都必须走这里。
 	/// </summary>

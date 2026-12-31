@@ -11,7 +11,8 @@ namespace MROToolkit.Desktop.Services;
 internal static class LightingCatalog
 {
     internal static bool SupportsDirection(string topic, string effect) =>
-        topic == LightingTopics.Lightbar && effect == "Wave"
+        topic == LightingTopics.Keyboard && effect == "Wave" && WpfBackend.IsFourZoneKeyboard()
+        || topic == LightingTopics.Lightbar && effect == "Wave"
         && !WpfBackend.MachineUsesUmiLightbar
         && (IteLightingLocal.HasUsbLightbar || WpfBackend.MachineGcuConnected);
     internal static readonly (string Effect, string Name)[] LightbarEffects =

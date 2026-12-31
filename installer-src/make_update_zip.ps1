@@ -1,4 +1,4 @@
-# 构建「增量更新包」：把指定文件 + manifest.json 打进 zip。
+﻿# 构建「增量更新包」：把指定文件 + manifest.json 打进 zip。
 #
 # manifest.json 格式（更新器校验用）：
 # { "version": "0.1.1alpha15", "files": [ { "path": "MROToolkit.dll", "sha256": "<hex>", "size": 123456 }, ... ] }
@@ -37,6 +37,11 @@ $Files = @(Split-ParamList $Files | ForEach-Object { $_.Replace('\', '/') })
 if ($Files -contains 'MROToolkit.dll') {
     foreach ($image in 'Assets/Resources/qrcode1.png','Assets/Resources/qrcode2.png') {
         if ($Files -notcontains $image) { $Files += $image }
+    }
+}
+if ($Files -contains 'MROToolkit.dll' -or $Files -contains 'MROToolkit.Core.dll') {
+    foreach ($workerFile in 'MROToolkit.GpuWorker.exe','MROToolkit.GpuWorker.dll','MROToolkit.GpuWorker.deps.json','MROToolkit.GpuWorker.runtimeconfig.json') {
+        if ($Files -notcontains $workerFile) { $Files += $workerFile }
     }
 }
 $ExtraFiles = Split-ParamList $ExtraFiles

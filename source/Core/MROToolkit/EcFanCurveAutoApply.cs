@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using MROToolkit.Hardware;
 using MROToolkit.Hardware.FanCurve;
 using MROToolkit.Mode;
@@ -61,18 +61,18 @@ internal static class EcFanCurveAutoApply
 			NucFanTable.GpuCurveSupported);
 		if (!ok)
 		{
-			// 表没写进去就别动隔离位与斜坡，避免留下"表是旧的、风扇已隔离"的半截状态。
+			// 表写入失败时保留斜坡设置。
 			Logger.WriteLine("[fan] EC 自动曲线（档位=" + mode.Id + "）⇒ 未应用 · " + detail
-				+ " · 隔离位与斜坡保持原样");
+				+ " · 斜坡保持原样");
 			return SavedCurveOutcome.Failed;
 		}
-		bool isolated = NucFanTable.TrySetFanIsolated(true, out string isoDetail);
+
 		bool ramp = NucFanTable.TrySetFanRamp(settings.FanSwitchSpeedOn == true,
 			settings.FanSwitchSpeedMs ?? 300, out string rampDetail);
 		Logger.WriteLine("[fan] EC 自动曲线（档位=" + mode.Id + "）⇒ "
-			+ (isolated && ramp ? "已应用 · " : "曲线已写入，隔离位/斜坡未生效 · ")
-			+ detail + " " + isoDetail + " " + rampDetail);
-		return isolated && ramp ? SavedCurveOutcome.Applied : SavedCurveOutcome.Failed;
+			+ (ramp ? "已应用 · " : "曲线已写入，斜坡未生效 · ")
+			+ detail + " " + rampDetail);
+		return ramp ? SavedCurveOutcome.Applied : SavedCurveOutcome.Failed;
 	}
 
 	/// <summary>温度轴优先用该档存档里的轴，其次旧版 CSV，都没有返回 null。</summary>

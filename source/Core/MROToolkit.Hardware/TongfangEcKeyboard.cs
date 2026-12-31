@@ -42,21 +42,23 @@ internal static class TongfangEcKeyboard
 
     internal static bool IsHid => Active && _kind == TongfangEcKeyboardKind.HidPerKey;
 
+    internal static bool IsFourZone => Active && _kind == TongfangEcKeyboardKind.HidFourZone;
+
     // 声明表点名白光（whiteOnly）的机型：即使按单区探测到 0x766 bit2，也不走单区那套写入。
     internal static bool IsEcSingleZone => Active && _kind == TongfangEcKeyboardKind.EcSingleZone && !EcKeyboardLight.IsWhiteOnly;
 
     internal static bool IsEcWhite => Active && _kind == TongfangEcKeyboardKind.EcWhite;
 
-    /// <summary>EC 模式下本程序能控制的键盘（HID 单键 / EC 单区 / EC 白光）。四分区 HID 暂无本地协议。</summary>
+    /// <summary>EC 模式下可控制的键盘灯通道。</summary>
     internal static bool HasControllableKeyboard => Active
-        && _kind is TongfangEcKeyboardKind.HidPerKey or TongfangEcKeyboardKind.EcSingleZone or TongfangEcKeyboardKind.EcWhite;
+        && _kind is TongfangEcKeyboardKind.HidPerKey or TongfangEcKeyboardKind.HidFourZone or TongfangEcKeyboardKind.EcSingleZone or TongfangEcKeyboardKind.EcWhite;
 
     /// <summary>键盘类型已探测过（不看 EC 模式开关）⇒ 门控可据此给出确定结论。</summary>
     internal static bool KindProbed => _active;
 
     /// <summary>已探测且本程序能控制键盘灯（不看 EC 模式开关）。</summary>
     internal static bool ControllableProbed => _active
-        && _kind is TongfangEcKeyboardKind.HidPerKey or TongfangEcKeyboardKind.EcSingleZone or TongfangEcKeyboardKind.EcWhite;
+        && _kind is TongfangEcKeyboardKind.HidPerKey or TongfangEcKeyboardKind.HidFourZone or TongfangEcKeyboardKind.EcSingleZone or TongfangEcKeyboardKind.EcWhite;
 
     /// <summary>EC 首页启动时调用一次：探测键盘类型并打开分流。</summary>
     internal static void MarkActive()
@@ -126,9 +128,9 @@ internal static class TongfangEcKeyboard
                             fourZone = true;
                             continue;
                         }
-                        // 同一 PID 的 0xFF03 集合是键盘控制通道：能力位表明"不是单分区键盘"时按单键处理，
-                        // 与 KeyboardRgb 的评分判据一致；能力位未知时保持旧行为，不改变现有分流。
-                        if (device.UsagePage == 0xFF03 && CapabilitySaysNotSingleZone())
+                        // 同一 PID 可包含多个集合，四分区类型不进入逐键帧通道。
+                        if (device.UsagePage == 0xFF03 && CapabilitySaysNotSingleZone()
+                            && !KeyboardFirmwareEffects.IsFourZone(kbType))
                         {
                             perKey = true;
                         }
@@ -209,6 +211,12 @@ internal static class TongfangEcKeyboard
     internal static bool TryReadPower(out bool on)
     {
         on = false;
+        if (IsFourZone)
+        {
+            if (!AcpiDriverEc.TryReadByte(0x78C, out byte value)) return false;
+            on = (value & 0x02) == 0;
+            return true;
+        }
         if (IsEcSingleZone)
         {
             // 亮度字节和颜色通道一起判：只看亮度字节时，灯亮着也可能读到 0 ⇒ 开关显示成关。
@@ -228,7 +236,7 @@ internal static class TongfangEcKeyboard
     }
 
     /// <summary>
-    /// 按已保存的键盘灯设置下发（EC 单区/白光）。
+    /// 按已保存的键盘灯设置下发。
     /// <paramref name="lightOverride"/>：0~4 档；白光按 ≥3 亮、其余暗。
     /// </summary>
     internal static bool ApplyFromSettings(string? effect, bool on, int? lightOverride = null)
@@ -244,9 +252,13 @@ internal static class TongfangEcKeyboard
             on = false;
         }
         int light = Math.Clamp(lightOverride ?? settings.Light, 0, 4);
-        if (on && light <= 0)
+        if (on && light <= 0 && !IsFourZone)
         {
             light = 1;
+        }
+        if (IsFourZone)
+        {
+            return ApplyFourZone(settings with { Effect = targetEffect }, on, light);
         }
         if (IsEcSingleZone)
         {
@@ -277,7 +289,14 @@ internal static class TongfangEcKeyboard
         return false;
     }
 
-    /// <summary>Fn 亮度键：EC 单区 0~4 档；EC 白光 0~2 档。</summary>
+    internal static bool ApplyFourZone(LightChannelSettings settings, bool on, int light)
+    {
+        if (!IsFourZone) return false;
+        int type = MROToolkit.Program.hw?.Capabilities?.KeyboardType ?? 0;
+        return FourZoneKeyboard.Apply(settings, on, light, KeyboardFirmwareEffects.IsFourZoneSingleColor(type));
+    }
+
+    /// <summary>Fn 亮度键：RGB 键盘 0~4 档；白光 0~2 档。</summary>
     internal static bool ApplyHotkeyBrightness(int level)
     {
         // 声明 hotkey=0 的机型：亮度键交给固件自己处理，软件不介入（避免覆盖固件已写好的亮度）。
@@ -298,7 +317,7 @@ internal static class TongfangEcKeyboard
             }
             return ok;
         }
-        if (IsEcSingleZone)
+        if (IsEcSingleZone || IsFourZone)
         {
             int clamped = Math.Clamp(level, 0, 4);
             if (clamped > 0)

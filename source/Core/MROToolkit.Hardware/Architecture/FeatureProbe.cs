@@ -38,7 +38,8 @@ internal sealed record FeatureProbe(
 	FeatureAvailability SilentTurboAvailability = FeatureAvailability.Unknown,
 	bool? MbaLogoSupport = null,
 	bool XingyaoFanCurveAvailable = false,
-	bool Ip3FanControlAvailable = false)
+	bool Ip3FanControlAvailable = false,
+    bool FirmwareDisplayRoute = false)
 	{
 
 	internal static FeatureProbe From(MechrevoHw? hw)
@@ -75,15 +76,16 @@ internal sealed record FeatureProbe(
 			TongfangEcKeyboard.KindProbed ? TongfangEcKeyboard.ControllableProbed : (bool?)null,
 			hw.IteCapability,
 			TongfangEcKeyboard.KindProbed ? TongfangEcKeyboard.Kind.ToString() : "",
-			caps != null && caps.DgpuDirect,
+			hw.SupportsDgpuDirect,
 			caps != null && caps.GpuHotSwap,
-			caps != null && caps.IgpuOnly,
+			hw.SupportsIgpuOnly,
 			caps != null && (caps.CpuPerformanceTuning || caps.FanSettings),
 			caps != null && caps.ProfileAvailable,
 			caps != null && caps.TurboMode,
 			caps?.SilentTurboAvailability ?? FeatureAvailability.Unknown,
 			hw.MbaLogoSupport,
 			XingyaoPmc2.CanControlFans,
-			hw.Ip3FanControlAvailable);
+			hw.Ip3FanControlAvailable,
+            hw.HasFirmwareDisplayRoute);
 	}
 }

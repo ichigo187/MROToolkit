@@ -15,7 +15,6 @@ public partial class MechrevoHw
     private readonly object _emdoorRefreshTaskGate = new();
     private readonly Dictionary<string, long> _emdoorQuickConfirmedAt = new(StringComparer.Ordinal);
     private EmdoorEwmiSnapshot? _emdoorSnapshot;
-    private volatile bool _emdoorSoftwareCustomActive;
     private int _emdoorRefreshRunning;
     private long _emdoorLastRefreshRequestAt;
     private long _emdoorModeConfirmedAt;
@@ -24,10 +23,10 @@ public partial class MechrevoHw
     internal bool IsEmdoorEwmiMachine => BackendRouter.CurrentIdentity is
         { WujieLnlFamily: true, EmdoorEwmiFamily: true };
     internal bool UsesEmdoorEwmi => _activeBackend == MechrevoBackendKind.EmdoorEwmi;
-    internal bool EmdoorSoftwareCustomActive => UsesEmdoorEwmi && _emdoorSoftwareCustomActive;
+    internal bool EmdoorSoftwareCustomActive => UsesEmdoorEwmi && IsSoftwareCustomModeActive;
     internal EmdoorEwmiSnapshot? EmdoorSnapshot => Volatile.Read(ref _emdoorSnapshot);
 
-    internal void SetEmdoorSoftwareCustomActive(bool active) => _emdoorSoftwareCustomActive = active;
+    internal void SetEmdoorSoftwareCustomActive(bool active) => SetSoftwareCustomModeActive(active);
 
     private bool InitializeEmdoorBackend()
     {
@@ -92,7 +91,7 @@ public partial class MechrevoHw
         if (!UsesEmdoorEwmi || _disposed || Interlocked.Exchange(ref _emdoorRefreshRunning, 1) != 0) return;
         try
         {
-            EmdoorEwmiSnapshot? snapshot = EmdoorEwmi.ReadSnapshot();
+            EmdoorEwmiSnapshot? snapshot = EmdoorEwmi.ReadSnapshot(includePerformanceMode: !IsSoftwareCustomModeActive);
             bool changed = false;
             bool modeChanged = false;
             int operating = -1;
@@ -102,7 +101,7 @@ public partial class MechrevoHw
                 long now = Environment.TickCount64;
                 if (snapshot == null)
                 {
-                    if (OperatingMode >= 0 && now - _emdoorModeConfirmedAt > EmdoorStateStaleMs)
+                    if (!IsSoftwareCustomModeActive && OperatingMode >= 0 && now - _emdoorModeConfirmedAt > EmdoorStateStaleMs)
                     {
                         OperatingMode = -1;
                         changed = true;
@@ -129,19 +128,18 @@ public partial class MechrevoHw
                     long taken = snapshot.TakenAt;
                     int visual = snapshot.HasPerformanceMode ? FirmwareToVisualMode((int)snapshot.PerformanceMode) : -1;
                     // 快照与切档并发时，切档前采到的档位不能覆盖切档后已确认的值。
-                    if (visual >= 0 && snapshot.ModeSampledAt >= _emdoorModeConfirmedAt)
+                    if (!IsSoftwareCustomModeActive && visual >= 0 && snapshot.ModeSampledAt >= _emdoorModeConfirmedAt)
                     {
                         _emdoorModeConfirmedAt = snapshot.ModeSampledAt;
                         operating = visual == 0 ? 1 : 2;
                         if (OperatingMode >= 0 && OperatingMode != operating)
                         {
-                            _emdoorSoftwareCustomActive = false;
                             modeChanged = true;
                         }
                         OperatingMode = operating;
                         FanStatusSeen = true;
                     }
-                    else if (OperatingMode >= 0 && now - _emdoorModeConfirmedAt > EmdoorStateStaleMs)
+                    else if (!IsSoftwareCustomModeActive && OperatingMode >= 0 && now - _emdoorModeConfirmedAt > EmdoorStateStaleMs)
                     {
                         OperatingMode = -1;
                     }
@@ -202,7 +200,7 @@ public partial class MechrevoHw
             bool ok = EmdoorEwmi.TrySetPerformanceMode(firmwareMode, out string detail);
             Logger.WriteLine("[emdoor-mode] target=" + firmwareMode + " confirmed=" + ok + " · " + detail);
             if (!ok) return false;
-            _emdoorSoftwareCustomActive = false;
+            SetSoftwareCustomModeActive(false);
             OperatingMode = visualMode == 0 ? 1 : 2;
             _emdoorModeConfirmedAt = Environment.TickCount64;
             FanStatusSeen = true;

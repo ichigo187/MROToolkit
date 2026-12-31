@@ -90,10 +90,6 @@ public static class NucPerformanceMode
     private static int _lastAppliedVisualMode = -1;
     private sealed record LocalModeWrite(int VisualMode, long AppliedAt);
     private static LocalModeWrite? _lastLocalModeWrite;
-    private static int _selfCustomMode;
-    private static int _selfCustomFanMode = -1;
-
-    internal static bool SoftwareCustomActive => System.Threading.Volatile.Read(ref _selfCustomMode) != 0;
 
     internal static bool TryGetRecentLocalVisualMode(int maximumAgeMs, out int visualMode)
     {
@@ -108,42 +104,13 @@ public static class NucPerformanceMode
         bool flushMarker = false;
         lock (TongfangEcControl.ModeWriteGate)
         {
-            System.Threading.Volatile.Write(ref _selfCustomMode, visualMode == 3 ? 1 : 0);
             Program.hw?.SetSoftwareCustomModeActive(visualMode == 3);
-            if (visualMode != 3)
-            {
-                _selfCustomFanMode = -1;
-            }
             flushMarker = SetExtremeMarker(visualMode);
             System.Threading.Volatile.Write(ref _lastLocalModeWrite,
                 new LocalModeWrite(visualMode, Environment.TickCount64));
         }
         // 落盘放到线程池，避免在 EC 档位锁内做文件写入。
         if (flushMarker) QueueConfigFlush();
-    }
-
-    /// <summary>
-    /// 记录进入自定义前 EC 风扇档字节的低 4 位基线。固件会把自定义门控位清回进入前的档位，
-    /// 自定义显示按基线维持；只有基线档位被改成其它内置档时才判定退出自定义。
-    /// </summary>
-    internal static void CaptureCustomBaseline(int fanModeRaw)
-    {
-        if (fanModeRaw < 0)
-        {
-            return;
-        }
-        lock (TongfangEcControl.ModeWriteGate)
-        {
-            if ((fanModeRaw & 0x10) != 0)
-            {
-                return;
-            }
-            if (System.Threading.Volatile.Read(ref _selfCustomMode) != 0 && _selfCustomFanMode >= 0)
-            {
-                return;
-            }
-            _selfCustomFanMode = fanModeRaw & 0x0F;
-        }
     }
 
     private static void QueueConfigFlush()
@@ -392,10 +359,6 @@ public static class NucPerformanceMode
         {
             detail = "自定义功耗墙不完整";
             return false;
-        }
-        if (TryRead(FanModeAddress, out int baselineFanMode))
-        {
-            CaptureCustomBaseline(baselineFanMode);
         }
         int p1 = Math.Clamp(pl1.Value, 5, 200);
         int p2 = Math.Clamp(pl2.Value, 5, 250);
@@ -669,6 +632,11 @@ public static class NucPerformanceMode
 
     private static bool TryReadVisualModeCore(out int visualMode)
     {
+        if (Program.hw?.SuspendBuiltInModeReads == true)
+        {
+            visualMode = 3;
+            return true;
+        }
         bool haveFanMode = TryRead(FanModeAddress, out int raw) && raw >= 0;
         if (!haveFanMode)
         {
@@ -680,25 +648,6 @@ public static class NucPerformanceMode
         {
             visualMode = 3;
             return true;
-        }
-        if (System.Threading.Volatile.Read(ref _selfCustomMode) != 0)
-        {
-            // 固件会把自定义门控位清回进入前的内置档：门控位没了不等于退出自定义。
-            // 仍是进入自定义时的基线档位就维持自定义；被外部改到其它档位才退出。
-            int fanMode = raw & 0x0F;
-            if (_selfCustomFanMode < 0)
-            {
-                _selfCustomFanMode = fanMode;
-                visualMode = 3;
-                return true;
-            }
-            if (fanMode == _selfCustomFanMode)
-            {
-                visualMode = 3;
-                return true;
-            }
-            System.Threading.Volatile.Write(ref _selfCustomMode, 0);
-            _selfCustomFanMode = -1;
         }
         visualMode = decoded;
         return visualMode >= 0;

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -99,7 +99,7 @@ public partial class FanCurveWindow : Window
         try
         {
             PushFanCurveCheck.IsChecked = MROToolkit.Mode.ModeSettings.Load(modeId).FanCurveOn ?? true;
-            // 风扇独立控制由固件开关决定（回读确认），与曲线内容无关。
+            // 选择记忆与硬件当前回报分开，页面加载不下发开关。
             // 宽屏把 CPU/GPU 拆成两份实例，开关只在 CPU 那份里出现。
             var respective = FanCurveTarget.ReadRespective();
             _hasRespectiveSwitch = respective.Available && !profileOnly;
@@ -126,6 +126,7 @@ public partial class FanCurveWindow : Window
         {
             GpuSection.Visibility = Visibility.Collapsed;
         }
+        GcuRespectiveCheck.Content = WpfStrings.L("双风扇独立输出", "Independent dual-fan output");
         ApplyRespectiveVisual(GcuRespectiveCheck.IsChecked == true);
         RespectiveStateChanged += OnRespectiveStateChanged;
         if (Mold == FanCurveMold.Baolongda)
@@ -170,7 +171,7 @@ public partial class FanCurveWindow : Window
         MROToolkit.Mode.PerfModeService.Instance?.Applied += OnAppliedMode;
         LoadFromHardware();
         // 首次打开时后端/布局可能还没完成；等消息队列空闲后再读一次，避免第一次显示旧/默认温度轴。
-        Loaded += async (_, _) => await TryEnableRespectiveOnOpenAsync();
+
         Loaded += (_, _) => Dispatcher.BeginInvoke(new Action(() =>
         {
             if (!_dirty && !CpuCurve.IsDragging && !GpuCurve.IsDragging)
@@ -344,7 +345,7 @@ public partial class FanCurveWindow : Window
     private bool _syncingRespective;
     private bool _hasRespectiveSwitch;
     private bool _respectiveAvailable;
-    private bool _respectiveAutoTried;
+
 
     /// <summary>宽屏下 CPU/GPU 是两份实例，开关状态变化要同步到另一份。</summary>
     internal static event Action<bool>? RespectiveStateChanged;
@@ -377,35 +378,6 @@ public partial class FanCurveWindow : Window
         GpuCurve.Opacity = editable ? 1.0 : 0.45;
     }
 
-    private async Task TryEnableRespectiveOnOpenAsync()
-    {
-        if (_respectiveAutoTried || !_respectiveAvailable)
-        {
-            return;
-        }
-        _respectiveAutoTried = true;
-        if (!FanCurveTarget.CanSetRespective || FanCurveTarget.RespectiveOn)
-        {
-            return;
-        }
-        _syncingRespective = true;
-        GcuRespectiveCheck.IsChecked = true;
-        _syncingRespective = false;
-        ApplyRespectiveVisual(true);
-        bool ok = await FanCurveTarget.SetRespectiveAsync(true);
-        if (!ok)
-        {
-            _syncingRespective = true;
-            GcuRespectiveCheck.IsChecked = FanCurveTarget.RespectiveOn;
-            _syncingRespective = false;
-            ApplyRespectiveVisual(FanCurveTarget.RespectiveOn);
-            StatusText.Text = "开启独立控制未生效（回读与请求不符）";
-            return;
-        }
-        StatusText.Text = "已自动开启 CPU/GPU 独立控制";
-        RespectiveStateChanged?.Invoke(true);
-    }
-
     private async void GcuRespective_Changed(object sender, RoutedEventArgs e)
     {
         if (_syncingRespective || !GcuRespectiveCheck.IsLoaded)
@@ -421,15 +393,15 @@ public partial class FanCurveWindow : Window
         try
         {
             bool ok = await FanCurveTarget.SetRespectiveAsync(requested);
-            RespectiveStateChanged?.Invoke(ok ? requested : FanCurveTarget.RespectiveOn);
+            RespectiveStateChanged?.Invoke(FanCurveTarget.RespectiveOn);
             StatusText.Text = ok
-                ? (requested ? "已开启 CPU/GPU 独立控制" : "已关闭 CPU/GPU 独立控制")
-                : "切换独立控制未生效（回读与请求不符）";
+                ? WpfStrings.L("已保存独立输出设置，自定义模式下生效。", "Independent output saved for Custom mode.")
+                : WpfStrings.L("设置已保存，独立输出下发未确认。", "Setting saved; independent output was not confirmed.");
         }
         catch (Exception ex)
         {
             RespectiveStateChanged?.Invoke(FanCurveTarget.RespectiveOn);
-            StatusText.Text = "切换独立控制失败：" + ex.Message;
+            StatusText.Text = WpfStrings.L("独立输出设置失败：", "Independent output failed: ") + ex.Message;
         }
         finally
         {
@@ -651,7 +623,7 @@ public partial class FanCurveWindow : Window
             FanCurveRestoreOutcome outcome = await MROToolkit.Desktop.Services.FanCurveRestoreService
                 .RestoreAsync();
             if (outcome.FanRespective is bool respective)
-                RespectiveStateChanged?.Invoke(respective);
+                RespectiveStateChanged?.Invoke(FanCurveTarget.RespectiveOn);
             if (!outcome.Handled)
             {
                 StatusText.Text = WpfStrings.L("本机不支持恢复默认曲线", "Restoring the default curve is not supported on this machine");

@@ -44,8 +44,12 @@ public static class Logger
 	// RetainedLogGenerations 代（log.1/2/3.txt），最老的一代直接删除 —— 日志总量有界、且永远能继续写。
 	internal const int RetainedLogGenerations = 3;
 
-	// 日志文件只保留近期内容，旧的运行记录在启动时清理。
+	// 启动时与持续运行期间清理过期轮转日志。
 	internal const int LogRetentionDays = 14;
+	internal const int TelemetryLogIntervalMs = 30000;
+	private const int CleanupIntervalMs = 60 * 60 * 1000;
+	private static long _nextCleanupTick;
+	private static readonly object CrashFileGate = new();
 	private const int MaxPendingEntries = 4096;
 	private const int CrashFileMaxBytes = 2 * 1024 * 1024;
 
@@ -215,13 +219,24 @@ public static class Logger
 
 	public static void WriteLineThrottled(string key, string logMessage, int intervalMs = 5000)
 	{
-		long tickCount = Environment.TickCount64;
-		long orAdd = ThrottleTicks.GetOrAdd(key, -4611686018427387904L);
-		if (tickCount - orAdd >= intervalMs && ThrottleTicks.TryUpdate(key, tickCount, orAdd))
+		if (TryAcquireInterval(key, Environment.TickCount64, intervalMs))
 		{
 			WriteLine(logMessage);
 		}
 	}
+
+    /// <summary>连续采样数值每类最多每 30 秒记录一次，进入普通信息日志。</summary>
+    public static void WriteTelemetry(string key, string logMessage)
+    {
+        if (TryAcquireInterval("telemetry/" + key, Environment.TickCount64, TelemetryLogIntervalMs))
+            WriteInfo(logMessage);
+    }
+
+    internal static bool TryAcquireInterval(string key, long now, int intervalMs)
+    {
+        long previous = ThrottleTicks.GetOrAdd(key, long.MinValue / 2);
+        return now - previous >= intervalMs && ThrottleTicks.TryUpdate(key, now, previous);
+    }
 
 	public static void WriteLineIfChanged(string key, string logMessage)
 	{
@@ -349,6 +364,8 @@ public static class Logger
 		while (Volatile.Read(in _closed) == 0 || !Queue.IsEmpty)
 		{
 			Pending.WaitOne(500);
+			if (Volatile.Read(in _closed) == 0 && Environment.TickCount64 >= Volatile.Read(ref _nextCleanupTick))
+				Cleanup();
 			if (Queue.IsEmpty)
 			{
 				continue;
@@ -589,7 +606,7 @@ public static class Logger
 
 	/// <summary>
 	///  日志自己的故障必须留痕（ 不允许静默）。写进 crash.txt —— 那条路径
-	/// 一次只 AppendAllText 几十字节、文件不设上限也没有"超限轮转"，不会自我递归。
+	/// 追加到 crash.txt，由定期清理控制文件大小。
 	/// </summary>
 	private static void MarkWriteFailure(string note)
 	{
@@ -600,7 +617,8 @@ public static class Logger
 			{
 				Directory.CreateDirectory(directoryName);
 			}
-			File.AppendAllText(crashFile, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [ERROR] log write problem: {note}" + Environment.NewLine, Utf8NoBom);
+			lock (CrashFileGate)
+				File.AppendAllText(crashFile, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [ERROR] log write problem: {note}" + Environment.NewLine, Utf8NoBom);
 		}
 		catch
 		{
@@ -618,8 +636,11 @@ public static class Logger
 			{
 				Directory.CreateDirectory(directoryName);
 			}
-			File.AppendAllText(crashFile, text + Environment.NewLine, Utf8NoBom);
-			Ring.FlushTo(crashFile, CrashRingFlushBytes);
+			lock (CrashFileGate)
+			{
+				File.AppendAllText(crashFile, text + Environment.NewLine, Utf8NoBom);
+				Ring.FlushTo(crashFile, CrashRingFlushBytes);
+			}
 		}
 		catch
 		{
@@ -638,11 +659,17 @@ public static class Logger
 
 	public static void Cleanup()
 	{
+		CleanupDirectory(appPath, DateTime.UtcNow);
+		Volatile.Write(ref _nextCleanupTick, Environment.TickCount64 + CleanupIntervalMs);
+	}
+
+	internal static void CleanupDirectory(string directory, DateTime utcNow)
+	{
 		try
 		{
-			if (!Directory.Exists(appPath)) return;
-			DateTime cutoff = DateTime.UtcNow.AddDays(-LogRetentionDays);
-			foreach (string path in Directory.EnumerateFiles(appPath, "log*.txt", SearchOption.TopDirectoryOnly))
+			if (!Directory.Exists(directory)) return;
+			DateTime cutoff = utcNow.AddDays(-LogRetentionDays);
+			foreach (string path in Directory.EnumerateFiles(directory, "log*.txt", SearchOption.TopDirectoryOnly))
 			{
 				string name = Path.GetFileName(path);
 				if (!name.Equals("log.txt", StringComparison.OrdinalIgnoreCase)
@@ -653,7 +680,8 @@ public static class Logger
 				if (lastWrite < cutoff || !IsRetainedGeneration(name))
 					TryDelete(path);
 			}
-			TrimFileTail(crashFile, CrashFileMaxBytes);
+			lock (CrashFileGate)
+				TrimFileTail(Path.Combine(directory, "crash.txt"), CrashFileMaxBytes);
 		}
 		catch
 		{
@@ -662,9 +690,7 @@ public static class Logger
 
 	private static bool IsRetainedGeneration(string name)
 	{
-		int dot = name.IndexOf('.', 4);
-		int end = name.LastIndexOf('.');
-		return dot >= 0 && end > dot && int.TryParse(name.Substring(dot + 1, end - dot - 1), out int generation)
+		return IsLogGenerationName(name) && int.TryParse(name.Substring(4, name.Length - 8), out int generation)
 			&& generation >= 1 && generation <= RetainedLogGenerations;
 	}
 
@@ -712,7 +738,7 @@ public static class Logger
 			catch
 			{
 			}
-			Pending.Dispose();
+			// 静态通知句柄保留至进程结束，避免尚在收尾的写入线程或日志调用访问已释放句柄。
 		}
 	}
 }

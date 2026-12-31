@@ -167,7 +167,6 @@ public static class HardwareControl
 	private static string _cpuTempSourceLogged = "";
 
 	/// <summary> （当前设备验证：调「节电」后温度必须下降）：上一次记过日志的 CPU 温度值 —— 值一变就必打一行。</summary>
-	private static int _cpuTempLastLoggedValue = -1;
 
 	/// <summary>：上一次读到的厂商功能号 22 原始值（ -1 = 没试/不适用 · 0 = 可读但无效 · &gt;0 = 有效；诊断用）。</summary>
 	private static int _cpuTempLastFunc22Celsius = -1;
@@ -192,9 +191,6 @@ public static class HardwareControl
 	private static int _cpuTempCrossPrevAcpi = -1;
 
 	private static int _cpuTempCrossPrevLhm = -1;
-
-	/// <summary>：`[cpu-temp] LHM 原始` 日志的去重键（ 传感器集合/值/上次变化时刻不变 ⇒ 不重复打 ）。</summary>
-	private static string _cpuTempLhmRawKey = "";
 
 	/// <summary>：LHM「未刷新」判定窗口（毫秒；3 分钟 ）。</summary>
 	internal const long CpuTempLhmWatchMinUnchangedMs = 180000L;
@@ -431,7 +427,7 @@ public static class HardwareControl
 					{
 						hw.ApplyWujieFanDuty(cpuPercent, gpuPercent);
 					}
-					Logger.WriteLineIfChanged("wujie-ec-duty",
+					Logger.WriteTelemetry("wujie-ec-duty",
 						"[fan] 无界 EC 占空比（0x75B/0x75C）：主扇(CPU)=" + rawCpu + "/200 ⇒ " + (rawCpu / 2) + "%"
 						+ " · 副扇(GPU)=" + rawGpu + "/200 ⇒ " + (rawGpu / 2) + "%");
 					MROToolkit.Hardware.ReadFailureBackoff.NoteSuccess("wujie-ec-duty");
@@ -1203,23 +1199,19 @@ public static class HardwareControl
 		string line = $"[cpu-temp] 来源={source}{sensorTag} · 值={celsius}℃ · ACPI={acpi}℃ · {func22Text} · LHM={lhmUpdateKind} · age={ageSeconds:F1}s";
 		bool sourceChanged = !string.Equals(_cpuTempSourceLogged, source, StringComparison.Ordinal);
 		_cpuTempSourceLogged = source;
-		bool valueChanged = _cpuTempLastLoggedValue != celsius;
-		_cpuTempLastLoggedValue = celsius;
 		if (recovered)
 		{
 			//  状态翻转（ 之前三源都没值 ⇒ 现在有了 ）⇒ 默认级别可见地记一行
 			Logger.WriteError("[cpu-temp] ⭐ 已恢复 ✅ —— " + line);
 		}
-		else if (sourceChanged || valueChanged || previous == 0L)
-		{
-			//  来源变化 / 值变化（当前设备复现点：调节电后必须看到这一行 ） / 首次成功 ⇒ 立即记一行
-			Logger.WriteLine(line);
-		}
-		else
-		{
-			//  去重：来源/值都没有状态变化时 60 s 一条心跳（ 含 age ⇒ 能看出刷新间隔 ）
-			Logger.WriteLineThrottled("cpu-temp", line, 60000);
-		}
+        else if (sourceChanged || previous == 0L)
+        {
+            Logger.WriteInfo(line);
+        }
+        else
+        {
+            Logger.WriteTelemetry("cpu-temp", line);
+        }
 	}
 
 	/// <summary>：毫秒 → 人读"距离现在多久"（ -1 ⇒ "从未"；诊断/日志共用 ）。</summary>
@@ -1261,13 +1253,7 @@ public static class HardwareControl
 		}
 	}
 
-	/// <summary>
-	///  （当前设备：CPU 温度 80℃ 不动 · 调节电后真实温度变了显示没变）：
-	///  <b>`[cpu-temp] LHM 原始` 诊断日志</b> —— 列出当前设备 LHM 全部 CPU 温度传感器
-	/// （ 名称 / 值 / 上次变化时刻 / 档位），并标出"本轮是 Update 还是缓存"。
-	/// <para> 去重判据：传感器集合 / 值 / 上次变化时刻（绝对时刻）都不变 ⇒ 不重复打（ 30 s 心跳例外）；
-	///  任何一个值一变 ⇒ 立即打一行（ 当前设备调节电后应能看到 80→7x 的变化行 ）。</para>
-	/// </summary>
+    /// <summary>LHM CPU 温度传感器明细，每 30 秒记录一次。</summary>
 	private static void LogLhmCpuTemperatureRaw(LhmMonitor monitor, string updateKind, int selectedCelsius, string selectedSensor)
 	{
 		IReadOnlyList<LhmMonitor.CpuTemperatureSensorReading> sensors = monitor.CpuTemperatureSensors;
@@ -1294,17 +1280,7 @@ public static class HardwareControl
 			: "sensor=（无有效值）";
 		string line = $"[cpu-temp] LHM 原始：{selectedText} · 来源={updateKind} · CPU硬件={monitor.CpuHardwareCount}"
 			+ $" · LHM更新={FormatAgeSeconds(monitor.LastUpdateAgeMs)}前 · 全部=[{all}]";
-		string dedupKey = selectedText + "|" + monitor.CpuHardwareCount + "|[" + all + "]";
-		if (!string.Equals(_cpuTempLhmRawKey, dedupKey, StringComparison.Ordinal))
-		{
-			_cpuTempLhmRawKey = dedupKey;
-			Logger.WriteLine(line);
-		}
-		else
-		{
-			//  完全没变化 ⇒ 30 s 一条心跳（ 不刷屏）
-			Logger.WriteLineThrottled("cpu-temp-lhm-raw", line, 30000);
-		}
+        Logger.WriteTelemetry("cpu-temp-lhm-raw", line);
 	}
 
 	/// <summary>
@@ -1612,7 +1588,7 @@ public static class HardwareControl
 					//      （ 不刷屏：必须真的恢复过一次才会重记 ）
 					Interlocked.Exchange(ref _gpuTempExternalGoodTick, Environment.TickCount64);
 					Interlocked.Exchange(ref _gpuTempKeepAliveState, 0);
-					Logger.WriteLineIfChanged("bd-gpu-temp-ext",
+					Logger.WriteTelemetry("bd-gpu-temp-ext",
 						$"GPU 温度（⭐ 非 GCU 来源）：⭐ 厂商未提供 ⇒ ⭐ 由 LHM/NVML 取到 {gpuTemp}℃"
 						+ " ⇒ ⭐ 已写回 hw.GpuTemp ＋ ⭐ 打时间戳 ✅（⭐ 主界面那行读的就是它 ✅）");
 					//  状态翻转（ 之前三个来源都没给 ⇒ 现在有了 ）⇒ 默认级别可见地记一行
@@ -1688,7 +1664,7 @@ public static class HardwareControl
 			// 走阶梯退避，退避期内直接跳过这一路读取（成功一次即复位）。
 			// 家族分派收在 FanChannel 里：这里只问"这条路是否由 GCU/EC 直读负责"。
 			// 无界有自己的本地表通道、宝龙达走 WMI，都不进这一支。
-			Logger.WriteLineIfChanged("fan-ec-branch", "[fan] EC 兜底判据：Family=" + MROToolkit.Hardware.FanChannel.FamilyOf(hw) + " · FanInfo新鲜=" + !fanInfoStale + " · CPU=" + cpuFanRPM + "rpm/GPU=" + gpuFanRPM + "rpm · duty=" + hw.CpuFanDuty + "%/" + hw.GpuFanDuty + "% · 退避跳过=" + MROToolkit.Hardware.ReadFailureBackoff.ShouldSkip("acpi-ec-fan"));
+			Logger.WriteTelemetry("fan-ec-branch", "[fan] EC 兜底判据：Family=" + MROToolkit.Hardware.FanChannel.FamilyOf(hw) + " · FanInfo新鲜=" + !fanInfoStale + " · CPU=" + cpuFanRPM + "rpm/GPU=" + gpuFanRPM + "rpm · duty=" + hw.CpuFanDuty + "%/" + hw.GpuFanDuty + "% · 退避跳过=" + MROToolkit.Hardware.ReadFailureBackoff.ShouldSkip("acpi-ec-fan"));
 			if (MROToolkit.Hardware.FanChannel.FamilyOf(hw) is MROToolkit.Hardware.FanChannel.Family.Gcu
 					or MROToolkit.Hardware.FanChannel.Family.TongfangEc
 					or MROToolkit.Hardware.FanChannel.Family.NucUmiLocal
@@ -1712,7 +1688,7 @@ public static class HardwareControl
 					{
 						Logger.WriteError("[fan] 主界面占空比状态=" + dutyState + " · CPU=" + hw.CpuFanDuty + "%/GPU=" + hw.GpuFanDuty + "%（来源=EC 0x75B/0x75C）");
 					}
-					Logger.WriteLineIfChanged("tongfang-ec-fan",
+					Logger.WriteTelemetry("tongfang-ec-fan",
 						"[fan] GCU FanInfo 缺失 ⇒ EC 只读兜底：CPU=" + gcuCpuFanRpm + "rpm/" + hw.CpuFanDuty + "% · GPU=" + gcuGpuFanRpm + "rpm/" + hw.GpuFanDuty + "%");
 				}
 				else
@@ -1735,7 +1711,7 @@ public static class HardwareControl
 					{
 						gpuFanRPM = secondaryFanRpm;
 					}
-					Logger.WriteLineIfChanged("wujie-ec-fan",
+					Logger.WriteTelemetry("wujie-ec-fan",
 						"[fan] 无界 EC 风扇转速：主扇(CPU)=" + (mainFanRpm >= 0 ? mainFanRpm + "rpm" : "读不到")
 						+ " · 副扇(GPU)=" + (secondaryFanRpm >= 0 ? secondaryFanRpm + "rpm" : "读不到")
 						+ "（EC 为准，覆盖 GCU FanInfo）");
@@ -2223,7 +2199,7 @@ public static class HardwareControl
 		int mhz = MROToolkit.Gpu.D3dkmtGpu.MemoryClockMhz(reading);
 		if (mhz > 0)
 		{
-			Logger.WriteLineIfChanged("gpu-memclock-d3dkmt",
+			Logger.WriteTelemetry("gpu-memclock-d3dkmt",
 				"[gpu-telemetry] 显存频率来源=D3DKMT ⇒ " + mhz + "MHz（NVML 未给出）");
 		}
 		return mhz;
@@ -2241,7 +2217,7 @@ public static class HardwareControl
 		int celsius = MROToolkit.Gpu.D3dkmtGpu.TemperatureCelsius(reading);
 		if (celsius > 0)
 		{
-			Logger.WriteLineIfChanged("gpu-temp-d3dkmt",
+			Logger.WriteTelemetry("gpu-temp-d3dkmt",
 				"[gpu-telemetry] GPU 温度来源=D3DKMT ⇒ " + celsius + "℃（LHM/NVML 未给出）");
 		}
 		return celsius;
@@ -2291,7 +2267,7 @@ public static class HardwareControl
 	/// <summary>
 	///  （当前设备：CPU/GPU 占用率显示不对）：<b>`[usage]` 诊断日志</b>
 	/// —— 格式：<c>[usage] cpu=37%（来源=… · 采样间隔=1000ms）· gpu=12%（来源=… · engine=graphics(core) · 采样间隔=1500ms）</c>
-	/// <para> 去重：值变化 ≥5 个百分点 / 来源变化 / 首次 ⇒ 立即一行；否则 60 s 一条心跳（ 不刷屏）。</para>
+	/// <para>来源或数据可用性变化时立即记录，连续数值采样每 30 秒记录一次。</para>
 	/// <para> 取不到新鲜值的那一项如实写 <c>—</c>（ 不写 0% 冒充 ）。</para>
 	/// </summary>
 	private static void LogUsageIfChanged()
@@ -2307,26 +2283,21 @@ public static class HardwareControl
 			? ($"{gpuVal}%（来源={_gpuUsageSource} · engine={_gpuUsageEngine} · 采样间隔={FormatUsageInterval(_gpuUsageIntervalMs)}）")
 			: "—（没有新鲜值）";
 		string line = $"[usage] cpu={cpuPart} · gpu={gpuPart}";
-		bool significant = false;
-		if (cpuFresh || gpuFresh)
-		{
-			significant = (cpuVal < 0 || gpuVal < 0)
-				|| Math.Abs(cpuVal - _usageLastLoggedCpu) >= 5
-				|| Math.Abs(gpuVal - _usageLastLoggedGpu) >= 5
-				|| !string.Equals(_usageLastLoggedCpuSource, _cpuUsageSource, StringComparison.Ordinal)
-				|| !string.Equals(_usageLastLoggedGpuSource, _gpuUsageSource, StringComparison.Ordinal);
-		}
+        bool stateChanged = (cpuVal >= 0) != (_usageLastLoggedCpu >= 0)
+            || (gpuVal >= 0) != (_usageLastLoggedGpu >= 0)
+            || !string.Equals(_usageLastLoggedCpuSource, _cpuUsageSource, StringComparison.Ordinal)
+            || !string.Equals(_usageLastLoggedGpuSource, _gpuUsageSource, StringComparison.Ordinal);
 		_usageLastLoggedCpu = cpuVal;
 		_usageLastLoggedGpu = gpuVal;
 		_usageLastLoggedCpuSource = _cpuUsageSource;
 		_usageLastLoggedGpuSource = _gpuUsageSource;
-		if (significant)
+		if (stateChanged)
 		{
-			Logger.WriteLine(line);
+			Logger.WriteInfo(line);
 		}
 		else
 		{
-			Logger.WriteLineThrottled("usage", line, 60000);
+			Logger.WriteTelemetry("usage", line);
 		}
 	}
 
@@ -2532,7 +2503,7 @@ public static class HardwareControl
 					}
 					if (Logger.TryMarkChanged("intel-l0-values", l0Detail))
 					{
-						Logger.WriteError("[intel-l0] " + l0Detail);
+						Logger.WriteTelemetry("intel-l0-values", "[intel-l0] " + l0Detail);
 					}
 					_ = changed;
 				}
@@ -2554,7 +2525,7 @@ public static class HardwareControl
 				bool adlDiscarded = false;
 				if (adlPower > 150f)
 				{
-					Logger.WriteLine("[gpu-power] ⛔ ADL 核显功耗读数不可信（" + adlPower.ToString("F1") + "W，超出核显合理上限）⇒ 丢弃，不参与显示");
+					Logger.WriteTelemetry("gpu-power-adl-discarded", "[gpu-power] ⛔ ADL 核显功耗读数不可信（" + adlPower.ToString("F1") + "W，超出核显合理上限）⇒ 丢弃，不参与显示");
 					adlDiscarded = true;
 					adlPower = 0f;
 				}
@@ -2568,7 +2539,7 @@ public static class HardwareControl
 					: "[gpu-power] AMD 核显功耗来源=" + adlSource + " ⇒ " + adlPower.ToString("F1") + "W（LHM 无值时的兜底）";
 				if (Logger.TryMarkChanged("gpu-power-adl-selected", adlSelected))
 				{
-					Logger.WriteError(adlSelected);
+					Logger.WriteTelemetry("gpu-power-adl-selected", adlSelected);
 				}
 			}
 			else if (AdlPowerReader.Frozen)
@@ -2577,8 +2548,8 @@ public static class HardwareControl
 				gpuPower = null;
 			}
 		}
-		// （当前设备：「4070 功耗也不对」）：只读诊断 —— 把原始来源打出来（同值去重，不刷屏）
-		Logger.WriteLineIfChanged("gpu-power-raw",
+		// 功耗来源数值按采样日志间隔记录。
+		Logger.WriteTelemetry("gpu-power-raw",
 			$"[gpu-power] vendor={num2:F1}W · nvml={(gpuPowerViaNvml.HasValue ? gpuPowerViaNvml.Value.ToString("F1") : "null")}W · resolved={(gpuPower.HasValue ? gpuPower.Value.ToString("F1") : "null")}W");
 		// 功耗字段真的被刷新了 ⇒ 打时间戳（ 界面新鲜度判据只看这个 ）
 		//    必须放在这里（写值之后），不能放方法入口 —— 入口到这儿之间有好几道早退，

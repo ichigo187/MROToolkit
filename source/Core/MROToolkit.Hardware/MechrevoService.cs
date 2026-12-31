@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Globalization;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -179,6 +179,7 @@ public class MechrevoService
 	{
 		get
 		{
+			if (_hw.SuspendBuiltInModeReads) return 3;
 			if (_hw.IsNucUmiFamily)
 			{
 				if (_hw.UsesNucPerformanceMode)
@@ -187,15 +188,18 @@ public class MechrevoService
 				}
 				return TongfangEcControl.TryReadVisualMode(out int ecMode) ? ecMode : -1;
 			}
-			return _hw.IsSoftwareCustomModeActive ? 3
-				: (_hw.IsIp3Mold || _hw.IsEmdoorEwmiMachine || _hw.UsesWujie16ProWmi) && _hw.OperatingMode < 0 ? -1 : OpToMode(_hw.OperatingMode);
+			return ResolveCurrentMode(_hw.SuspendBuiltInModeReads, _hw.OperatingMode);
 		}
 	}
+
+	internal static int ResolveCurrentMode(bool suspendBuiltInReads, int operatingMode) =>
+		suspendBuiltInReads ? 3 : OpToMode(operatingMode);
 
 	/// <summary>切换失败后主动获取 GCU 当前模式，用于纠正显示。
 	/// GCU 对紧连切换指令处理慢（数秒）且完成后推送不及时，因此周期性 GETSTATUS 直至拿到变化后的稳定值。</summary>
 	public async Task<int> RefreshCurrentModeAsync(int fallbackMode, CancellationToken cancellationToken = default)
 	{
+		if (_hw.SuspendBuiltInModeReads) return 3;
 		if (_hw.UsesEmdoorEwmi)
 		{
 			await _hw.RequestEmdoorRefreshAsync(cancellationToken).ConfigureAwait(false);
@@ -401,7 +405,7 @@ public class MechrevoService
 	{
 		if (op < 0 || op > 3)
 		{
-			return 0;
+			return -1;
 		}
 		return PowerModeMapping.ToVisualMode((ConsoleOperatingMode)op);
 	}
@@ -1125,6 +1129,17 @@ public class MechrevoService
 				return false;
 
 			return fields.All(field => TryApplyPowerLimitViaBackend(field.Key, field.Value));
+		}
+		// 声明的 MSR 字段由本地通道完整处理，失败时直接返回，避免改走其他控制通道。
+		if (_hw?.UsesDeclaredIntelMsrPower == true)
+		{
+			foreach (var field in fields.Where(field => field.Key is "PL1" or "PL2" or "CpuTccOffset").ToArray())
+			{
+				cancellationToken.ThrowIfCancellationRequested();
+				if (!TryApplyPowerLimitViaBackend(field.Key, field.Value)) return false;
+				fields.Remove(field.Key);
+			}
+			if (fields.Count == 0) return true;
 		}
 		// （当前设备：PL1/PL2 不可调 · 日志 WriteFirmwareField:PL1=120 -> Failed）
 		bool intelXingyaoMsr = _hw != null && MROToolkit.Hardware.CpuVendor.IsIntel
@@ -1891,6 +1906,8 @@ public class MechrevoService
 
 	internal static async Task<bool> SwitchFanRespective(MechrevoHw? hw, bool on)
 	{
+		if (on && (!FanIndependentOutput.Enabled(hw)
+            || (!FanIndependentOutput.IsCustomActive && hw?.OperatingMode != 3))) return false;
 		try
 		{
 			// （C-1 第 2 步分类 ①）：分路风扇曲线是 GCU 专属通路 ⇒ 真正需要 GCU。
@@ -4496,7 +4513,7 @@ public class MechrevoService
 	{
 		MechrevoHw hw = _hw;
 		bool intelMsrPower = hw != null && MROToolkit.Hardware.CpuVendor.IsIntel
-			&& !hw.IsNucUmiFamily && (!MechrevoHw.IsGcuServiceInstalled || hw.UsesWujie16ProWmi);
+			&& !hw.IsNucUmiFamily && (hw.UsesDeclaredIntelMsrPower || !MechrevoHw.IsGcuServiceInstalled || hw.UsesWujie16ProWmi);
 		if (hw == null || (!hw.UsesBaolongda && !hw.SmuCustomApu && !intelMsrPower))
 		{
 			return false; //  不是宝龙达/无界 APU/Intel MSR 在管事 ⇒ 原样交给 GCU
@@ -4521,7 +4538,7 @@ public class MechrevoService
 		}
 		if (isTccSwitch)
 		{
-			if (!intelMsrPower || !hw.UsesWujie16ProWmi)
+			if (!intelMsrPower || (!hw.UsesWujie16ProWmi && !hw.UsesDeclaredIntelMsrPower))
 			{
 				return false;
 			}
@@ -4533,6 +4550,12 @@ public class MechrevoService
 				return restored;
 			}
 			return true;
+		}
+		if (hw.UsesDeclaredIntelMsrPower)
+		{
+			if (result <= 0 || (!isPl1 && !isPl2 && !isTempWall)) return false;
+			return hw.TryApplyCpuPowerLimitViaBackend(true, isPl1 ? result : 0, isPl2 ? result : 0,
+				isTempWall ? result : 0, out bool msrConfirmed) && msrConfirmed;
 		}
 		// 40 系（宝龙达 MRID6-23）有功能号 23 ⇒ 继续走下面的原 WMI 路径，行为不变
 		if (hw.IsBaolongda30Series || hw.SmuCustomApu || MROToolkit.Hardware.CustomModeRoute.DeclaredSmu)
@@ -5193,6 +5216,20 @@ public class MechrevoService
 
 public Task<bool> SetKeyboardEffect(string effect, int light = 4, int speed = 1, string direction = "None", Color? singleColor = null, bool save = false)
 	{
+		if (ExternalLightingControl.Active)
+			return Task.FromResult(ExternalLightingControl.ApplyState?.Invoke(!MechrevoHw.IsLightEffectOff(effect), light * 25) == true);
+		if (TongfangEcKeyboard.IsFourZone)
+		{
+			var stored = LightingSettingsStore.Load("Keyboard/Ctrl", effect);
+			var settings = stored with
+			{
+				Effect = effect, Speed = speed,
+				Direction = direction is "LeftRight" or "RightLeft" ? direction : stored.Direction,
+				ColorArgb = singleColor?.ToArgb() ?? stored.EffectiveColorArgb(),
+				UsePresetColor = singleColor.HasValue ? false : stored.UsePresetColor
+			};
+			return Task.Run(() => TongfangEcKeyboard.ApplyFourZone(settings, !MechrevoHw.IsLightEffectOff(effect), light));
+		}
 		if (_hw?.UsesIp3Wmi == true)
 			return _hw.SetIp3BacklightAsync(MechrevoHw.IsLightEffectOff(effect) ? 0 : Math.Max(1, Ip3Wmi.UiBacklightLevel(light)));
 		// 白光键盘没有颜色/灯效/速度：效果只决定开关，亮度沿用 EC 当前档位。
@@ -5232,6 +5269,16 @@ public Task<bool> SetKeyboardEffect(string effect, int light = 4, int speed = 1,
 
 	public Task<bool> SetKeyboardBrightnessPreservingEffect(int level0to4)
 	{
+		if (ExternalLightingControl.Active)
+			return Task.FromResult(ExternalLightingControl.ApplyState?.Invoke(level0to4 > 0, level0to4 * 25) == true);
+		if (TongfangEcKeyboard.IsFourZone)
+			return Task.FromResult(TongfangEcKeyboard.ApplyFromSettings(null, level0to4 > 0, level0to4));
+		if (KeyboardFirmwareEffects.IsFourZone(_hw?.Capabilities?.KeyboardType ?? 0))
+		{
+			var stored = LightingSettingsStore.Load("Keyboard/Ctrl", "Single");
+			return SetKeyboardEffect(stored.Effect, level0to4, stored.Speed, stored.Direction,
+				Color.FromArgb(stored.EffectiveColorArgb()));
+		}
 		if (_hw?.UsesIp3Wmi == true) return _hw.SetIp3BacklightAsync(Ip3Wmi.UiBacklightLevel(level0to4));
 		// 通道判定只记"变化"：界面拨亮度时一眼能看出到底走的是 EC（0x78C）还是别的通道。
 		bool useEcForBrightness = ShouldUseEcKeyboardLight();
@@ -5474,6 +5521,8 @@ public Task<bool> SetKeyboardEffect(string effect, int light = 4, int speed = 1,
 
 	public async Task<bool> SetLightEffect(string topic, string effect, int light = 4, int speed = 1, string direction = "None", Color? singleColor = null, bool save = true)
 	{
+		if (ExternalLightingControl.OwnsChannel(topic))
+			return ExternalLightingControl.ApplyChannel?.Invoke(new(topic, effect, !MechrevoHw.IsLightEffectOff(effect), light, speed, singleColor?.ToArgb())) == true;
 		if (topic == "HidLightbar/Ctrl" && effect == "Wave" && direction == "None")
 			direction = LightingSettingsStore.Load(topic, effect).Direction;
 		try
@@ -5888,6 +5937,13 @@ public Task<bool> SetKeyboardEffect(string effect, int light = 4, int speed = 1,
 					Logger.WriteLine("SetLightEffect per-key clean payload: " + System.Text.Json.JsonSerializer.Serialize(payload));
 				}
 			}
+			if (topic == "Keyboard/Ctrl" && KeyboardFirmwareEffects.IsFourZone(_hw.Capabilities.KeyboardType))
+			{
+				var fourZoneSettings = LightingSettingsStore.Load(topic, effect) with { Effect = effect };
+				payload["color"] = FourZoneKeyboard.BuildGcuColor(fourZoneSettings);
+				payload["MonochromeIndex"] = "33";
+				payload["direction"] = direction is "LeftRight" or "RightLeft" ? direction : fourZoneSettings.Direction;
+			}
 			// 灯带 / Logo 的 SetEffectALL 也补 ColorBuffer 的 ID。
 			// ColorBuffer 每项必须带 ID，缺少 ID 时整条灯效命令不会生效。
 			// 这是 GCU 的通用要求，不是键盘专属：同一条灯带上"能开关、能调亮度、但效果/颜色选了不生效"
@@ -5946,6 +6002,10 @@ public Task<bool> SetKeyboardEffect(string effect, int light = 4, int speed = 1,
 
 	public Task<bool> SetKeyboardPower(bool on)
 	{
+		if (ExternalLightingControl.Active)
+			return Task.FromResult(ExternalLightingControl.ApplyState?.Invoke(on, Program.rgb?.Brightness ?? 100) == true);
+		if (TongfangEcKeyboard.IsFourZone)
+			return Task.Run(() => TongfangEcKeyboard.ApplyFromSettings(null, on));
 		if (_hw?.UsesIp3Wmi == true) return _hw.SetIp3BacklightPowerAsync(on);
 		if (!on)
 		{
@@ -6017,6 +6077,12 @@ public Task<bool> SetKeyboardEffect(string effect, int light = 4, int speed = 1,
 				breathingIndex: settings.BreathingIndex,
 				colorBufferArgb: colorBuffer,
 				colorBlocks: blocks.BlockCount);
+			if (KeyboardFirmwareEffects.IsFourZone(_hw.Capabilities.KeyboardType))
+			{
+				payload["color"] = FourZoneKeyboard.BuildGcuColor(settings with { Effect = effect });
+				payload["direction"] = settings.Direction;
+				payload["MonochromeIndex"] = "33";
+			}
 			await _hw.Publish(KeyboardCtrlPayload.Topic, payload).ConfigureAwait(continueOnCapturedContext: false);
 			Logger.WriteError($"[kbd] Keyboard/Ctrl SetEffectALL effect={effect} light={light} speed={speed} mono={monoIndex} color={DescribeKeyboardCtrlColor(singleColor)} 结果=已发送 payload={KeyboardCtrlPayload.Serialize(payload)}");
 			return true;
@@ -6222,6 +6288,8 @@ public Task<bool> SetKeyboardEffect(string effect, int light = 4, int speed = 1,
 
 	public async Task<bool> PublishLightPower(string topic, bool on)
 	{
+		if (ExternalLightingControl.OwnsChannel(topic))
+			return ExternalLightingControl.ApplyChannel?.Invoke(new(topic, Power: on)) == true;
 		// 未适配机型（保守模式）不下发灯光电源：这类机器连灯是哪条通道都还没确认。
 		if (MROToolkit.Hardware.DeclarationRuntime.ConservativeMode)
 		{
@@ -6381,6 +6449,8 @@ public Task<bool> SetKeyboardEffect(string effect, int light = 4, int speed = 1,
 
 	public async Task<bool> SetLightPower(string topic, bool on)
 	{
+		if (ExternalLightingControl.OwnsChannel(topic))
+			return ExternalLightingControl.ApplyChannel?.Invoke(new(topic, Power: on)) == true;
 		if (!(await PublishLightPower(topic, on).ConfigureAwait(continueOnCapturedContext: false)))
 		{
 			return false;

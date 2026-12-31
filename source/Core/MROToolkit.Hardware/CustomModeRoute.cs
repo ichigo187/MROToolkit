@@ -13,13 +13,13 @@ internal static class CustomModeRoute
 {
     internal const string Feature = "customMode";
 
-    /// <summary>声明表里写明的通道名（小写）；未声明返回空串。</summary>
+    /// <summary>按处理器解析后的声明通道名（小写）；未声明返回空串。</summary>
     internal static string Declared
     {
         get
         {
             string channel = DeclarationRuntime.ChannelOf(Feature);
-            return (channel ?? string.Empty).Trim().ToLowerInvariant();
+            return ResolveProcessorChannel(channel, DeclarationRuntime.Param(Feature, "intelChannel"), CpuVendor.IsIntel);
         }
     }
 
@@ -28,6 +28,15 @@ internal static class CustomModeRoute
 
     /// <summary>声明自定义档的功耗走 SMU（宝龙达 30 系 / T14，无界与星耀 APU）。</summary>
     internal static bool DeclaredSmu => string.Equals(Declared, "smu", StringComparison.Ordinal);
+
+    /// <summary>按处理器选择声明的本地功耗后端，其余平台保留原声明。</summary>
+    internal static string ResolveProcessorChannel(string? channel, string? intelChannel, bool isIntel)
+    {
+        string selected = isIntel && !string.IsNullOrWhiteSpace(intelChannel) ? intelChannel : channel ?? string.Empty;
+        return selected.Trim().ToLowerInvariant();
+    }
+
+    internal static bool DeclaredIntelMsr => string.Equals(Declared, "intel-msr", StringComparison.Ordinal);
 
     /// <summary>自定义档由固件档位承担（EC 档位 / GCU 固件槽 / 同方通用路子）⇒ 不短路，交给原路径。</summary>
     internal static bool DeclaredFirmwareSlot

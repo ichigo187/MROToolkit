@@ -1,4 +1,4 @@
-// 同方 EC 风扇表：风扇曲线的保存/应用（后端）。表写入、隔离位、斜坡、温度轴记忆都在这里。
+// 同方 EC 风扇表：风扇曲线的保存/应用（后端）。表写入、斜坡、温度轴记忆都在这里。
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -25,35 +25,44 @@ namespace MROToolkit.Hardware
 			// 五点机型（温度轴由固件固定）：只写五个占空比字节，不碰隔离位与斜坡。
 			if (EcFanFivePoint.InUse)
 			{
-				int[] fiveDuties = EcFanFivePoint.Sample(cpuTemps, cpu);
-				bool fiveOk = EcFanFivePoint.TrySet(fiveDuties, out string fiveDetail);
-				Logger.WriteError("[tongfang-ec] 五点风扇" + (fiveOk ? "已写入：" : "写入失败：") + fiveDetail);
-				PerfModeSettings fiveBefore = PerfModeStore.LoadSettings(modeId);
-				PerfModeStore.SaveSettings(modeId, fiveBefore with
+				EcTransactionGate.Enter();
+				try
 				{
-					CpuFanDuty = cpu,
-					GpuFanDuty = gpu,
-					FanCurveOn = fiveOk ? true : (fiveBefore.FanCurveOn ?? false)
-				});
-				RememberTemps(modeId, cpuTemps, gpuTemps);
-				return new FanCurveApplyOutcome(fiveOk ? FanCurveApplyStatus.Applied : FanCurveApplyStatus.SaveFailed, fiveDetail);
+					int[] fiveDuties = EcFanFivePoint.Sample(cpuTemps, cpu);
+					bool fiveOk = EcFanFivePoint.TrySet(fiveDuties, out string fiveDetail);
+					Logger.WriteError("[tongfang-ec] 五点风扇" + (fiveOk ? "已写入：" : "写入失败：") + fiveDetail);
+					PerfModeSettings fiveBefore = PerfModeStore.LoadSettings(modeId);
+					PerfModeStore.SaveSettings(modeId, fiveBefore with
+					{
+						CpuFanDuty = cpu,
+						GpuFanDuty = gpu,
+						FanCurveOn = fiveOk ? true : (fiveBefore.FanCurveOn ?? false)
+					});
+					RememberTemps(modeId, cpuTemps, gpuTemps);
+					if (fiveOk) EcFanFivePointMaintenance.NoteSavedCurveApplied();
+					return new FanCurveApplyOutcome(fiveOk ? FanCurveApplyStatus.Applied : FanCurveApplyStatus.SaveFailed, fiveDetail);
+				}
+				finally
+				{
+					EcTransactionGate.Exit();
+				}
 			}
 			bool ok = NucFanTable.TryApply(cpuTemps, cpu, gpuTemps, gpu, "应用", out string detail, NucFanTable.GpuCurveSupported);
-			// 曲线没写进去就别再动隔离位/斜坡，避免留下半截状态（隔离位已置、表还是旧的）。
-			string isoDetail = "隔离位未改（曲线未写入）";
+			// 曲线成功后再写斜坡，独立输出由自定义档入口处理。
+
 			string rampDetail = "斜坡未改（曲线未写入）";
-			bool isolated = false;
+
 			bool ramp = false;
 			if (ok)
 			{
-				isolated = NucFanTable.TrySetFanIsolated(true, out isoDetail);
+
 				PerfModeSettings savedSettings = PerfModeStore.LoadSettings(modeId);
 				ramp = NucFanTable.TrySetFanRamp(savedSettings.FanSwitchSpeedOn == true,
 					savedSettings.FanSwitchSpeedMs ?? 300, out rampDetail);
 			}
 			RememberTemps(modeId, cpuTemps, gpuTemps);
-			// 表/隔离位/斜坡没全成就不置「已启用」，否则开机自动接管和窗口状态都按已启用走。
-			ok = ok && isolated && ramp;
+			// 表/斜坡没全成就不置「已启用」，否则开机自动接管和窗口状态都按已启用走。
+			ok = ok && ramp;
 			PerfModeSettings beforeSettings = PerfModeStore.LoadSettings(modeId);
 			PerfModeStore.SaveSettings(modeId, beforeSettings with
 			{
@@ -61,7 +70,7 @@ namespace MROToolkit.Hardware
 				GpuFanDuty = gpu,
 				FanCurveOn = ok ? true : beforeSettings.FanCurveOn
 			});
-			detail += " " + isoDetail + " " + rampDetail;
+			detail += " " + " " + rampDetail;
 			Logger.WriteError("[tongfang-ec] 自定义风扇应用 ok=" + ok + " " + detail);
 			return new FanCurveApplyOutcome(
 				ok ? FanCurveApplyStatus.Applied : FanCurveApplyStatus.SaveFailed, detail);

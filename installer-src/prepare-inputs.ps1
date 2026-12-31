@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 param(
     [Parameter(Mandatory)][string]$PublishDir,
     [Parameter(Mandatory)][string]$StageDir,
@@ -54,7 +54,15 @@ foreach ($line in $lines) {
     }
     $target = "installer-src/$path"
     if ($inputs.ContainsKey($target) -or $path -in 'files/PawnIO/*','files/UWACPIDriver/*') { continue }
-    if ($path -in 'files/usbmmidd_v2/*','files/GCU/logo/Language/*.json') {
+    if ($path -eq 'files/TopLapRGB/*') {
+        $componentRoot = Join-Path $publish 'TopLapRGB'
+        $components = @(Get-ChildItem -LiteralPath $componentRoot -File -Recurse)
+        if (!$components.Count) { throw 'Missing TopLapRGB backend components.' }
+        foreach ($component in $components) {
+            $relative = [IO.Path]::GetRelativePath($componentRoot, $component.FullName).Replace('\','/')
+            Add-InputFile "installer-src/files/TopLapRGB/$relative" $component.FullName
+        }
+    } elseif ($path -in 'files/usbmmidd_v2/*','files/GCU/logo/Language/*.json') {
         $dir = Split-Path $path
         $files = @(Get-ChildItem -LiteralPath "$PSScriptRoot/$dir" -File -Recurse -Filter (Split-Path $path -Leaf))
         if (!$files.Count) { throw "Missing installer inputs: $path" }
@@ -63,7 +71,7 @@ foreach ($line in $lines) {
         }
     } elseif ($path.StartsWith('files/GCU/payload/')) {
         Add-InputFile $target (Join-Path $GcuDir (Split-Path $path -Leaf))
-    } elseif ($path -match '^files/(MROToolkit\.(exe|deps\.json|runtimeconfig\.json)|[^/]+\.dll|Language/[^/]+/MROToolkit.*\.dll|Install-PawnIO\.ps1|Fonts/[^/]+\.ttf|Assets/Resources/[^/]+\.png)$') {
+    } elseif ($path -match '^files/(MROToolkit\.(exe|deps\.json|runtimeconfig\.json)|MROToolkit\.GpuWorker\.(exe|deps\.json|runtimeconfig\.json)|[^/]+\.dll|Language/[^/]+/MROToolkit.*\.dll|Install-PawnIO\.ps1|Fonts/[^/]+\.ttf|Assets/Resources/[^/]+\.png)$') {
         Add-InputFile $target (Join-Path $publish $path.Substring(6))
     } else {
         Add-InputFile $target "$PSScriptRoot/$path"

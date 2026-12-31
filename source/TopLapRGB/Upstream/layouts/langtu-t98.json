@@ -1,0 +1,21 @@
+{
+  "format": "toplaprgb.layout",
+  "version": 2,
+  "id": "langtu-t98",
+  "name": "LANGTU T98 RGB (ANSI)",
+  "category": "keyboard",
+  "template": "ansi-104",
+  "overrides": {
+    "remove": [
+      "Home",
+      "WinR"
+    ],
+    "rename": [
+      {
+        "from": "Menu",
+        "to": "Fn",
+        "label": "Fn"
+      }
+    ]
+  }
+}

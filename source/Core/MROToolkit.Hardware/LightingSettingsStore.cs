@@ -320,6 +320,7 @@ internal static class LightingSettingsStore
 		bool explicitPower = false;
 		int[]? manualIndexes = null;
 		int[] mixColors = null;
+		int[]? zoneColors = null;
 		int breathingIndex = 1;
 		int monoIndex = 4;
 		bool usePreset = false;
@@ -416,6 +417,17 @@ internal static class LightingSettingsStore
 				}
 				break;
 			}
+			case "zonecolors":
+			{
+				string[] parts = text2.Split(',');
+				if (parts.Length != 4) break;
+				int[] parsed = new int[4];
+				bool valid = true;
+				for (int i = 0; i < parsed.Length; i++)
+					valid &= int.TryParse(parts[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed[i]);
+				if (valid) zoneColors = parsed;
+				break;
+			}
 			case "mixcolors":
 			{
 				if (!string.IsNullOrWhiteSpace(text2))
@@ -465,7 +477,7 @@ internal static class LightingSettingsStore
 			}
 		}
 		}
-		return new LightChannelSettings(effect, light, speed, colorArgb, powerOn && explicitPower, manualIndexes, breathingIndex, monoIndex, usePreset, explicitPower, mixColors, brightnessPct) { Direction = direction };
+		return new LightChannelSettings(effect, light, speed, colorArgb, powerOn && explicitPower, manualIndexes, breathingIndex, monoIndex, usePreset, explicitPower, mixColors, brightnessPct) { Direction = direction, ZoneColors = zoneColors };
 	}
 
 	private static string Serialize(LightChannelSettings settings)
@@ -480,7 +492,7 @@ internal static class LightingSettingsStore
 			}
 			stringBuilder.Append(colors[i].ToString(CultureInfo.InvariantCulture));
 		}
-		return string.Join('\n', new string[14]
+		return string.Join('\n', new string[15]
 		{
 			"effect=" + settings.Effect,
 			"direction=" + settings.Direction,
@@ -496,6 +508,7 @@ internal static class LightingSettingsStore
 			"monoindex=" + settings.MonochromeIndex.ToString(CultureInfo.InvariantCulture),
 			"usepreset=" + (settings.UsePresetColor ? "1" : "0"),
 			"mixcolors=" + string.Join(",", (settings.MixColors ?? LightChannelSettings.DefaultMixColors).Select(c => c.ToString(CultureInfo.InvariantCulture))),
+			"zonecolors=" + string.Join(",", (settings.ZoneColors ?? []).Select(c => c.ToString(CultureInfo.InvariantCulture))),
 			stringBuilder.ToString(),
 			string.Empty
 		});

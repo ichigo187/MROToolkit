@@ -62,6 +62,7 @@ internal static class WpfBackend
     }
 
     internal static bool UiAuditMode => MROToolkit.Program.UiAuditMode;
+    internal static bool LightingUiPreviewMode => MROToolkit.Program.LightingUiPreviewMode;
 
     internal static string ReleaseVersion => MROToolkit.Program.ReleaseVersion;
 
@@ -1119,8 +1120,8 @@ internal static bool XingyaoSetKeyboardSleepTimeout(bool alwaysOn, out string de
     internal static void SyncTongfangQuickSwitches(MechrevoHw? hw) => TongfangEcQuickSwitches.Sync(hw);
 
 
-    /// <summary>UEFI 显卡复用变量是否存在。</summary>
-    internal static bool UefiMuxVariablePresent => UefiGpuMux.HasMuxVariable;
+    /// <summary>本机固件是否提供可解码的显示路由。</summary>
+    internal static bool UefiMuxVariablePresent => HwOrProgram?.HasFirmwareDisplayRoute == true;
 
     /// <summary>写 UEFI 冷切换档位。</summary>
     internal static bool UefiWriteColdMode(int visualMode, out string detail) => UefiGpuMux.TryWriteColdMode(visualMode, out detail);
@@ -1547,6 +1548,13 @@ internal static bool XingyaoSetKeyboardSleepTimeout(bool alwaysOn, out string de
     }
 
     internal static string KeyboardKindOverride => EcKeyboardLight.ForcedKindName;
+
+    internal static bool IsFourZoneKeyboard()
+    {
+        if (KeyboardKindOverride != "auto") return KeyboardKindOverride == "four";
+        if (TongfangEcKeyboard.Active) return TongfangEcKeyboard.IsFourZone;
+        return KeyboardFirmwareEffects.IsFourZone(HwOrProgram?.Capabilities?.KeyboardType ?? 0);
+    }
 
     /// <summary>UMI/NUC 灯带走本地 ACPI 通道（与 GCU 服务通道不同）。</summary>
     internal static bool NucLightbarSetPower(bool on) => UmiLightbar.SetPower(on);

@@ -8,6 +8,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using MROToolkit;
 using MROToolkit.Helpers;
 using Microsoft.Win32;
@@ -18,6 +19,9 @@ namespace MROToolkit.Desktop;
 
 public partial class SettingsWindow : Window
 {
+    private double _settingsNavIndicatorY;
+    private bool _settingsNavIndicatorInitialized;
+    private int _settingsNavAnimationVersion;
     private readonly OriginalStyleWindow _owner;
     private readonly bool _embedded;
     private readonly FrameworkElement? _viewRoot;
@@ -52,10 +56,29 @@ public partial class SettingsWindow : Window
         if (_embedded && _viewRoot != null)
         {
             _viewRoot.Margin = new Thickness(0);
+            SettingsScrollViewer.Style = (Style)FindResource("WidePageScrollViewer");
+            if (SettingsScrollViewer.Content is FrameworkElement pageContent)
+            {
+                pageContent.Margin = new Thickness(0);
+            }
+            SettingsPageTitle.Margin = new Thickness(2, 0, 12, 18);
             _viewRoot.Resources = Resources;
             Resources = new ResourceDictionary();
         }
         SettingsNavigation.SelectedIndex = 0;
+        SettingsNavigation.SizeChanged += (_, _) => UpdateSettingsNavIndicator(false);
+        SettingsNavigation.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, _) => UpdateSettingsNavIndicator(false)));
+        if (_viewRoot != null)
+        {
+            _viewRoot.Loaded += (_, _) => UpdateSettingsNavIndicator(false);
+            _viewRoot.IsVisibleChanged += (_, e) =>
+            {
+                if (e.NewValue is true)
+                {
+                    UpdateSettingsNavIndicator(false);
+                }
+            };
+        }
         RepositoryLinkText.Text = MROToolkit.Update.UpdateChecker.RepositoryUrl;
         try
         {
@@ -246,6 +269,144 @@ public partial class SettingsWindow : Window
 		}
 		SettingsPageTitle.Text = selected.Content as string ?? string.Empty;
 		SettingsScrollViewer.ScrollToTop();
+		UpdateSettingsNavIndicator(true);
+	}
+
+	private void UpdateSettingsNavIndicator(bool animate)
+	{
+		if (SettingsNavSelectionIndicator == null || SettingsNavSelectionIndicatorPrevious == null || SettingsNavigation == null)
+		{
+			return;
+		}
+		if (SettingsNavigation.SelectedItem is not ListBoxItem selected || !selected.IsVisible || selected.ActualHeight <= 0) return;
+		Point origin = selected.TransformToAncestor(SettingsNavigation.Parent as Visual).Transform(new Point(0, 0));
+		double targetY = origin.Y + selected.ActualHeight / 2 - SettingsNavSelectionIndicator.Height / 2;
+		double previousY = _settingsNavIndicatorY;
+		bool shouldAnimate = animate
+			&& SystemParameters.ClientAreaAnimation
+			&& _settingsNavIndicatorInitialized
+			&& Math.Abs(targetY - previousY) > 0.1;
+		if (shouldAnimate)
+		{
+			StartSettingsNavIndicatorAnimation(previousY, targetY);
+		}
+		else
+		{
+			SnapSettingsNavIndicator(targetY);
+		}
+		_settingsNavIndicatorY = targetY;
+		_settingsNavIndicatorInitialized = true;
+	}
+
+	private void SnapSettingsNavIndicator(double y, bool hide = false)
+	{
+		_settingsNavAnimationVersion++;
+		StopSettingsNavIndicatorAnimations();
+		SettingsNavSelectionIndicatorPrevious.Visibility = Visibility.Collapsed;
+		SettingsNavSelectionIndicatorPrevious.Opacity = 0;
+		SettingsNavSelectionIndicatorPreviousScale.ScaleY = 1;
+		SettingsNavSelectionIndicatorPreviousScale.CenterY = 0;
+		SettingsNavSelectionIndicatorPreviousTransform.Y = y;
+		SettingsNavSelectionIndicator.Visibility = hide ? Visibility.Collapsed : Visibility.Visible;
+		SettingsNavSelectionIndicator.Opacity = 1;
+		SettingsNavSelectionIndicatorScale.ScaleY = 1;
+		SettingsNavSelectionIndicatorScale.CenterY = 0;
+		SettingsNavSelectionIndicatorTransform.Y = y;
+	}
+
+	private void StartSettingsNavIndicatorAnimation(double fromY, double toY)
+	{
+		int version = ++_settingsNavAnimationVersion;
+		StopSettingsNavIndicatorAnimations();
+		const double turn = 1.0 / 3.0;
+		TimeSpan duration = TimeSpan.FromMilliseconds(600);
+		double height = Math.Max(1, SettingsNavSelectionIndicator.Height);
+		double bridgeScale = 1 + Math.Abs(toY - fromY) / height;
+		bool movingDown = toY > fromY;
+		double startCenterY = movingDown ? 0 : height;
+		double endCenterY = movingDown ? height : 0;
+		KeySpline enterSpline = new(new Point(0.9, 0.1), new Point(1.0, 0.2));
+		KeySpline settleSpline = new(new Point(0.1, 0.9), new Point(0.2, 1.0));
+		KeyTime turnTime = KeyTime.FromPercent(turn);
+		KeyTime endTime = KeyTime.FromPercent(1.0);
+
+		SettingsNavSelectionIndicator.Visibility = Visibility.Visible;
+		SettingsNavSelectionIndicator.Opacity = 1;
+		SettingsNavSelectionIndicatorScale.ScaleY = 1;
+		SettingsNavSelectionIndicatorScale.CenterY = 0;
+		SettingsNavSelectionIndicatorTransform.Y = toY;
+
+		SettingsNavSelectionIndicatorPrevious.Visibility = Visibility.Visible;
+		SettingsNavSelectionIndicatorPrevious.Opacity = 0;
+		SettingsNavSelectionIndicatorPreviousScale.ScaleY = 1;
+		SettingsNavSelectionIndicatorPreviousScale.CenterY = 0;
+		SettingsNavSelectionIndicatorPreviousTransform.Y = toY;
+
+		DoubleAnimationUsingKeyFrames incomingTranslate = CreateSettingsNavIndicatorTranslate(fromY, toY, turnTime, duration);
+		DoubleAnimationUsingKeyFrames incomingScale = CreateSettingsNavIndicatorScale(bridgeScale, turnTime, duration, enterSpline, settleSpline);
+		DoubleAnimationUsingKeyFrames incomingCenter = CreateSettingsNavIndicatorCenter(startCenterY, endCenterY, turnTime, duration);
+		SettingsNavSelectionIndicatorTransform.BeginAnimation(TranslateTransform.YProperty, incomingTranslate, HandoffBehavior.SnapshotAndReplace);
+		SettingsNavSelectionIndicatorScale.BeginAnimation(ScaleTransform.ScaleYProperty, incomingScale, HandoffBehavior.SnapshotAndReplace);
+		SettingsNavSelectionIndicatorScale.BeginAnimation(ScaleTransform.CenterYProperty, incomingCenter, HandoffBehavior.SnapshotAndReplace);
+
+		DoubleAnimationUsingKeyFrames outgoingTranslate = CreateSettingsNavIndicatorTranslate(fromY, toY, turnTime, duration);
+		DoubleAnimationUsingKeyFrames outgoingScale = CreateSettingsNavIndicatorScale(bridgeScale, turnTime, duration, enterSpline, settleSpline);
+		DoubleAnimationUsingKeyFrames outgoingCenter = CreateSettingsNavIndicatorCenter(startCenterY, endCenterY, turnTime, duration);
+		SettingsNavSelectionIndicatorPreviousTransform.BeginAnimation(TranslateTransform.YProperty, outgoingTranslate, HandoffBehavior.SnapshotAndReplace);
+		SettingsNavSelectionIndicatorPreviousScale.BeginAnimation(ScaleTransform.ScaleYProperty, outgoingScale, HandoffBehavior.SnapshotAndReplace);
+		SettingsNavSelectionIndicatorPreviousScale.BeginAnimation(ScaleTransform.CenterYProperty, outgoingCenter, HandoffBehavior.SnapshotAndReplace);
+
+		DoubleAnimationUsingKeyFrames outgoingOpacity = new() { Duration = duration, FillBehavior = FillBehavior.Stop };
+		outgoingOpacity.KeyFrames.Add(new DiscreteDoubleKeyFrame(1, KeyTime.FromPercent(0)));
+		outgoingOpacity.KeyFrames.Add(new DiscreteDoubleKeyFrame(1, turnTime));
+		outgoingOpacity.KeyFrames.Add(new SplineDoubleKeyFrame(0, endTime, settleSpline));
+		outgoingOpacity.Completed += (_, _) =>
+		{
+			if (version == _settingsNavAnimationVersion)
+			{
+				SettingsNavSelectionIndicatorPrevious.Visibility = Visibility.Collapsed;
+			}
+		};
+		SettingsNavSelectionIndicatorPrevious.BeginAnimation(UIElement.OpacityProperty, outgoingOpacity, HandoffBehavior.SnapshotAndReplace);
+	}
+
+	private static DoubleAnimationUsingKeyFrames CreateSettingsNavIndicatorTranslate(
+		double fromY, double toY, KeyTime turnTime, TimeSpan duration)
+	{
+		DoubleAnimationUsingKeyFrames animation = new() { Duration = duration, FillBehavior = FillBehavior.Stop };
+		animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(fromY, KeyTime.FromPercent(0)));
+		animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(toY, turnTime));
+		return animation;
+	}
+
+	private static DoubleAnimationUsingKeyFrames CreateSettingsNavIndicatorScale(
+		double bridgeScale, KeyTime turnTime, TimeSpan duration, KeySpline enterSpline, KeySpline settleSpline)
+	{
+		DoubleAnimationUsingKeyFrames animation = new() { Duration = duration, FillBehavior = FillBehavior.Stop };
+		animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(1, KeyTime.FromPercent(0)));
+		animation.KeyFrames.Add(new SplineDoubleKeyFrame(bridgeScale, turnTime, enterSpline));
+		animation.KeyFrames.Add(new SplineDoubleKeyFrame(1, KeyTime.FromPercent(1.0), settleSpline));
+		return animation;
+	}
+
+	private static DoubleAnimationUsingKeyFrames CreateSettingsNavIndicatorCenter(
+		double startCenterY, double endCenterY, KeyTime turnTime, TimeSpan duration)
+	{
+		DoubleAnimationUsingKeyFrames animation = new() { Duration = duration, FillBehavior = FillBehavior.Stop };
+		animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(startCenterY, KeyTime.FromPercent(0)));
+		animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(endCenterY, turnTime));
+		return animation;
+	}
+
+	private void StopSettingsNavIndicatorAnimations()
+	{
+		SettingsNavSelectionIndicatorTransform.BeginAnimation(TranslateTransform.YProperty, null);
+		SettingsNavSelectionIndicatorScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+		SettingsNavSelectionIndicatorScale.BeginAnimation(ScaleTransform.CenterYProperty, null);
+		SettingsNavSelectionIndicatorPreviousTransform.BeginAnimation(TranslateTransform.YProperty, null);
+		SettingsNavSelectionIndicatorPreviousScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+		SettingsNavSelectionIndicatorPreviousScale.BeginAnimation(ScaleTransform.CenterYProperty, null);
+		SettingsNavSelectionIndicatorPrevious.BeginAnimation(UIElement.OpacityProperty, null);
 	}
 
 	private void OnUpdateAvailabilityChanged(bool available)
@@ -265,7 +426,7 @@ public partial class SettingsWindow : Window
 		SetShowUpdateDot(UpdatesNavItem, show);
 	}
 
-	private void KbdKindCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+	private async void KbdKindCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
 	{
 		if (_syncing || !(KbdKindCombo.SelectedItem is ComboBoxItem item))
 		{
@@ -277,6 +438,8 @@ public partial class SettingsWindow : Window
 		// 立刻重探一次，免得用户改完还得重启才生效。
 		try { WpfBackend.MarkEcKeyboardActive(); } catch { }
 		MROToolkit.AppConfig.Flush();
+		try { await TopLapLightingService.StartAsync(); }
+		catch (Exception ex) { Logger.WriteError("[tlr] 键盘类型切换失败 " + ex.Message); }
 		_owner.RefreshKeyboardTypeUi();
 		Status(WpfStrings.SettingsKeyboardOverridePrefix + item.Content);
 	}
@@ -670,10 +833,19 @@ public partial class SettingsWindow : Window
             _ => 1
         };
 
-        foreach (ComboBox combo in new[] { IgpuCombo, StripCombo, LogoCombo })
+        foreach (ListBox combo in new[] { IgpuCombo, StripCombo, LogoCombo, HingeCombo, SyncCombo })
         {
-            string value = AppConfig.GetString((string)combo.Tag) ?? "auto";
-            combo.SelectedItem = combo.Items.Cast<ComboBoxItem>().FirstOrDefault(item =>
+            foreach (ListBoxItem option in combo.Items)
+            {
+                option.Content = (option.Tag as string) switch
+                {
+                    "show" => WpfStrings.L("显示", "Show"),
+                    "hide" => WpfStrings.L("隐藏", "Hide"),
+                    _ => WpfStrings.L("自动", "Auto")
+                };
+            }
+            string value = AppConfig.GetString(combo.Uid) ?? "auto";
+            combo.SelectedItem = combo.Items.Cast<ListBoxItem>().FirstOrDefault(item =>
                 string.Equals(item.Tag as string, value, StringComparison.OrdinalIgnoreCase)) ?? combo.Items[0];
         }
         InitLogoChannelChoices();
@@ -722,12 +894,19 @@ public partial class SettingsWindow : Window
         WideBackgroundScrimText.Text = (int)WideBackgroundScrimSlider.Value + "%";
         RefreshBackgroundPathText();
         RefreshWideBackgroundPathText();
-        DockOpacitySlider.Value = Math.Clamp(AppConfig.Get("ui_dock_opacity", 60), 0, 100);
+        AppTheme.EnsureSurfaceOpacitySettings();
+        DockOpacitySlider.Value = Math.Clamp(AppConfig.Get("mini_dock_opacity", 60), 0, 100);
         DockOpacityText.Text = (int)DockOpacitySlider.Value + "%";
-        CardOpacitySlider.Value = Math.Clamp(AppConfig.Get("ui_card_opacity", 60), 0, 100);
+        CardOpacitySlider.Value = Math.Clamp(AppConfig.Get("mini_card_opacity", 60), 0, 100);
         CardOpacityText.Text = (int)CardOpacitySlider.Value + "%";
-        ButtonOpacitySlider.Value = Math.Clamp(AppConfig.Get("ui_button_opacity", 60), 0, 100);
+        ButtonOpacitySlider.Value = Math.Clamp(AppConfig.Get("mini_button_opacity", 60), 0, 100);
         ButtonOpacityText.Text = (int)ButtonOpacitySlider.Value + "%";
+        WideDockOpacitySlider.Value = Math.Clamp(AppConfig.Get("wide_dock_opacity", 60), 0, 100);
+        WideDockOpacityText.Text = (int)WideDockOpacitySlider.Value + "%";
+        WideCardOpacitySlider.Value = Math.Clamp(AppConfig.Get("wide_card_opacity", 60), 0, 100);
+        WideCardOpacityText.Text = (int)WideCardOpacitySlider.Value + "%";
+        WideButtonOpacitySlider.Value = Math.Clamp(AppConfig.Get("wide_button_opacity", 60), 0, 100);
+        WideButtonOpacityText.Text = (int)WideButtonOpacitySlider.Value + "%";
         CheckUpdateButton.Visibility = MROToolkit.Desktop.Services.UpdatePolicy.TemporarilyHidden
             ? Visibility.Collapsed
             : Visibility.Visible;
@@ -893,7 +1072,7 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private void RestartApplicationForControlMode()
+    internal static void RestartApplicationForControlMode()
     {
         try
         {
@@ -1315,7 +1494,7 @@ public partial class SettingsWindow : Window
 
     private void Correction_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (_syncing || sender is not ComboBox { Tag: string key, SelectedItem: ComboBoxItem { Tag: string value } item }) return;
+        if (_syncing || sender is not ListBox { Uid: string key, SelectedItem: ListBoxItem { Tag: string value } item }) return;
         AppConfig.Set(key, value);
         AppConfig.Flush();
         _owner.ApplyUiVisibilityFromConfig();
@@ -1323,6 +1502,8 @@ public partial class SettingsWindow : Window
         {
             "igpu_only_ui" => WpfStrings.IgpuModeDisplayPrefix,
             "light_strip_ui" => WpfStrings.LightStripRowPrefix,
+            "light_hinge_ui" => WpfStrings.LightingHinge + " ",
+            "light_sync_ui" => WpfStrings.LightingSync + " ",
             _ => WpfStrings.LogoRowPrefix
         };
         Status(prefix + item.Content);
@@ -1403,7 +1584,7 @@ public partial class SettingsWindow : Window
         if (_syncing || CardOpacityText == null) return;
         int value = (int)Math.Round(e.NewValue);
         CardOpacityText.Text = value + "%";
-        AppConfig.Set("ui_card_opacity", value);
+        AppConfig.Set("mini_card_opacity", value);
         AppConfig.Flush();
         AppTheme.ApplyCardOpacity();
     }
@@ -1416,7 +1597,7 @@ public partial class SettingsWindow : Window
         }
         int value = (int)Math.Round(e.NewValue);
         ButtonOpacityText.Text = value + "%";
-        AppConfig.Set("ui_button_opacity", value);
+        AppConfig.Set("mini_button_opacity", value);
         AppConfig.Flush();
         AppTheme.ApplyButtonOpacity();
     }
@@ -1429,9 +1610,39 @@ public partial class SettingsWindow : Window
         }
         int value = (int)Math.Round(e.NewValue);
         DockOpacityText.Text = value + "%";
-        AppConfig.Set("ui_dock_opacity", value);
+        AppConfig.Set("mini_dock_opacity", value);
         AppConfig.Flush();
         AppTheme.ApplyDockOpacity();
+    }
+
+    private void WideDockOpacity_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_syncing || WideDockOpacityText == null) return;
+        int value = (int)Math.Round(e.NewValue);
+        WideDockOpacityText.Text = value + "%";
+        AppConfig.Set("wide_dock_opacity", value);
+        AppConfig.Flush();
+        AppTheme.ApplyDockOpacity();
+    }
+
+    private void WideCardOpacity_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_syncing || WideCardOpacityText == null) return;
+        int value = (int)Math.Round(e.NewValue);
+        WideCardOpacityText.Text = value + "%";
+        AppConfig.Set("wide_card_opacity", value);
+        AppConfig.Flush();
+        AppTheme.ApplyCardOpacity();
+    }
+
+    private void WideButtonOpacity_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_syncing || WideButtonOpacityText == null) return;
+        int value = (int)Math.Round(e.NewValue);
+        WideButtonOpacityText.Text = value + "%";
+        AppConfig.Set("wide_button_opacity", value);
+        AppConfig.Flush();
+        AppTheme.ApplyButtonOpacity();
     }
 
     private void BackgroundOpacity_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -1555,6 +1766,15 @@ public partial class SettingsWindow : Window
                 break;
             case "ui_button_opacity":
                 ButtonOpacitySlider.Value = 60;
+                break;
+            case "wide_dock_opacity":
+                WideDockOpacitySlider.Value = 60;
+                break;
+            case "wide_card_opacity":
+                WideCardOpacitySlider.Value = 60;
+                break;
+            case "wide_button_opacity":
+                WideButtonOpacitySlider.Value = 60;
                 break;
             case "ui_bg_opacity":
                 BackgroundOpacitySlider.Value = 100;

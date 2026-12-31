@@ -27,6 +27,8 @@ public class NvidiaGpuControl : IGpuControl, IDisposable, IGpuOverclockControl
 	public const int MaxClockLimit = 3000;
 
 	private PhysicalGPU? _internalGpu;
+    private NvidiaControlSnapshot? _remoteSnapshot;
+    private bool _disposed;
 
 	private bool _writeAccessDenied;
 
@@ -62,6 +64,7 @@ public class NvidiaGpuControl : IGpuControl, IDisposable, IGpuOverclockControl
 	{
 		get
 		{
+            if (!GpuWorkerRuntime.IsWorker) return !_disposed && _remoteSnapshot?.Available == true;
 			if (!_writeAccessDenied && IsValid)
 			{
 				if (!CoreOffset.IsAdjustable)
@@ -88,11 +91,11 @@ public class NvidiaGpuControl : IGpuControl, IDisposable, IGpuOverclockControl
 		}
 	}
 
-	public bool IsValid => _internalGpu != null;
+	public bool IsValid => !_disposed && (GpuWorkerRuntime.IsWorker ? _internalGpu != null : _remoteSnapshot?.Valid == true);
 
 	public bool IsNvidia => IsValid;
 
-	public string FullName => _internalGpu.FullName;
+	public string FullName => GpuWorkerRuntime.IsWorker ? _internalGpu?.FullName ?? "NVIDIA GPU" : _remoteSnapshot?.Name ?? "NVIDIA GPU";
 
 	public NvidiaGpuControl()
 		: this(ProcessHelper.IsUserAdministrator)
@@ -102,7 +105,8 @@ public class NvidiaGpuControl : IGpuControl, IDisposable, IGpuOverclockControl
 	internal NvidiaGpuControl(Func<bool> isElevated)
 	{
 		_isElevated = isElevated;
-		_internalGpu = GetInternalDiscreteGpu();
+        if (GpuWorkerRuntime.IsWorker) _internalGpu = GetInternalDiscreteGpu();
+        else RemoteRequest("nvidia-info");
 	}
 
 	public static IGpuOverclockControl? TryCreateOverclockControl()
@@ -123,6 +127,14 @@ public class NvidiaGpuControl : IGpuControl, IDisposable, IGpuOverclockControl
 
 	internal static bool TryGetActiveDgpuApplications(out IReadOnlyList<DgpuApplication> applications)
 	{
+        if (!GpuWorkerRuntime.IsWorker)
+        {
+            var response = GpuWorkerServices.Native.Execute(new("applications"));
+            var result = new List<DgpuApplication>(response.Applications ?? Array.Empty<DgpuApplication>());
+            if (response.Success) MergeComputeApplications(result);
+            applications = result;
+            return response.Success;
+        }
 		PhysicalGPU internalDiscreteGpu = GetInternalDiscreteGpu();
 		if ((object)internalDiscreteGpu == null)
 		{
@@ -181,7 +193,6 @@ public class NvidiaGpuControl : IGpuControl, IDisposable, IGpuOverclockControl
 					}
 				}
 			}
-			MergeComputeApplications(list);
 			if (flag)
 			{
 				applications = Array.Empty<DgpuApplication>();
@@ -265,6 +276,11 @@ public class NvidiaGpuControl : IGpuControl, IDisposable, IGpuOverclockControl
 
 	public int? ReadCurrentTemperature(bool log = false)
 	{
+        if (!GpuWorkerRuntime.IsWorker)
+        {
+            var response = RemoteRequest("nvidia-temperature");
+            return response.Success && response.Value >= 0 ? response.Value : null;
+        }
 		if (!IsValid)
 		{
 			return null;
@@ -284,6 +300,7 @@ public class NvidiaGpuControl : IGpuControl, IDisposable, IGpuOverclockControl
 
 	public int? GetCurrentTemperature()
 	{
+        if (!GpuWorkerRuntime.IsWorker) return NvmlHelper.GetGpuTemperature() is float temperature ? (int)Math.Round(temperature) : null;
 		if (!IsValid)
 		{
 			return null;
@@ -336,11 +353,14 @@ public class NvidiaGpuControl : IGpuControl, IDisposable, IGpuOverclockControl
 
 	public void Dispose()
 	{
+        _disposed = true;
+        _remoteSnapshot = null;
 		_internalGpu = null;
 	}
 
 	public void KillGPUApps()
 	{
+        if (!GpuWorkerRuntime.IsWorker) { RemoteRequest("nvidia-kill-apps"); return; }
 		if (!IsValid)
 		{
 			return;
@@ -354,7 +374,7 @@ public class NvidiaGpuControl : IGpuControl, IDisposable, IGpuOverclockControl
 			{
 				try
 				{
-					if (process.Id != id && process.SessionId != 0 && !_systemProcessNames.Contains(process.ProcessName))
+					if (process.Id != id && process.Id != GpuWorkerRuntime.ParentProcessId && process.SessionId != 0 && !_systemProcessNames.Contains(process.ProcessName))
 					{
 						Logger.WriteLine("Kill:" + process.ProcessName);
 						ProcessHelper.KillByProcess(process);
@@ -374,6 +394,7 @@ public class NvidiaGpuControl : IGpuControl, IDisposable, IGpuOverclockControl
 
 	public bool Refresh()
 	{
+        if (!GpuWorkerRuntime.IsWorker) return RemoteRequest("nvidia-info").Success;
 		if (!IsValid)
 		{
 			return false;
@@ -441,11 +462,13 @@ public class NvidiaGpuControl : IGpuControl, IDisposable, IGpuOverclockControl
 
 	public bool SetCoreOffset(int value)
 	{
+        if (!GpuWorkerRuntime.IsWorker) return !_disposed && _isElevated() && RemoteRequest("nvidia-core", value).Success;
 		return SetClockOffset(PublicClockDomain.Graphics, value);
 	}
 
 	public bool SetMemoryOffset(int value)
 	{
+        if (!GpuWorkerRuntime.IsWorker) return !_disposed && _isElevated() && RemoteRequest("nvidia-memory", value).Success;
 		return SetClockOffset(PublicClockDomain.Memory, value);
 	}
 
@@ -523,6 +546,11 @@ public class NvidiaGpuControl : IGpuControl, IDisposable, IGpuOverclockControl
 
 	public int GetMaxGPUCLock()
 	{
+        if (!GpuWorkerRuntime.IsWorker)
+        {
+            var response = RemoteRequest("nvidia-clock-limit");
+            return response.Success ? response.Value : -1;
+        }
 		PhysicalGPU internalGpu = _internalGpu;
 		try
 		{
@@ -547,15 +575,7 @@ public class NvidiaGpuControl : IGpuControl, IDisposable, IGpuOverclockControl
 		{
 			return 0;
 		}
-		if (clock > 0)
-		{
-			RunPowershellCommand($"nvidia-smi -lgc 0,{clock}");
-		}
-		else
-		{
-			RunPowershellCommand("nvidia-smi -rgc");
-		}
-		return 1;
+        return NvmlHelper.SetClockLimit(clock) ? 1 : -1;
 	}
 
 	public static void RestartNvContainer()
@@ -613,6 +633,7 @@ public class NvidiaGpuControl : IGpuControl, IDisposable, IGpuOverclockControl
 
 	private static PhysicalGPU? GetInternalDiscreteGpu()
 	{
+        if (!GpuWorkerRuntime.IsWorker) return null;
 		try
 		{
 			PhysicalGPU[] physicalGPUs = PhysicalGPU.GetPhysicalGPUs();
@@ -624,8 +645,30 @@ public class NvidiaGpuControl : IGpuControl, IDisposable, IGpuOverclockControl
 		}
 	}
 
+    private GpuWorkerResponse RemoteRequest(string operation, int value = 0)
+    {
+        if (_disposed) return new(false, "显卡对象已释放");
+        lock (NvapiPStates.SyncRoot)
+        {
+            GpuWorkerResponse response = GpuWorkerServices.Native.Execute(new(operation) { Value = value });
+            if (response.Nvidia != null)
+            {
+                _remoteSnapshot = response.Nvidia;
+                CoreOffset = response.Nvidia.Core;
+                MemoryOffset = response.Nvidia.Memory;
+            }
+            else if (!response.Success)
+            {
+                _remoteSnapshot = null;
+                CoreOffset = MemoryOffset = new(0, 0, 0);
+            }
+            return response;
+        }
+    }
+
 	public int? GetGpuUse()
 	{
+        if (!GpuWorkerRuntime.IsWorker) return NvmlHelper.GetGpuUtilization();
 		if (!IsValid)
 		{
 			return null;
@@ -639,6 +682,7 @@ public class NvidiaGpuControl : IGpuControl, IDisposable, IGpuOverclockControl
 
 	public float? GetGpuPower()
 	{
+        if (!GpuWorkerRuntime.IsWorker) return NvmlHelper.GetGpuPower();
 		if (!IsValid)
 		{
 			return null;
@@ -657,6 +701,7 @@ public class NvidiaGpuControl : IGpuControl, IDisposable, IGpuOverclockControl
 
 	public (long usedMb, long totalMb)? GetVramInfo()
 	{
+        if (!GpuWorkerRuntime.IsWorker) return NvmlHelper.GetMemoryInfo();
 		if (!IsValid)
 		{
 			return null;

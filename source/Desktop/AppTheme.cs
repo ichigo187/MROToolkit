@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using MROToolkit;
@@ -118,7 +118,7 @@ internal static class AppTheme
             resources["AppIconAccent"] = icon;
         }
         RefreshShellIcon();
-        resources["CardStrokeBrush"] = Brush(dark ? "#19000000" : "#0F000000");
+        resources["CardStrokeBrush"] = Brush(dark ? "#24FFFFFF" : "#0F000000");
         resources["ButtonStrokeBrush"] = dark
             ? GradientBrush("#12FFFFFF", "#18FFFFFF")
             : GradientBrush("#0F000000", "#29000000");
@@ -126,7 +126,7 @@ internal static class AppTheme
         {
             ApplyToggleTheme(resources, dark: true);
             resources["WindowBgBrush"] = Brush(DarkWindowBackgroundHex);
-            resources["CardBrush"] = Brush("#FF232326");
+            resources["CardBrush"] = Brush("#FF343840");
             resources["HeaderActionButtonBrush"] = Brush("#FF3A3E46");
             resources["ButtonFeedbackBrush"] = Brush("#FFFFFFFF");
             resources["CardBorderBrush"] = Brush("#2AFFFFFF");
@@ -136,7 +136,7 @@ internal static class AppTheme
             resources["MutedBrush"] = Brush("#CBD5E1");
             resources["HeaderStatBrush"] = Brush("#E2E9F2");
             resources["TrackBrush"] = Brush("#35FFFFFF");
-            resources["WideSwitchCardBrush"] = Brush("#FF232326");
+            resources["WideSwitchCardBrush"] = Brush("#FF343840");
             resources["WideSwitchRowBrush"] = Brush("#0DFFFFFF");
             resources["WideSwitchRowHoverBrush"] = Brush("#1AFFFFFF");
             resources["WideSwitchTrackBrush"] = Brush("#FF536174");
@@ -146,6 +146,12 @@ internal static class AppTheme
             resources["GpuOverclockOnBackgroundBrush"] = Brush("#5538BDF8");
             resources["GpuOverclockOnBorderBrush"] = Brush("#38BDF8");
             resources["GpuOverclockOnForegroundBrush"] = Brush("#7DD3FC");
+            resources["LightingPreviewBoardBrush"] = Brush("#0A0E14");
+            resources["LightingPreviewPanelBrush"] = Brush("#161D29");
+            resources["LightingPreviewControlBrush"] = Brush("#1F2838");
+            resources["LightingPreviewSelectedBrush"] = Brush("#253C46");
+            resources["LightingPreviewKeyOffBrush"] = Brush("#111824");
+            resources["LightingPreviewLineBrush"] = Brush("#1F2C3D");
         }
         else
         {
@@ -171,10 +177,14 @@ internal static class AppTheme
             resources["GpuOverclockOnBackgroundBrush"] = Brush("#663B82F6");
             resources["GpuOverclockOnBorderBrush"] = Brush("#2563EB");
             resources["GpuOverclockOnForegroundBrush"] = Brush("#1D4ED8");
+            resources["LightingPreviewBoardBrush"] = Brush("#DFE8ED");
+            resources["LightingPreviewPanelBrush"] = Brush("#F7FAFB");
+            resources["LightingPreviewControlBrush"] = Brush("#EEF4F5");
+            resources["LightingPreviewSelectedBrush"] = Brush("#E0EEF1");
+            resources["LightingPreviewKeyOffBrush"] = Brush("#EDF3F6");
+            resources["LightingPreviewLineBrush"] = Brush("#DCE6EB");
         }
-        ApplyCardOpacity();
-        ApplyButtonOpacity();
-        ApplyDockOpacity();
+        ApplySurfaceOpacity();
         ThemeChanged?.Invoke();
     }
 
@@ -293,45 +303,60 @@ internal static class AppTheme
         Apply(IsDark);
     }
 
-    internal static void ApplyButtonOpacity()
+    internal static void ApplyButtonOpacity() => ApplySurfaceOpacity();
+    internal static void ApplyCardOpacity() => ApplySurfaceOpacity();
+    internal static void ApplyDockOpacity() => ApplySurfaceOpacity();
+
+    internal static void EnsureSurfaceOpacitySettings()
     {
-        var resources = Application.Current.Resources;
-        double opacity = Math.Clamp(AppConfig.Get("ui_button_opacity", 60), 0, 100) / 100.0;
-        // 浅色按钮叠在白卡片上，按默认半透明效果留出明度差。
+        bool changed = false;
+        foreach (string surface in new[] { "dock", "card", "button" })
+        {
+            int previous = Math.Clamp(AppConfig.Get($"ui_{surface}_opacity", 60), 0, 100);
+            foreach (string window in new[] { "mini", "wide" })
+            {
+                string key = $"{window}_{surface}_opacity";
+                if (AppConfig.GetString(key) != null) continue;
+                AppConfig.Set(key, previous);
+                changed = true;
+            }
+        }
+        if (changed) AppConfig.Flush();
+    }
+
+    private static void ApplySurfaceOpacity()
+    {
+        EnsureSurfaceOpacitySettings();
+        ApplySurfaceResources(Application.Current.Resources, wide: false);
+        foreach (Window window in Application.Current.Windows)
+            if (window is MainWindow or OriginalStyleWindow) ApplyWindowOpacity(window);
+    }
+
+    internal static void ApplyWindowOpacity(Window window)
+    {
+        EnsureSurfaceOpacitySettings();
+        ApplySurfaceResources(window.Resources, window is MainWindow);
+    }
+
+    private static void ApplySurfaceResources(ResourceDictionary resources, bool wide)
+    {
+        string prefix = wide ? "wide" : "mini";
+        double buttonOpacity = Math.Clamp(AppConfig.Get(prefix + "_button_opacity", 60), 0, 100) / 100.0;
         var normal = Brush(IsDark ? "#404040" : "#E1E4E8");
         var hover = Brush(IsDark ? "#494949" : "#CFD4DA");
-        normal.Opacity = hover.Opacity = opacity;
+        var header = Brush(IsDark ? "#3A3E46" : "#E3E6EB");
+        normal.Opacity = hover.Opacity = header.Opacity = buttonOpacity;
         resources["ButtonSurfaceBrush"] = normal;
         resources["ControlBrush"] = normal;
         resources["ControlHoverBrush"] = hover;
-    }
-
-    internal static void ApplyDockOpacity()
-    {
-        var dock = Brush(IsDark ? "#232326" : LightCardBackgroundHex);
-        dock.Opacity = Math.Clamp(AppConfig.Get("ui_dock_opacity", 60), 0, 100) / 100.0;
-        Application.Current.Resources["DockBrush"] = dock;
-    }
-
-    internal static void ApplyCardOpacity()
-    {
-        try
-        {
-            ResourceDictionary resources = Application.Current.Resources;
-            int opacity = Math.Clamp(AppConfig.Get("ui_card_opacity", 60), 0, 100);
-            foreach (string key in new[] { "CardBrush", "WideSwitchCardBrush" })
-            {
-                if (resources[key] is SolidColorBrush brush)
-                {
-                    Color color = brush.Color;
-                    color.A = (byte)Math.Round(opacity * 255.0 / 100.0);
-                    resources[key] = new SolidColorBrush(color);
-                }
-            }
-        }
-        catch
-        {
-        }
+        resources["HeaderActionButtonBrush"] = header;
+        var dock = Brush(IsDark ? "#343840" : LightCardBackgroundHex);
+        dock.Opacity = Math.Clamp(AppConfig.Get(prefix + "_dock_opacity", 60), 0, 100) / 100.0;
+        resources["DockBrush"] = dock;
+        var card = Brush(IsDark ? "#343840" : LightCardBackgroundHex);
+        card.Opacity = Math.Clamp(AppConfig.Get(prefix + "_card_opacity", 60), 0, 100) / 100.0;
+        resources["CardBrush"] = card;
+        resources["WideSwitchCardBrush"] = card;
     }
 
     private static SolidColorBrush Brush(string hex)

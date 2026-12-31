@@ -391,6 +391,14 @@ internal static class DiagnosticSystemInfo
 			sb.AppendLine(item);
 		}
 		AppendGpuPowerLimits(sb);
+        try
+        {
+            sb.AppendLine(EcGpuPower.DescribeSmartApcPower(Program.hw));
+        }
+        catch (Exception ex)
+        {
+            sb.AppendLine("Smart APC 表（只读）: 读取异常 " + ex.GetType().Name);
+        }
 		sb.AppendLine();
 	}
 

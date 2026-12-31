@@ -200,6 +200,60 @@ public partial class HidKeyboardWindow : Window
         }
     }
 
+    internal IReadOnlyList<NativeLightingEffect> ConsoleEffects => _groups
+        .SelectMany(group => group.Items.SelectMany(effect => effect.Styles.Select(style =>
+            new NativeLightingEffect(style.Mode + ":" + style.Aspect,
+                effect.Name + (effect.Styles.Length > 1 ? " · " + style.StyleName : ""), group.Category))))
+        .ToArray();
+
+    internal string ConsoleSelectedEffect => SelectedMode + ":" + SelectedAspect;
+
+    internal void UseNativeConsole()
+    {
+        PrepareWideInline();
+        PrepareConsole();
+        UIElement body = (UIElement)Content;
+        Content = null;
+        var console = new LightingConsoleView();
+        console.MountBuiltInControls(new Border(), body);
+        console.SetBuiltInChannels([new NativeLightingChannel(LightingTopics.Keyboard, WpfStrings.LightingKeyboard,
+            ConsoleEffects, () => ConsoleSelectedEffect, SelectConsoleEffect, _rgb)], LightingTopics.Keyboard, _ => { });
+        Content = new Border { Padding = new Thickness(16), Child = console };
+        Width = 1100;
+        Height = 780;
+        MinWidth = 860;
+    }
+
+    internal void PrepareConsole()
+    {
+        if (Content is not Grid root) return;
+        foreach (FrameworkElement child in root.Children)
+            if (Grid.GetRow(child) is 0 or 1 or 2) child.Visibility = Visibility.Collapsed;
+    }
+
+    internal void SelectConsoleEffect(string id)
+    {
+        for (int group = 0; group < _groups.Length; group++)
+        for (int effect = 0; effect < _groups[group].Items.Length; effect++)
+        for (int style = 0; style < _groups[group].Items[effect].Styles.Length; style++)
+        {
+            var item = _groups[group].Items[effect].Styles[style];
+            if (id != item.Mode + ":" + item.Aspect) continue;
+            _syncDepth++;
+            try
+            {
+                CategoryCombo.SelectedIndex = group;
+                EffectCombo.SelectedIndex = effect;
+                StyleCombo.SelectedIndex = style;
+                RefreshParams();
+                StyleRow.Visibility = Visibility.Collapsed;
+            }
+            finally { _syncDepth--; }
+            ScheduleApply();
+            return;
+        }
+    }
+
     internal void ObservePowerFrom(OriginalStyleWindow? owner)
     {
         _powerOwner = owner;
@@ -604,7 +658,7 @@ public partial class HidKeyboardWindow : Window
         };
         int paletteIndex = Math.Clamp(index, 0, palette.Length - 1);
         System.Drawing.Color current = palette[paletteIndex];
-        ColorPickerWindow picker = new(current) { Owner = this };
+        ColorPickerWindow picker = new(current) { Owner = Window.GetWindow(StatusText) ?? this };
         if (picker.ShowDialog() != true || picker.Result is not System.Drawing.Color picked)
         {
             return;
@@ -987,7 +1041,7 @@ public partial class HidKeyboardWindow : Window
 
     private void OpenCustomFrameEditor()
     {
-        var editor = new CustomFrameWindow(_rgb) { Owner = this };
+        var editor = new CustomFrameWindow(_rgb) { Owner = Window.GetWindow(StatusText) ?? this };
         editor.ShowDialog();
         if (_rgb.HasSavedCustomFrame)
         {
@@ -1000,7 +1054,7 @@ public partial class HidKeyboardWindow : Window
 
     private void CustomEffectEdit_Click(object sender, RoutedEventArgs e)
     {
-        var editor = new CustomEffectWindow(_rgb) { Owner = this };
+        var editor = new CustomEffectWindow(_rgb) { Owner = Window.GetWindow(StatusText) ?? this };
         editor.ShowDialog();
         RefreshParams();
         StatusText.Text = "自定义灯效编辑窗口已关闭。";

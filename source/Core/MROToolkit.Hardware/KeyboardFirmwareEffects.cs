@@ -218,6 +218,12 @@ internal static class KeyboardFirmwareEffects
 		return Classify(keyboardType) == KeyboardKind.FourZone;
 	}
 
+	internal static bool IsFourZone(int keyboardType) =>
+		Classify(EffectiveKeyboardType(keyboardType)) is KeyboardKind.FourZone or KeyboardKind.FourZoneSingleColor;
+
+	internal static bool IsFourZoneSingleColor(int keyboardType) =>
+		Classify(EffectiveKeyboardType(keyboardType)) == KeyboardKind.FourZoneSingleColor;
+
 	/// <summary>
 	/// HID/GCU 通道归属（ 与灯效表判据无关）：保持 0.291.2 既有行为 —— KeyboardType∈{1,2}
 	/// 一律硬判走 GCU/MQTT（RgbForm.IsGcuKeyboardFallback / SettingsForm.ShouldUseGcuKeyboardFallback /

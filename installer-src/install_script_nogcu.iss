@@ -1,25 +1,25 @@
-; Created by "innounp" version 2.67.11
+﻿; Created by "innounp" version 2.67.11
 ; Setup file: pkg-20260919-195709-a076c697.exe
 ; Inno Setup Version: 6.7.0 (Unicode)
 
 [Setup]
 AppName=MROToolkit
-AppVerName=MROToolkit 0.1.1alpha15
+AppVerName=MROToolkit 0.1.1alpha16
 AppId={{8F4E2C71-9B3A-4D6E-A1C2-7E5B9D0F3A64}
-AppVersion=0.1.1alpha15
+AppVersion=0.1.1alpha16
 AppPublisher=MROToolkit contributors
 AppCopyright=Copyright (C) 2026 L-Mechrevo contributors. GPL-3.0-only.
 LicenseFile=..\source\LICENSES\GPL-3.0.txt
 DefaultDirName={autopf}\MROToolkit
 DefaultGroupName=MROToolkit
-OutputBaseFilename=MRT-0.1.1alpha15-setup
+OutputBaseFilename=MRT-0.1.1alpha16-setup
 OutputDir=..\dist\update
 UninstallDisplayIcon={app}\MROToolkit.exe
 SetupIconFile=files\favicon.ico
-VersionInfoVersion=0.1.1.19
-VersionInfoProductVersion=0.1.1.19
-VersionInfoProductTextVersion=0.1.1alpha15
-UninstallDisplayName=MROToolkit 0.1.1alpha15
+VersionInfoVersion=0.1.1.20
+VersionInfoProductVersion=0.1.1.20
+VersionInfoProductTextVersion=0.1.1alpha16
+UninstallDisplayName=MROToolkit 0.1.1alpha16
 Compression=lzma2
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -38,7 +38,12 @@ Source: "files\DiskInfoToolkit.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "files\favicon.ico"; DestDir: "{app}"; Flags: ignoreversion 
 Source: "files\HidSharp.dll"; DestDir: "{app}"; Flags: ignoreversion 
 Source: "files\MROToolkit.Core.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "files\MROToolkit.GpuWorker.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "files\MROToolkit.GpuWorker.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "files\MROToolkit.GpuWorker.deps.json"; DestDir: "{app}"; Flags: ignoreversion
+Source: "files\MROToolkit.GpuWorker.runtimeconfig.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "files\MROToolkit.Contracts.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "files\TopLapRGB\*"; DestDir: "{app}\TopLapRGB"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "files\PawnIO\*"; DestDir: "{app}\PawnIO"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "files\UWACPIDriver\*"; DestDir: "{app}\UWACPIDriver"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "files\Install-PawnIO.ps1"; DestDir: "{app}"; Flags: ignoreversion
@@ -83,6 +88,7 @@ Source: "..\source\LICENSES\README.md"; DestDir: "{app}\LICENSES"; Flags: ignore
 Source: "..\source\LICENSES\MIT-JiaolongControl.txt"; DestDir: "{app}\LICENSES"; Flags: ignoreversion
 Source: "..\source\LICENSES\MIT-ec-config.txt"; DestDir: "{app}\LICENSES"; Flags: ignoreversion
 Source: "..\source\LICENSES\APACHE-2.0.txt"; DestDir: "{app}\LICENSES"; Flags: ignoreversion
+Source: "..\source\LICENSES\ISC-Lucide.txt"; DestDir: "{app}\LICENSES"; Flags: ignoreversion
 Source: "..\THIRD-PARTY-NOTICES.md"; DestDir: "{app}\LICENSES"; Flags: ignoreversion
 Source: "files\COPYING.PawnIO.txt"; DestDir: "{app}\LICENSES"; Flags: ignoreversion
 Source: "files\更新日志.txt"; DestDir: "{app}"; Flags: ignoreversion 

@@ -11,10 +11,10 @@
     <AssemblyName>MROToolkit</AssemblyName>
     <Product>MROToolkit</Product>
     <Description>MROToolkit</Description>
-    <Version>0.1.1-alpha15</Version>
+    <Version>0.1.1-alpha16</Version>
     <AssemblyVersion>0.1.1.0</AssemblyVersion>
-    <FileVersion>0.1.1.19</FileVersion>
-    <InformationalVersion>0.1.1alpha15</InformationalVersion>
+    <FileVersion>0.1.1.20</FileVersion>
+    <InformationalVersion>0.1.1alpha16</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <RootNamespace>MROToolkit.Desktop</RootNamespace>
     <StartupObject>MROToolkit.Desktop.App</StartupObject>
@@ -31,12 +31,18 @@
     <DefineConstants>$(DefineConstants);BATTERY_SUMMARY_PREVIEW</DefineConstants>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(LightingUiPreview)' == 'true'">
+    <DefineConstants>$(DefineConstants);LIGHTING_UI_PREVIEW</DefineConstants>
+  </PropertyGroup>
+
   <ItemGroup>
     <Using Include="MROToolkit.Contracts" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Core\MROToolkit.Core.csproj" />
+    <ProjectReference Include="..\GpuWorker\MROToolkit.GpuWorker.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\TopLapRGB\MROToolkit.TopLapRGB.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <ItemGroup>
@@ -48,6 +54,8 @@
     <Resource Include="Assets\mrotoolkit-mini-overlay.png;Assets\mrotoolkit-wide-overlay.png" />
     <Resource Include="Assets\app.ico;Assets\mark-light.ico;Assets\mark-dark.ico" />
     <Resource Include="Assets\Icons\*.png" />
+    <EmbeddedResource Include="Assets\KeyboardLayouts\*.json"
+                      LogicalName="MROToolkit.KeyboardLayouts.%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>
@@ -71,5 +79,30 @@
 
   <Target Name="MoveSatelliteAssembliesAfterPublish" AfterTargets="Publish" Condition="'$(OS)' == 'Windows_NT'">
     <Exec Command="powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)../Build/Move-SatelliteAssemblies.ps1&quot; -Root &quot;$([System.String]::Copy('$(PublishDir)').TrimEnd('\'))&quot;" />
+  </Target>
+  <Import Project="../Build/TopLapRgb.targets" />
+  <Target Name="CollectGpuWorkerFiles" DependsOnTargets="ResolveProjectReferences">
+    <MSBuild Projects="$(MSBuildProjectDirectory)/../GpuWorker/MROToolkit.GpuWorker.csproj" Targets="GetTargetPath" BuildInParallel="false">
+      <Output TaskParameter="TargetOutputs" ItemName="GpuWorkerAssembly" />
+    </MSBuild>
+    <ItemGroup>
+      <GpuWorkerFiles Include="@(GpuWorkerAssembly)" />
+      <GpuWorkerFiles Include="@(GpuWorkerAssembly->'%(RootDir)%(Directory)MROToolkit.GpuWorker.exe')" />
+      <GpuWorkerFiles Include="@(GpuWorkerAssembly->'%(RootDir)%(Directory)MROToolkit.GpuWorker.deps.json')" />
+      <GpuWorkerFiles Include="@(GpuWorkerAssembly->'%(RootDir)%(Directory)MROToolkit.GpuWorker.runtimeconfig.json')" />
+    </ItemGroup>
+  </Target>
+  <Target Name="CopyGpuWorkerAfterBuild" AfterTargets="Build" DependsOnTargets="CollectGpuWorkerFiles">
+    <Copy SourceFiles="@(GpuWorkerFiles)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="PublishGpuWorker" AfterTargets="ComputeFilesToPublish" BeforeTargets="_HandleFileConflictsForPublish" DependsOnTargets="CollectGpuWorkerFiles">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+                             Condition="'%(ResolvedFileToPublish.RelativePath)' == 'MROToolkit.GpuWorker.exe' or '%(ResolvedFileToPublish.RelativePath)' == 'MROToolkit.GpuWorker.dll' or '%(ResolvedFileToPublish.RelativePath)' == 'MROToolkit.GpuWorker.deps.json' or '%(ResolvedFileToPublish.RelativePath)' == 'MROToolkit.GpuWorker.runtimeconfig.json'" />
+      <ResolvedFileToPublish Include="@(GpuWorkerFiles)">
+        <RelativePath>%(Filename)%(Extension)</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+    </ItemGroup>
   </Target>
 </Project>

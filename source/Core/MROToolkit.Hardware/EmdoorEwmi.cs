@@ -245,7 +245,7 @@ internal static class EmdoorEwmi
 	}
 
 	/// <summary>读取一次性只读快照；每项独立成败。</summary>
-	internal static EmdoorEwmiSnapshot? ReadSnapshot()
+	internal static EmdoorEwmiSnapshot? ReadSnapshot(bool includePerformanceMode = true)
 	{
 		EmdoorEwmiClient client;
 		lock (Gate)
@@ -279,7 +279,11 @@ internal static class EmdoorEwmi
 
 		EmdoorEwmiPerformanceMode mode = EmdoorEwmiPerformanceMode.Unknown;
 		string modeError = "";
-		if (Exhausted())
+		if (!includePerformanceMode)
+		{
+			modeError = "自定义档暂停内置档位读取";
+		}
+		else if (Exhausted())
 		{
 			modeError = budgetError;
 		}

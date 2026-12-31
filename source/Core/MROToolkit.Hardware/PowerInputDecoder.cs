@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+
 namespace MROToolkit.Hardware;
 
 public static class PowerInputDecoder
@@ -88,14 +91,17 @@ public static class PowerInputDecoder
 		return watts > 0;
 	}
 
-	public static string DisplayAdapterWatts(int watts)
-	{
-		if (watts == 230)
-		{
-			return "230/240";
-		}
-		return watts.ToString();
-	}
+    private static readonly Regex Adapter240WBoards = new(
+        @"GM[A-Z0-9](?:AR|IR|IX|HG)|GM[A-Z0-9]{2}Q",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    public static string DisplayAdapterWatts(int watts) =>
+        DisplayAdapterWatts(watts, watts == 230 ? BoardWhitelist.ReadBoardProduct() : null);
+
+    /// <summary>相同电源编码按板号显示额定功率，原始解码值保持一致。</summary>
+    public static string DisplayAdapterWatts(int watts, string? board) =>
+        (watts == 230 && Adapter240WBoards.IsMatch(board ?? string.Empty) ? 240 : watts)
+        .ToString(CultureInfo.InvariantCulture);
 
 	/// <summary>0x49F bit1：官方 30 系控制台判 TurboModeSupport（是否显示狂暴档）。</summary>
 	public static bool TurboModeSupport(int raw) => raw >= 0 && (raw & 0x02) != 0;

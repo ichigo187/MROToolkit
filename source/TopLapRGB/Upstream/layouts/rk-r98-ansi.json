@@ -1,0 +1,8 @@
+{
+  "format": "toplaprgb.layout",
+  "version": 2,
+  "id": "rk-r98-ansi",
+  "name": "RK R98 RGB (98-Key ANSI)",
+  "category": "keyboard",
+  "template": "ansi-98"
+}

@@ -92,3 +92,10 @@ IP3 ARN39 EC protocol reference: https://github.com/viewv/mechrevo-wujie14-ec
 The Bluetooth LE liquid-cooler protocol reference is watercooler-manager
 (https://github.com/tomups/watercooler-manager, GPL-3.0).
 Tuning UI and hardware protocol reference: https://github.com/Motu-Z/Zentwik (Apache-2.0)
+
+Lighting effects, color math, keyboard layouts and preview rendering adapted from TopLapRGB
+https://github.com/Motu-Z/TopLapRGB (Apache-2.0), Copyright 2026 TopLapRGB Contributors.
+Effect icons adapted from Lucide (ISC), Copyright Lucide Contributors.
+Miuix icons, switch and segmented selection styles reference: https://github.com/compose-miuix-ui/miuix (Apache-2.0), Copyright 2025-2026 compose-miuix-ui contributors.
+
+TopLapRGB backend runtime and drivers (revision 757f7fcc07) are distributed in the TopLapRGB directory under Apache-2.0. See TopLapRGB/LICENSE, NOTICE and THIRD_PARTY_NOTICES.md.

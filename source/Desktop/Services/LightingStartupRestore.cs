@@ -67,6 +67,8 @@ internal static class LightingStartupRestore
                 Logger.WriteLine("[light-restore] 后端未就绪 ⇒ 跳过灯光重放");
                 return;
             }
+            if (TopLapLightingService.Enabled)
+                await TopLapLightingService.StartAsync().ConfigureAwait(false);
             if (!LightingSettingsStore.HasPersistedLightingIntent())
             {
                 Logger.WriteLine("[light-restore] 磁盘上没有本机灯光设置 ⇒ 不覆盖固件状态");
@@ -94,8 +96,8 @@ internal static class LightingStartupRestore
             await RestoreChannelAsync(hw, LightbarTopic, FeatureId.Lightbar, StripUiKey, WpfStrings.LightChannelLightbar).ConfigureAwait(false);
             if (!sharedLightbar)
                 await RestoreChannelAsync(hw, LogoTopic, FeatureId.LogoLight, LogoUiKey, WpfStrings.LightChannelLogo).ConfigureAwait(false);
-            await RestoreChannelAsync(hw, HingeTopic, FeatureId.HingeLight, null, WpfStrings.LightChannelHinge).ConfigureAwait(false);
-            await RestoreChannelAsync(hw, SyncTopic, FeatureId.SyncLight, null, WpfStrings.LightChannelSync).ConfigureAwait(false);
+            await RestoreChannelAsync(hw, HingeTopic, FeatureId.HingeLight, "light_hinge_ui", WpfStrings.LightChannelHinge).ConfigureAwait(false);
+            await RestoreChannelAsync(hw, SyncTopic, FeatureId.SyncLight, "light_sync_ui", WpfStrings.LightChannelSync).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -173,6 +175,7 @@ internal static class LightingStartupRestore
 
     internal static async Task RestoreKeyboardAsync(MechrevoHw hw)
     {
+        if (TopLapLightingService.OwnsKeyboard) return;
         if (KeyboardChannelPolicy.IsHidKeyboard(hw))
         {
             // 设备一就绪就重放，不再固定干等 5 秒：每 200ms 试一次连接，最多 5 秒兜底。
@@ -254,7 +257,8 @@ internal static class LightingStartupRestore
         }
         if (TongfangEcKeyboard.Active)
         {
-            ok = TongfangEcKeyboard.ApplyFromSettings(saved.Effect, saved.PowerOn, WpfBackend.MapPercentToLevel(saved.RestoreBrightnessPercent));
+            int light = TongfangEcKeyboard.IsFourZone ? saved.Light : WpfBackend.MapPercentToLevel(saved.RestoreBrightnessPercent);
+            ok = TongfangEcKeyboard.ApplyFromSettings(saved.Effect, saved.PowerOn, light);
         }
         else if (EcKeyboardLight.IsChannelAvailable())
         {
@@ -283,6 +287,7 @@ internal static class LightingStartupRestore
     /// <summary>灯带/Logo/铰链/同步：先过滤（不支持 / 用户隐藏 / 无保存 / 未显式），再按通道下发。</summary>
     private static async Task RestoreChannelAsync(MechrevoHw hw, string topic, FeatureId feature, string? uiModeKey, string label)
     {
+        if (ExternalLightingControl.OwnsChannel(topic)) return;
         BackendChannel channel = FeatureGate.Get(feature, hw).Channel;
         if (channel == BackendChannel.None && feature == FeatureId.Lightbar
             && (hw.UsesUmiLightbar || IteLightingLocal.EcDirectLightbarSupported))

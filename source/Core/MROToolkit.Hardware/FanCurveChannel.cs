@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -80,6 +80,12 @@ namespace MROToolkit.Hardware
                     case FanCurveBackendKind.NucUmi:
                     case FanCurveBackendKind.Ec:
                     {
+                        if (EcFanFivePoint.InUse)
+                        {
+                            int[] five = EcFanFivePoint.Sample(cpuTemps ?? Array.Empty<byte>(), cpuDuty);
+                            bool applied = EcFanFivePoint.TrySet(five, out string fiveDetail);
+                            return new FanCurveOutcome(applied, "五点 EC 表", fiveDetail);
+                        }
                         if (cpuTemps is not { Length: 16 } || gpuTemps is not { Length: 16 })
                         {
                             // 没存过温度轴 ⇒ 用 EC 当前表的轴（重启后是固件默认轴）。
@@ -100,11 +106,11 @@ namespace MROToolkit.Hardware
                             return new FanCurveOutcome(false, "同方 EC 表", "温度轴缺失（既没保存也读不到当前表）");
                         }
                         bool ok = NucFanTable.TryApply(cpuTemps, cpuDuty, gpuTemps, gpuDuty, out string detail);
-                        bool isolated = NucFanTable.TrySetFanIsolated(true, out _);
+
                         bool ramp = NucFanTable.TrySetFanRamp(request.RampEnabled, request.RampMs, out _);
                         // NUC/UMI 与同方 EC 直连写的是同一张同方 EC 表（同一份实现），这里不按家族分名。
                         string writer = "同方 EC 表";
-                        return new FanCurveOutcome(ok && isolated, writer,
+                        return new FanCurveOutcome(ok, writer,
                             detail + (ramp ? "" : " · 切换速度未写入"));
                     }
 

@@ -302,6 +302,18 @@ public partial class CpuTuningWindow : Window
     internal void PrepareWideInline(Window host)
     {
         _dialogOwner = host;
+        if (Content is Grid root)
+        {
+            root.Margin = new Thickness(0);
+            foreach (FrameworkElement child in root.Children)
+            {
+                if (child != TuningScroll)
+                {
+                    child.Margin = new Thickness(2, child.Margin.Top, 12, child.Margin.Bottom);
+                }
+            }
+        }
+        TuningScroll.Style = (Style)FindResource("WidePageScrollViewer");
         CloseButton.Visibility = Visibility.Collapsed;
     }
 

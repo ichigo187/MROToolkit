@@ -67,6 +67,7 @@ internal sealed class PerfModeService
 	private int _applyInFlight;
 
 	private long _lastReconcileTicks;
+	private int _shutdownRequested;
 
 	private int _reconcileRetryScheduled;
 
@@ -261,7 +262,7 @@ internal sealed class PerfModeService
 			perfApplyOutcome = await PerfModeRunner.RunAsync(modeId, steps, _backend, ct).ConfigureAwait(continueOnCapturedContext: false);
 			// 但 PL1/PL2/温度墙会走 WMI 23 真下发 ⇒ 标记 LocalApply，让 ModeSwitched 按"字段全成功"判定
 			if (_hw != null && (_hw.UsesBaolongda || _hw.SmuCustomApu || _hw.IsTongfang1020EcLocal
-				|| _hw.IsEmdoorEwmiMachine || _hw.UsesWujie16ProWmi))
+				|| _hw.IsEmdoorEwmiMachine || _hw.UsesWujie16ProWmi || _hw.UsesDeclaredIntelMsrPower))
 			{
 				perfApplyOutcome = perfApplyOutcome with { LocalApply = true };
 			}
@@ -372,6 +373,7 @@ internal sealed class PerfModeService
 	}
 
 	private bool ApplyInFlight => Volatile.Read(in _applyInFlight) > 0;
+	internal bool MaintenanceBusy => ApplyInFlight || PendingModeId != null || Volatile.Read(ref _activating) > 0;
 
 	/// <summary>确保服务实例存在：上层只给硬件对象，不用自己组装服务（EC 直连/GCU 都适用）。</summary>
 	public static PerfModeService EnsureCreated(MechrevoHw hw)
@@ -1598,6 +1600,8 @@ internal sealed class PerfModeService
 			if (hw.UsesWujie16ProWmi)
 				hw.SetWujie16ProSoftwareCustomActive(mode.IsCustom);
 			PerfModeStore.ActiveModeId = mode.Id;
+			if (mode.IsCustom && !await FanIndependentOutput.ApplyOnCustomEntryAsync(hw).ConfigureAwait(false))
+				Logger.WriteError("[fan] 自定义档独立输出下发未确认，保留选择以便下次切档重试");
 			if (modeMemoryFollow)
 			{
 				RaiseActiveChanged();
@@ -1671,10 +1675,12 @@ internal sealed class PerfModeService
 	{
 		try
 		{
+			if (Volatile.Read(ref _shutdownRequested) != 0) return;
 			if (!recheck)
 			{
 				await Task.Delay(1000).ConfigureAwait(continueOnCapturedContext: false);
 			}
+			if (Volatile.Read(ref _shutdownRequested) != 0) return;
 			MechrevoHw hw = _hw;
 			if (hw == null || !hw.IsConnected || hw.OperatingMode != 3 || !string.Equals(ActiveModeId, mode.Id, StringComparison.Ordinal))
 			{
@@ -1759,6 +1765,7 @@ internal sealed class PerfModeService
 			Logger.WriteLine("PerfModes: reconcile 只重应用 " + toApply.Count + " 个字段: " + string.Join(", ", toApply.Select((KeyValuePair<string, string> kv) => kv.Key + "=" + kv.Value)));
 			foreach (KeyValuePair<string, string> kv in toApply)
 			{
+				if (Volatile.Read(ref _shutdownRequested) != 0) return;
 				if (!string.Equals(ActiveModeId, mode.Id, StringComparison.Ordinal) || _hw == null || !_hw.IsConnected || _hw.OperatingMode != 3)
 				{
 					return;
@@ -2451,6 +2458,7 @@ internal sealed class PerfModeService
 	}
 	internal void CancelPendingApply()
 	{
+		Volatile.Write(ref _shutdownRequested, 1);
 		CancellationTokenSource activationCts;
 		CancellationTokenSource editCts;
 		lock (_requestLock)
@@ -2515,7 +2523,7 @@ internal sealed class PerfModeService
 			}
 			// 而这里原来只在 ActiveModeId == mode.Id 时才走硬件下发 ⇒
 			bool isActiveMode = string.Equals(ActiveModeId, mode.Id, StringComparison.Ordinal);
-			bool localCustomApply = PerfApplyGate.ShouldApplyLocalCustom(_hw != null && _hw.UsesBaolongda, mode.IsCustom, isActiveMode, _hw != null && _hw.SmuCustomApu);
+			bool localCustomApply = PerfApplyGate.ShouldApplyLocalCustom(_hw != null && (_hw.UsesBaolongda || _hw.UsesDeclaredIntelMsrPower), mode.IsCustom, isActiveMode, _hw != null && _hw.SmuCustomApu);
 			if (localCustomApply)
 			{
 				MechrevoHw hw = _hw;
@@ -2685,12 +2693,14 @@ internal sealed class PerfModeService
 		}
 		bool flag = cpuDuty != null && cpuDuty.Length == 16;
 		bool flag2 = gpuDuty != null && gpuDuty.Length == 16;
-		PerfModeSettings perfModeSettings = mode.Settings with
+		// 温度轴等字段可能刚由曲线窗口保存，合并时读取最新配置。
+		PerfModeSettings savedSettings = PerfModeStore.LoadSettings(mode.Id);
+		PerfModeSettings perfModeSettings = savedSettings with
 		{
-			CpuFanDuty = (flag ? cpuDuty.ToArray() : mode.Settings.CpuFanDuty),
-			GpuFanDuty = (flag2 ? gpuDuty.ToArray() : mode.Settings.GpuFanDuty)
+			CpuFanDuty = (flag ? cpuDuty.ToArray() : savedSettings.CpuFanDuty),
+			GpuFanDuty = (flag2 ? gpuDuty.ToArray() : savedSettings.GpuFanDuty)
 		};
-		if (!(perfModeSettings.FirmwareSignature() == mode.Settings.FirmwareSignature()))
+		if (!(perfModeSettings.FirmwareSignature() == savedSettings.FirmwareSignature()))
 		{
 			try
 			{
@@ -2748,6 +2758,11 @@ internal sealed class PerfModeService
 			if (hw != null && hw.IsConnected)
 			{
 				// ① 界面把「恢复出厂」显示成失败；② 硬件侧一个字节都没动（PL/温度墙/GPU 超频/NVML 功耗上限）
+				if (mode.IsCustom && hw.UsesDeclaredIntelMsrPower)
+				{
+					Logger.WriteLine("[intel-msr] 自定义配置已清除，当前功耗限制保留至重启或其他电源控制程序调整");
+					return true;
+				}
 				if (mode.IsCustom && hw.UsesBaolongda)
 				{
 					return ResetBaolongdaCustomLocally(hw);
@@ -3031,6 +3046,7 @@ internal sealed class PerfModeService
 
 	public void OnFirmwareModeChanged()
 	{
+		if (_hw?.SuspendBuiltInModeReads == true) return;
 		if (Volatile.Read(in _activating) > 0)
 		{
 			return;
@@ -3071,7 +3087,7 @@ internal sealed class PerfModeService
 				return;
 			}
 			// 统一使用硬件层的本地自定义能力和激活状态，避免新增机型时遗漏回读保护。
-			if (hw.IsSoftwareCustomModeActive || hw.UsesBaolongda)
+			if (hw.IsSoftwareCustomModeActive)
 			{
 				PerfModeDefinition persisted = Find(ActiveModeId);
 				if ((object)persisted != null && persisted.IsCustom)

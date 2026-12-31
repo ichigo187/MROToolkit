@@ -1045,6 +1045,7 @@ public partial class KeyboardRgb : IDisposable
 
 	public bool Connect()
 	{
+		if (ExternalLightingControl.Active) return false;
 		if (_disposed || _ending) return false;
 		if (_firmwareWriting) return false;
 		if (_reconnecting) return false;
@@ -1233,6 +1234,7 @@ public partial class KeyboardRgb : IDisposable
 
 	private bool Reconnect()
 	{
+		if (ExternalLightingControl.Active) return false;
 
 		if (ReconnectProbe != null)
 		{
@@ -1723,6 +1725,8 @@ public partial class KeyboardRgb : IDisposable
 	/// </summary>
 	public bool ApplyMode(int mode, bool persist = false, bool reload = false)
 	{
+		if (ExternalLightingControl.Active)
+			return ExternalLightingControl.ApplyState?.Invoke(KbPowerOn, Brightness) == true;
 		lock (_startLock)
 		{
 			if (_disposed || _ending) return false;
@@ -1843,6 +1847,8 @@ public partial class KeyboardRgb : IDisposable
 
 	public bool ApplyBrightnessToDevice()
 	{
+		if (ExternalLightingControl.Active)
+			return ExternalLightingControl.ApplyState?.Invoke(KbPowerOn, Brightness) == true;
 
 		if (_firmwareWriting || _disposed || _ending) return false;
 		bool sent;
@@ -2085,6 +2091,17 @@ public partial class KeyboardRgb : IDisposable
 				return;
 			}
 			StopEffectInternal(turnOff: true);
+		}
+	}
+
+	internal bool SuspendForExternalLighting()
+	{
+		lock (_firmwareWriteGate)
+		lock (_startLock)
+		{
+			if (!StopEffectInternal(turnOff: false)) return false;
+			lock (_lock) CloseStreamLocked(sendOff: false);
+			return true;
 		}
 	}
 

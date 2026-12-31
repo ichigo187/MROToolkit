@@ -1316,127 +1316,6 @@ The two QR codes below belong to the maintainer of this build, xiaohan (xmsjx). 
     
   
   </data>
-<data name="FirstRun" xml:space="preserve">
-    
-    
-    <value>First run</value>
-    
-  
-  </data>
-<data name="FirstRunIntro" xml:space="preserve">
-    
-    
-    <value>Complete the three steps below to keep the hardware service and avoid control conflicts.</value>
-    
-  
-  </data>
-<data name="FirstRunStep1Body" xml:space="preserve">
-    
-    
-    <value>The installer has already set up the GCU service and driver; this program includes all required components. The official console has been cleaned up and replaced by MROToolkit, so there is no need to download or install it.</value>
-    
-  
-  </data>
-<data name="FirstRunStep1Title" xml:space="preserve">
-    
-    
-    <value>No other console required</value>
-    
-  
-  </data>
-<data name="FirstRunStep2Body" xml:space="preserve">
-    
-    
-    <value>Open the System page in this program to configure startup, performance mode, GPU mode and lighting; the GCU service runs in the background with no extra steps needed.</value>
-    
-  
-  </data>
-<data name="FirstRunStep2Title" xml:space="preserve">
-    
-    
-    <value>Start using it directly</value>
-    
-  
-  </data>
-<data name="FirstRunStep3Body" xml:space="preserve">
-    
-    
-    <value>Do not run BetterRGB, OpenRGB or other vendor lighting programs at the same time; multiple programs grabbing HID devices can make lighting fail or cause device access conflicts.</value>
-    
-  
-  </data>
-<data name="FirstRunStep3Title" xml:space="preserve">
-    
-    
-    <value>Exit other lighting control software</value>
-    
-  
-  </data>
-<data name="FirstRunStep4Body" xml:space="preserve">
-    
-    
-    <value>Look in BIOS or the official console: is there an "iGPU only / integrated-graphics only" option? "Yes" shows the iGPU-only mode button, "No" hides it; "Not sure" keeps it visible, and you can change this any time in Settings.</value>
-    
-  
-  </data>
-<data name="FirstRunStep4BodyShort" xml:space="preserve">
-    
-    
-    <value>Look in BIOS or the official console for an "iGPU only / integrated-graphics only" option.</value>
-    
-  
-  </data>
-<data name="FirstRunStep4No" xml:space="preserve">
-    
-    
-    <value>No</value>
-    
-  
-  </data>
-<data name="FirstRunStep4Title" xml:space="preserve">
-    
-    
-    <value>Does your PC have an "iGPU-only" option?</value>
-    
-  
-  </data>
-<data name="FirstRunStep4Unknown" xml:space="preserve">
-    
-    
-    <value>Not sure</value>
-    
-  
-  </data>
-<data name="FirstRunStep4Yes" xml:space="preserve">
-    
-    
-    <value>Yes</value>
-    
-  
-  </data>
-<data name="FirstRunStep5Body" xml:space="preserve">
-    
-    
-    <value>Every 5 minutes an anonymous record is sent (version, model, BIOS, CPU/GPU and keyboard model, GCU state, Windows build, admin or not, error count); on start-up and on errors a scrubbed log from this program is attached (user name, computer name, user folder path and MAC addresses become placeholders). Turn it off any time in Settings → Privacy &amp; feedback.</value>
-    
-    
-  
-  </data>
-<data name="FirstRunStep5Title" xml:space="preserve">
-    
-    
-    <value>Anonymous usage stats and logs</value>
-    
-    
-  
-  </data>
-<data name="FirstRunWelcome" xml:space="preserve">
-    
-    
-    <value>Get started with MROToolkit</value>
-    
-  
-  </data>
 <data name="FlowFault" xml:space="preserve">
     
     
@@ -1546,13 +1425,6 @@ The two QR codes below belong to the maintainer of this build, xiaohan (xmsjx). 
     
     
     <value>Gear shift delay (ms)</value>
-    
-  
-  </data>
-<data name="GoToSystemPage" xml:space="preserve">
-    
-    
-    <value>Go to System page</value>
     
   
   </data>
@@ -1814,20 +1686,6 @@ iGPU-only mode supports restart-to-apply: keep the iGPU setting now, and the lap
     
   
   </data>
-<data name="IgpuOnlyGuideIntro" xml:space="preserve">
-    
-    
-    <value>You can change the answer any time in Settings.</value>
-    
-  
-  </data>
-<data name="IgpuOnlyGuideTitle" xml:space="preserve">
-    
-    
-    <value>iGPU-only mode display</value>
-    
-  
-  </data>
 <data name="IgpuOnlyShowToggle" xml:space="preserve">
     
     
@@ -2038,13 +1896,6 @@ The official console does not need to be uninstalled. GCUBridge, GCUService, UWA
     
     
     <value>Target is in the protection list or does not meet the safety conditions</value>
-    
-  
-  </data>
-<data name="Later" xml:space="preserve">
-    
-    
-    <value>Later</value>
     
   
   </data>

@@ -12,6 +12,7 @@ internal static class MachineProbeReadOnly
 
     internal static void LogOnce()
     {
+        if (Program.UiAuditMode || Program.LightingUiPreviewMode) return;
         if (Interlocked.Exchange(ref _logged, 1) != 0)
         {
             return;

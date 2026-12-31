@@ -138,6 +138,17 @@ internal static class UiProbeRunnerService
         }
     }
 
+    /// <summary>灯光界面预览：挂合成能力位，不连接真实后端，也不下发灯光命令。</summary>
+    internal static void ApplyLightingPreview()
+    {
+        MechrevoDeviceCapabilities caps = BuildCapabilities("all");
+        var hw = new MechrevoHw(publishOverride: null, capabilities: caps);
+        WpfBackend.Attach(hw, null);
+        MROToolkit.Program.UiAuditMode = true;
+        MROToolkit.Program.LightingUiPreviewMode = true;
+        Logger.WriteLine("[lighting-preview] 合成能力位已挂载，使用本地预览状态，不连接真实后端");
+    }
+
     /// <summary>与旧版一致的解析：<c>--ui-probe &lt;value&gt;</c>，或（无参数时）环境变量；否则 null。</summary>
     private static string? ResolveProbeValue(string[] args)
     {

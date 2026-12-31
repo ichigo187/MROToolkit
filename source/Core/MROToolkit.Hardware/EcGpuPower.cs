@@ -1,7 +1,8 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Text;
 using MROToolkit.Gpu;
 using MROToolkit.Mode;
 
@@ -58,6 +59,47 @@ internal static class EcGpuPower
             return true;
         }
     }
+
+    /// <summary>诊断包按需读取一次原始表，保留当前能力缓存，不改变调节范围。</summary>
+    internal static string DescribeSmartApcPower(MechrevoHw? hw)
+    {
+        if (!UsesSmartApcPower(hw) && !UsesLinkedPower(hw))
+            return "Smart APC 表（只读）: 当前后端不适用，未读取";
+        DgpuPresence presence = GpuRouteProbe.ReadPresence();
+        if (presence != DgpuPresence.Present)
+            return "Smart APC 表（只读）: 未确认独显存在，未读取，presence=" + presence;
+
+        Capabilities? cached;
+        lock (GpuPowerGate) cached = _smartApcCaps;
+        var watch = Stopwatch.StartNew();
+        bool ok = AcpiDriverEc.TryReadSmartApcTable(out byte[] table, out int bytesRead, out string detail);
+        string report = FormatSmartApcDiagnostic(table, bytesRead, ok, detail, cached);
+        return report + Environment.NewLine + "  本次读取耗时=" + watch.ElapsedMilliseconds + " ms";
+    }
+
+    internal static string FormatSmartApcDiagnostic(byte[] table, int bytesRead, bool success, string detail, Capabilities? cached)
+    {
+        var report = new StringBuilder();
+        int count = Math.Clamp(bytesRead, 0, table.Length);
+        report.AppendLine($"Smart APC 表（只读）: {(success ? "读取完成" : "读取失败")}，有效字节={count}/12");
+        for (int index = 0; index < count; index++)
+            report.AppendLine($"  [{index:D2}]=0x{table[index]:X2} ({table[index]})");
+        if (!success) report.AppendLine("  读取原因=" + detail);
+        if (success && count == 12 && table.Length == 12 && TryParseSmartApcPower(table, out Capabilities caps))
+        {
+            report.AppendLine($"  解析公式：基础=[7]={table[7]} W，cTGP 增量=[4]={table[4]} W，DB 上限=[5]={table[5]} W");
+            report.AppendLine("  本次表解析=" + DescribeSmartApcCapabilities(caps));
+        }
+        else
+        {
+            report.AppendLine("  本次表解析=无有效范围（要求完整 12 字节，[2]/[7] 非 0/255，[4]/[5] 非 255）");
+        }
+        report.Append("  当前能力缓存=" + (cached.HasValue ? DescribeSmartApcCapabilities(cached.Value) : "未建立"));
+        return report.ToString();
+    }
+
+    private static string DescribeSmartApcCapabilities(Capabilities caps) =>
+        $"cTGP {caps.FloorWatts}–{caps.BaseMaxWatts} W，DB 0–{caps.DbMaxWatts} W，联动总功耗 {caps.FloorWatts}–{caps.BaseMaxWatts + caps.DbMaxWatts} W，cTGP 可调={caps.CtgpAdjustable}";
 
     internal readonly struct Capabilities
     {
@@ -402,24 +444,8 @@ internal static class EcGpuPower
             };
             foreach (string query in queries)
             {
-                ProcessStartInfo psi = new(exe, "--query-gpu=" + query + " --format=csv,noheader,nounits")
-                {
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    CreateNoWindow = true
-                };
-                using Process? process = Process.Start(psi);
-                if (process == null)
-                {
+                if (!global::NvmlHelper.RunSmi(exe, "--query-gpu=" + query + " --format=csv,noheader,nounits", 2500, out string output))
                     continue;
-                }
-                string output = process.StandardOutput.ReadToEnd();
-                if (!process.WaitForExit(2500) || process.ExitCode != 0)
-                {
-                    try { process.Kill(); } catch { }
-                    continue;
-                }
                 string[] parts = output.Trim().Split(',');
                 if (parts.Length < 2
                     || !double.TryParse(parts[0].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double defaultValue)

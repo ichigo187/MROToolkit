@@ -75,7 +75,7 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 			return caps with
 			{
 				SupportsTcc = tccAvailable,
-				SupportsTccSwitch = caps.SupportsTccSwitch && tccAvailable
+				SupportsTccSwitch = (caps.SupportsTccSwitch || hw.UsesDeclaredIntelMsrPower) && tccAvailable
 			};
 		}
 		// 这里改成 只读缓存值 IsReadyCached（ 不触发探测）——
@@ -83,12 +83,12 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 		bool xingyaoApu = hw.XingyaoAmdSmuApu;
 		// 启动早期能力位可能还没就绪（wujieApu 暂为 false）：按机型身份兜一层，
 		// 否则会走固件槽写入，把 EC 的 0x767/0x706 一起改掉，功能行判据随之变化。
-		bool smuCustomApu = hw.IsIp3Mold
+		bool smuCustomApu = !hw.UsesDeclaredIntelMsrPower && (hw.IsIp3Mold
 			? hw.Ip3AmdSmuApu
-			: wujieApu || xingyaoApu || NoFirmwareCustomSlotIdentity();
-		// 星耀 Intel PTL：没有 GCU 固件槽，自定义 PL1/PL2 走当前设备 MSR。
+			: wujieApu || xingyaoApu || NoFirmwareCustomSlotIdentity());
+		// Intel 本地功耗后端没有固件槽，自定义 PL1/PL2 由 MSR 通道处理。
 		bool intelXingyaoMsr = MROToolkit.Hardware.CpuVendor.IsIntel
-			&& MROToolkit.Hardware.XingyaoPmc2.IsXingyaoPlatform()
+			&& (hw.UsesDeclaredIntelMsrPower || MROToolkit.Hardware.XingyaoPmc2.IsXingyaoPlatform())
 			&& !hw.IsNucUmiFamily;
 		bool tongfang1020EcLocal = hw.IsTongfang1020EcLocal;
 		// 宝龙达 30 系保持原「只读缓存」判据（行为逐位不变）
@@ -776,11 +776,11 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 			bool matchField = _hw.DriverGpuOverclockFieldMatches(step.WireKey, step.Number);
 			return matchField ? new bool?(true) : ((bool?)null);
 		case PerfApplyVerify.CpuPackagePower:
-			// 无界 16 Pro 的 MSR 写入已在 IntelMsrPowerLimit 内完成写后回读；
+			// MSR 写入已在 IntelMsrPowerLimit 内完成写后回读；
 			// 这里不再用瞬时封装功耗判定，避免负载波动把已确认的写入误报为失败。
-			if (_hw.UsesWujie16ProWmi)
+			if (_hw.UsesWujie16ProWmi || _hw.UsesDeclaredIntelMsrPower)
 			{
-				Logger.WriteLine("[perfmode] 无界 16 Pro：MSR 功耗墙已回读确认（"
+				Logger.WriteLine("[perfmode] MSR 功耗墙已回读确认（"
 					+ (step.WireKey ?? step.Kind.ToString()) + "=" + step.Number + "）");
 				return true;
 			}

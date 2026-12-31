@@ -73,7 +73,7 @@
             </Grid>
             <Border x:Name="MixRow" Grid.Row="5" Visibility="Collapsed">
                 <StackPanel>
-                    <TextBlock Text="{x:Static loc:WpfStrings.LightEditorWindow_Text_5}" Style="{DynamicResource MutedText}" Margin="0,0,0,6" />
+                    <TextBlock x:Name="MixLabel" Text="{x:Static loc:WpfStrings.LightEditorWindow_Text_5}" Style="{DynamicResource MutedText}" Margin="0,0,0,6" />
                     <UniformGrid x:Name="MixGrid" Columns="7" />
                     <Button Content="{x:Static loc:WpfStrings.LightEditorWindow_Content}" Style="{StaticResource MiniButton}" HorizontalAlignment="Left" Margin="0,6,0,0" Click="ResetMix_Click" />
                 </StackPanel>
@@ -87,12 +87,12 @@
                 </Grid>
                 <StackPanel x:Name="ManualPalettePanel" Margin="0,6,0,0">
                     <TextBlock Text="{x:Static loc:WpfStrings.LightEditorWindow_Text_3}" Style="{DynamicResource MutedText}" Margin="0,0,0,4" />
-                    <UniformGrid x:Name="ManualPaletteGrid" Columns="6" Width="240" Height="34" HorizontalAlignment="Left" />
+                    <UniformGrid x:Name="ManualPaletteGrid" Columns="6" Width="174" Height="29" HorizontalAlignment="Left" />
                     <Button x:Name="ManualResetButton" Content="恢复默认六色" Style="{StaticResource MiniButton}" HorizontalAlignment="Left" Margin="0,6,0,0" Click="ManualReset_Click" />
                 </StackPanel>
                 <StackPanel x:Name="BreathPanel" Margin="0,6,0,0">
                     <TextBlock Text="{x:Static loc:WpfStrings.LightEditorWindow_Text_2}" Style="{DynamicResource MutedText}" Margin="0,0,0,4" />
-                    <UniformGrid x:Name="BreathGrid" Columns="4" Width="200" Height="34" HorizontalAlignment="Left" />
+                    <UniformGrid x:Name="BreathGrid" Columns="4" Width="116" Height="29" HorizontalAlignment="Left" />
                 </StackPanel>
             </StackPanel>
         </Grid>

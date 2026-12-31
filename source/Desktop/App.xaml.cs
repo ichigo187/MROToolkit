@@ -165,13 +165,33 @@ public partial class App : Application
     private EventWaitHandle? _showMainEvent;
     private RegisteredWaitHandle? _showMainWait;
 
-    private bool _intelVoltagePreview;
+    private bool _standaloneUiPreview;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
         // 进程使用独立 AppUserModelID，任务栏按钮才会采用窗口图标（随系统深浅色变化），
         // 而不是被开始菜单快捷方式关联到 exe 的固定图标。
         TaskbarIcon.InitProcessIdentity();
+#if LIGHTING_UI_PREVIEW
+        if (e.Args.Length == 0)
+        {
+            StartLightingUiPreview(e);
+            return;
+        }
+#endif
+        bool lightingPreview = e.Args.Length == 1 && string.Equals(e.Args[0], "--preview-lighting", StringComparison.OrdinalIgnoreCase);
+        if (lightingPreview)
+        {
+            _standaloneUiPreview = true;
+            Thread.CurrentThread.CurrentUICulture = CultureInfo.GetCultureInfo("zh-CN");
+            base.OnStartup(e);
+            ShutdownMode = ShutdownMode.OnMainWindowClose;
+            AppTheme.Apply(true);
+            var preview = new LightingPreviewWindow { WindowStartupLocation = WindowStartupLocation.CenterScreen };
+            MainWindow = preview;
+            preview.Show();
+            return;
+        }
         if (e.Args.Length == 1 && string.Equals(e.Args[0], "--xingyao-acpi-probe", StringComparison.OrdinalIgnoreCase))
         {
             base.OnStartup(e);
@@ -183,7 +203,7 @@ public partial class App : Application
         }
         if (e.Args.Length == 1 && string.Equals(e.Args[0], "--preview-intel-voltage", StringComparison.OrdinalIgnoreCase))
         {
-            _intelVoltagePreview = true;
+            _standaloneUiPreview = true;
             Thread.CurrentThread.CurrentUICulture = CultureInfo.GetCultureInfo("zh-CN");
             base.OnStartup(e);
             ShutdownMode = ShutdownMode.OnMainWindowClose;
@@ -460,6 +480,38 @@ public partial class App : Application
         }
     }
 
+#if LIGHTING_UI_PREVIEW
+    private void StartLightingUiPreview(StartupEventArgs e)
+    {
+        _standaloneUiPreview = true;
+        Thread.CurrentThread.CurrentUICulture = CultureInfo.GetCultureInfo("zh-CN");
+        CultureInfo.DefaultThreadCurrentUICulture = CultureInfo.GetCultureInfo("zh-CN");
+        MROToolkit.Program.LightingUiPreviewMode = true;
+        MROToolkit.Desktop.Services.UiProbeRunnerService.ApplyLightingPreview();
+        InstallCrashHandlers();
+        ApplyFont();
+        base.OnStartup(e);
+        ShutdownMode = ShutdownMode.OnMainWindowClose;
+
+        var owner = new OriginalStyleWindow
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual,
+            Left = -20000,
+            Top = -20000,
+            ShowInTaskbar = false
+        };
+        MainWindow = owner;
+        owner.Show();
+        owner.ShowWideWindow();
+        if (owner.WideWindow is { } wide)
+        {
+            MainWindow = wide;
+            wide.ShowPreviewLightingPage();
+            wide.Activate();
+        }
+    }
+#endif
+
     /// <summary>兜底记录隐藏窗口/后台线程异常，避免只弹“应用程序错误”而没有堆栈。</summary>
     private void InstallCrashHandlers()
     {
@@ -531,10 +583,10 @@ public partial class App : Application
 
     protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
     {
-        HandBackHidKeyboardToFirmware("SessionEnding/关机或重启");
         base.OnSessionEnding(e);
         if (!e.Cancel)
         {
+            HandBackHidKeyboardToFirmware("SessionEnding/关机或重启");
             MROToolkit.Desktop.Services.WpfBackend.StopIp3FanControl();
             MROToolkit.Desktop.Services.WpfBackend.StopXingyaoFanCurve();
         }
@@ -544,6 +596,9 @@ public partial class App : Application
     {
         try
         {
+            bool tlrOwnedKeyboard = MROToolkit.Desktop.Services.TopLapLightingService.OwnsKeyboard;
+            MROToolkit.Desktop.Services.TopLapLightingService.StopAsync(shutdown: true).GetAwaiter().GetResult();
+            if (tlrOwnedKeyboard) return;
             bool ok = MROToolkit.Desktop.Services.WpfBackend.rgb?.HandBackToFirmware() == true;
             Logger.WriteLine("[hid-fx] 生命周期交还：" + reason + " ⇒ " + (ok ? "OK" : "跳过或失败"));
         }
@@ -562,13 +617,36 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         MROToolkit.Desktop.Services.BackgroundEfficiency.Update(true);
-        if (_intelVoltagePreview)
+        if (_standaloneUiPreview)
         {
+            MROToolkit.Gpu.GpuWorkerServices.Shutdown();
             Logger.Close();
             base.OnExit(e);
             return;
         }
-        HandBackHidKeyboardToFirmware("App.OnExit");
+        PrepareHardwareForExit();
+        _showMainWait?.Unregister(null);
+        _showMainEvent?.Dispose();
+        if (_ownsInstanceMutex)
+        {
+            try { _instanceMutex?.ReleaseMutex(); }
+            catch { }
+        }
+        _instanceMutex?.Dispose();
+        Logger.Close();
+        base.OnExit(e);
+    }
+
+    private static int _hardwareExitPrepared;
+
+    /// <summary>在硬件后端释放前停止下发和采样，并交回灯光及风扇控制。</summary>
+    internal static void PrepareHardwareForExit()
+    {
+        if (Current is App { _standaloneUiPreview: true }) return;
+        if (Interlocked.Exchange(ref _hardwareExitPrepared, 1) != 0) return;
+        MROToolkit.Mode.PerfModeService.Instance?.CancelPendingApply();
+        MROToolkit.Gpu.GpuWorkerServices.Shutdown();
+        HandBackHidKeyboardToFirmware("程序退出");
         // Logo 灯平时只写内存，这里用保存位写回固件，退出后不会回落到单色。
         try
         {
@@ -589,12 +667,13 @@ public partial class App : Application
         try
         {
             MROToolkit.Desktop.Services.WpfBackend.StopIp3FanControl();
-            MROToolkit.Desktop.Services.WpfBackend.StopXingyaoFanCurve();
-            MROToolkit.Desktop.Services.LocalSensorDemand.Shutdown();
         }
         catch
         {
         }
+        try { MROToolkit.Desktop.Services.WpfBackend.StopXingyaoFanCurve(); }
+        catch { }
+        MROToolkit.Desktop.Services.LocalSensorDemand.Shutdown();
         // 自定义风扇接管退出：无界停止写 EC；宝龙达停曲线并交回固件。
         try
         {
@@ -611,21 +690,6 @@ public partial class App : Application
         catch
         {
         }
-        _showMainWait?.Unregister(null);
-        _showMainEvent?.Dispose();
-        if (_ownsInstanceMutex)
-        {
-            try
-            {
-                _instanceMutex?.ReleaseMutex();
-            }
-            catch
-            {
-            }
-        }
-        _instanceMutex?.Dispose();
-        Logger.Close();
-        base.OnExit(e);
     }
 
     private static void ApplyFont()

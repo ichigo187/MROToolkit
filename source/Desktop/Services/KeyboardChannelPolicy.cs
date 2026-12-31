@@ -11,6 +11,15 @@ namespace MROToolkit.Desktop.Services;
 /// </summary>
 internal static class KeyboardChannelPolicy
 {
+    internal static bool IsTopLapKeyboard(MechrevoHw? hw)
+    {
+        string kind = EcKeyboardLight.ForcedKindName;
+        if (kind != "auto") return kind == "perkey";
+        if (hw == null || hw.IsIp3Mold || hw.UsesBaolongda || hw.WujieSmuApu) return false;
+        return KeyboardFirmwareEffects.IsKnownItePerKey(hw.Capabilities?.KeyboardType ?? 0)
+            || TongfangEcKeyboard.Active && TongfangEcKeyboard.IsHid
+            || WpfBackend.rgb?.IsConnected == true || KeyboardRgb.HasPerKeyHidDevice();
+    }
     // 此板的 GCU 键盘电源命令会联动灯带。已选中 HID 通道时，仅由 HID 控制键盘电源。
     internal static bool UsesIndependentHidPower() => UsesIndependentHidPower(BoardWhitelist.ReadBoardProduct());
 
@@ -67,6 +76,8 @@ internal static class KeyboardChannelPolicy
             if (forcedKind is "white" or "single" or "four") return false;
             // 手动指定单键 RGB：按所选类型显示 HID 面板，不要求 HID 当前在线。
             if (forcedKind == "perkey") return true;
+            if (WpfBackend.IsFourZoneKeyboard()) return false;
+            if (ExternalLightingControl.Active) return true;
             if (IsIndependentHidKeyboard(hw)) return true;
 
             if (TongfangEcKeyboard.Active)

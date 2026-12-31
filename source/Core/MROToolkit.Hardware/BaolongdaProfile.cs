@@ -1,4 +1,4 @@
-//  （平台声明式 · 第 1 步：只放事实，不放行为）：
+﻿//  （平台声明式 · 第 1 步：只放事实，不放行为）：
 // 「宝龙达平台」的单一事实表 —— 身份 / 数值范围 / 通道语义 / 温度来源顺序 / 百分比分母。
 //
 //  为什么要有这个文件（用户：「所谓声明式架构是什么 · 程序也可以对不同平台分离吗」）：
@@ -45,65 +45,28 @@ internal static class BaolongdaProfile
 	// ② 风扇（功能号 13 读 · 20/21 写）
 
 
-	/// <summary>
-	///  转速百分比的分母（RPM ）：40 系判据 = RPM ÷ 60 ⇒ 100% = 6000。
-	/// <para> 为什么不是"读功能号 21"：原厂把功能号 21 的读值当手动转速设定值
-	/// （ 不是最大转速）⇒ 拿它当分母会随"上次手动设过多少"漂移 （详见
-	/// <c>docs\notes\0.291.9.8-风扇曲线修复与开关-20261017.md</c> §七）。</para>
-	/// <para> （当前设备新决定）：本常量只作为 40 系别名保留（ 避免大面积改动）；
-	///  按代际取值请用 <see cref="FanPercentDenominatorRpmFor" />（30 系已改为 4900）</para>
-	/// </summary>
+	/// <summary>40 系风扇转速百分比基准为 6000 RPM。</summary>
 	internal const int FanPercentDenominatorRpm = 6000;
 
-	/// <summary>
-	///  （当前设备新决定 · 30 系风扇基准）：百分比分母按代际 ——
-	/// 30 系 = 4900 RPM · 40 系 = 6000 RPM。
-	/// <para> 依据：<b>当前设备实测：30 系 3500 RPM 压不住；原厂上限约 140%（4900 RPM）
-	/// ⇒ 以其为 100% 基准</b> （ 3500 只是旧版固件的 ÷35 显示判据，不代表散热需求）。</para>
-	/// <para> 本函数是纯函数（ 不读硬件）；非宝龙达由调用方先判 <c>UsesBaolongda</c>。</para>
-	/// </summary>
+	/// <summary>风扇转速百分比基准：30 系 4900 RPM，40 系 6000 RPM。</summary>
 	internal static int FanPercentDenominatorRpmFor(DgpuGenerationKind generation)
 	{
 		return (generation == DgpuGenerationKind.Gen30) ? FanTrueMaxUnits30Series * 100 : FanPercentDenominatorRpm;
 	}
 
-	/// <summary>
-	///  （当前设备 30 系 · 按开源蛟龙判据放宽）：手动转速的档位上限（ 功能号 21 的入参单位
-	/// = `x100 RPM`）⇒ 68 × 100 = 6800 RPM。
-	/// <para> 依据：参考自 JiaolongControl (MIT) 的 `MAX_FAN_BYTE = 68`（68 × 100 = 6800 RPM），
-	///  只取这个数值事实，未复制代码。</para>
-	/// <para> 只放宽上限，不改"永不写超协议字节范围"的原则（功能号 21 的 InData 是 byte ⇒ ≤255）；
-	///  实际能不能到 68 仍以功能号 13 回读为准（被固件夹回就把实测值当当前设备上限）。</para>
-	/// </summary>
+	/// <summary>手动转速上限为 68 档，每档 100 RPM。</summary>
 	internal const int FanManualMaxUnits100Rpm = 68;
 
-	/// <summary>
-	///  （当前设备 30 系 · 按开源蛟龙做法加 RPM 斜坡）：曲线闭环涨速上限 = 800 RPM/s。
-	/// <para> 来源：参考自 JiaolongControl (MIT) 的 `MaxRampUpRpmPerSec = 800.0`
-	/// —— 仅取数值与"按 tick 限速"的思路，未复制代码。</para>
-	/// <para> 换算：每 tick 最多涨 `800 × tick秒 ÷ 100` 档（3 s tick ⇒ 24 档）；
-	///  强冷不走斜坡（用户要立刻狂转）。</para>
-	/// </summary>
+	/// <summary>曲线升速上限为 800 RPM/s，强冷跳过斜坡限制。</summary>
 	internal const int FanCurveRampUpRpmPerSec = 800;
 
-	/// <summary>
-	///  （当前设备 30 系 · 按开源蛟龙做法加 RPM 斜坡）：曲线闭环降速上限 = 150 RPM/s。
-	/// <para> 来源：参考自 JiaolongControl (MIT) 的 `MaxRampDownRpmPerSec = 150.0`
-	/// —— 仅取数值与"按 tick 限速"的思路，未复制代码。</para>
-	/// <para> 换算：每 tick 最多降 `150 × tick秒 ÷ 100` 档（3 s tick ⇒ 4 档，取整保守）；
-	///  降得慢是为防抖/护噪音。</para>
-	/// </summary>
+	/// <summary>曲线降速上限为 150 RPM/s。</summary>
 	internal const int FanCurveRampDownRpmPerSec = 150;
 
-	/// <summary>
-	///  （当前设备新决定）：30 系真实满转档位 = 49（ 4900 RPM = 100% ）。
-	/// <para> 依据：<b>当前设备实测：30 系 3500 RPM 压不住；原厂上限约 140%（4900 RPM）
-	/// ⇒ 以其为 100% 基准</b> （ 不是"超频"，4900 就是这台 30 系该有的满转）。</para>
-	/// <para> 旧实现把 30 系满转当 3500（原厂 ÷35 显示判据）⇒ 强冷/曲线都只到 100%。</para>
-	/// </summary>
+	/// <summary>30 系强冷目标为 49 档，对应 4900 RPM。</summary>
 	internal const int FanTrueMaxUnits30Series = 49;
 
-	/// <summary> 40 系真实满转档位 = 60（ 6000 RPM，原厂判据 100% ）。</summary>
+	/// <summary>40 系强冷目标为 60 档，双风扇达到 5800 RPM 时可确认满速。</summary>
 	internal const int FanTrueMaxUnits40Series = 60;
 
 	/// <summary> `FanType 0` = 大扇 / GPU（ owner 已确认 · 语义仍待真机交叉验证 ）。</summary>

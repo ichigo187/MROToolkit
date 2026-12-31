@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
@@ -19,6 +19,33 @@
 
   <ItemGroup>
     <ProjectReference Include="..\source\Core\MROToolkit.Core.csproj" />
+    <ProjectReference Include="..\source\TopLapRGB\MROToolkit.TopLapRGB.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../source/TopLapRGB/Upstream/src/TopLapRgb.Core/TopLapRgb.Core.csproj" />
+    <Compile Include="../source/TopLapRGB/OptionalLightingDevice.cs" Link="Lighting/OptionalLightingDevice.cs" />
+    <ProjectReference Include="..\source\GpuWorker\MROToolkit.GpuWorker.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="GpuWorkerTestHost/GpuWorkerTestHost.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
+  <Import Project="../source/Build/TopLapRgb.targets" />
+  <ItemGroup><Compile Remove="GpuWorkerTestHost/**/*.cs" /></ItemGroup>
+  <Target Name="CopyGpuWorkerTestHost" AfterTargets="Build">
+    <MSBuild Projects="$(MSBuildProjectDirectory)/../source/GpuWorker/MROToolkit.GpuWorker.csproj" Targets="GetTargetPath">
+      <Output TaskParameter="TargetOutputs" ItemName="ProductionHostAssembly" />
+    </MSBuild>
+    <MSBuild Projects="$(MSBuildProjectDirectory)/GpuWorkerTestHost/GpuWorkerTestHost.csproj" Targets="GetTargetPath">
+      <Output TaskParameter="TargetOutputs" ItemName="TestHostAssembly" />
+    </MSBuild>
+    <ItemGroup>
+      <ProductionHostFiles Include="@(ProductionHostAssembly)" />
+      <ProductionHostFiles Include="@(ProductionHostAssembly->'%(RootDir)%(Directory)MROToolkit.GpuWorker.exe')" />
+      <ProductionHostFiles Include="@(ProductionHostAssembly->'%(RootDir)%(Directory)MROToolkit.GpuWorker.deps.json')" />
+      <ProductionHostFiles Include="@(ProductionHostAssembly->'%(RootDir)%(Directory)MROToolkit.GpuWorker.runtimeconfig.json')" />
+      <TestHostFiles Include="@(TestHostAssembly)" />
+      <TestHostFiles Include="@(TestHostAssembly->'%(RootDir)%(Directory)GpuWorkerTestHost.exe')" />
+      <TestHostFiles Include="@(TestHostAssembly->'%(RootDir)%(Directory)GpuWorkerTestHost.deps.json')" />
+      <TestHostFiles Include="@(TestHostAssembly->'%(RootDir)%(Directory)GpuWorkerTestHost.runtimeconfig.json')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(ProductionHostFiles)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(TestHostFiles)" DestinationFolder="$(TargetDir)GpuWorkerTestHost" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

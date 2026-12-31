@@ -34,6 +34,19 @@ internal static class EcTransactionGate
 		}
 	}
 
+	/// <summary>后台维护避让正在执行的 EC 事务，不排队等待。</summary>
+	internal static bool TryEnter()
+	{
+		if (_depth > 0)
+		{
+			_depth++;
+			return true;
+		}
+		if (!Gate.Wait(0)) return false;
+		_depth = 1;
+		return true;
+	}
+
 	internal static async Task RunStartupReplayAsync(Func<Task> action)
 	{
 		await StartupReplayGate.WaitAsync().ConfigureAwait(false);
