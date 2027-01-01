@@ -980,36 +980,49 @@ internal sealed class PerfModeService
 		}
 	}
 
-	internal async Task<(bool Ok, IReadOnlyList<NvapiVfPoint> Points, string Detail)> ApplyGpuSlotAsync(GpuVfCurveSlot slot)
+	internal async Task<(bool Ok, IReadOnlyList<NvapiVfPoint> Points, string Detail)> ApplyGpuSlotAsync(
+		GpuVfCurveSlot slot, bool includeCurrentCoreOffset = false)
 	{
 		await _gate.WaitAsync().ConfigureAwait(false);
 		try
 		{
 			await _boundCurveGate.WaitAsync().ConfigureAwait(false);
-			try { return await ApplyGpuSlotCoreAsync(slot).ConfigureAwait(false); }
+			try { return await ApplyGpuSlotCoreAsync(slot, includeCurrentCoreOffset).ConfigureAwait(false); }
 			finally { _boundCurveGate.Release(); }
 		}
 		finally { _gate.Release(); }
 	}
 
-	private async Task<(bool Ok, IReadOnlyList<NvapiVfPoint> Points, string Detail)> ApplyGpuSlotCoreAsync(GpuVfCurveSlot slot)
+	private async Task<(bool Ok, IReadOnlyList<NvapiVfPoint> Points, string Detail)> ApplyGpuSlotCoreAsync(
+		GpuVfCurveSlot slot, bool includeCurrentCoreOffset = false)
 	{
 		int memory = slot.MemoryOffsetMhz;
 		int core = slot.IsOffset ? slot.CoreOffsetMhz : 0;
 		bool wasCurve = NvapiVfCurve.IsCurveActive;
+		bool previousFullRange = AppConfig.Is("gpu_vf_curve_startup_full_range");
 		int previousCore = GpuTuningConfig.CoreOcActive ? GpuTuningConfig.CoreOffsetMhz : 0;
 		int previousMemory = GpuTuningConfig.OffsetActive ? GpuTuningConfig.MemoryOffsetMhz : 0;
-		if (_hw.TryGetDirectGpuOverclockReadback(out int liveCore, out int liveMemory))
+		bool offsetsKnown = _hw.TryGetDirectGpuOverclockReadback(out int liveCore, out int liveMemory);
+		if (offsetsKnown)
 		{
-			previousCore = wasCurve ? 0 : liveCore;
+			previousCore = liveCore;
 			previousMemory = liveMemory;
+		}
+		if (!slot.IsOffset && !offsetsKnown)
+			return (false, slot.Points, "无法读取当前核心偏移，未应用曲线");
+		NvapiVfCurveState? beforeCoreReset = null;
+		if (includeCurrentCoreOffset && previousCore != 0)
+		{
+			beforeCoreReset = await Task.Run(NvapiVfCurve.Probe).ConfigureAwait(false);
+			if (!beforeCoreReset.Available) return (false, slot.Points, "无法读取当前曲线，未应用调节");
 		}
 		bool writeOffsets = slot.IsOffset || GpuTuningConfig.CoreOcActive || previousCore != 0 || previousMemory != 0 || memory != 0;
 		NvapiVfCurveState? previousCurve = null;
-		if (slot.IsOffset && wasCurve)
+		if (wasCurve)
 		{
 			previousCurve = await Task.Run(NvapiVfCurve.Probe).ConfigureAwait(false);
-			if (!previousCurve.Available || !await Task.Run(() => NvapiVfCurve.Reset(out _, clearStartupSettings: false)).ConfigureAwait(false))
+			if (!previousCurve.Available) return (false, slot.Points, "无法读取当前曲线，未应用调节");
+			if (slot.IsOffset && !await Task.Run(() => NvapiVfCurve.Reset(out _, clearStartupSettings: false)).ConfigureAwait(false))
 				return (false, slot.Points, "无法关闭当前曲线");
 		}
 		bool committed = false;
@@ -1017,6 +1030,14 @@ internal sealed class PerfModeService
 		{
 			if (writeOffsets && !await _backend.ApplyGpuOverclockAsync(true, core, memory, CancellationToken.None).ConfigureAwait(false))
 				return (false, slot.Points, "显卡偏移未确认");
+			if (beforeCoreReset != null)
+			{
+				var afterCoreReset = await Task.Run(NvapiVfCurve.Probe).ConfigureAwait(false);
+				if (!afterCoreReset.Available) return (false, slot.Points, "清除核心偏移后读取曲线失败");
+				if (!NvapiVfCurve.TryPreserveCurveAfterCoreReset(slot.Points, beforeCoreReset.Points,
+					afterCoreReset.Points, out var points, out string transferDetail)) return (false, slot.Points, transferDetail);
+				slot = slot with { Points = points };
+			}
 			if (slot.IsOffset)
 			{
 				bool enabled = core != 0 || memory != 0;
@@ -1031,10 +1052,11 @@ internal sealed class PerfModeService
 			}
 			var result = await Task.Run(() =>
 			{
-				bool ok = NvapiVfCurve.ApplyPoints(slot.Points, slot.FullRange, out var applied, out string detail, coreOffsetCleared: writeOffsets);
+				bool ok = NvapiVfCurve.ApplyPoints(slot.Points, slot.FullRange, out var applied, out string detail);
 				return (ok, applied, detail);
 			}).ConfigureAwait(false);
 			committed = result.ok;
+			if (!committed) Logger.WriteError("[gpu-vf] 槽位曲线应用失败 · " + result.detail);
 			if (committed) GpuTuningConfig.SaveCurveMemory(memory);
 			return result;
 		}
@@ -1044,24 +1066,82 @@ internal sealed class PerfModeService
 			{
 				if (!await _backend.ApplyGpuOverclockAsync(true, previousCore, previousMemory, CancellationToken.None).ConfigureAwait(false))
 					Logger.WriteError("[gpu-tuning] 槽位应用失败，恢复偏移未确认");
-				else if (previousCurve != null && !NvapiVfCurve.ApplyPoints(previousCurve.Points, AppConfig.Is("gpu_vf_curve_startup_full_range"), out string restoreDetail))
-					Logger.WriteError("[gpu-tuning] 恢复曲线未确认：" + restoreDetail);
+				else if (previousCurve != null)
+				{
+					if (!NvapiVfCurve.ApplyPoints(previousCurve.Points, true, out string restoreDetail))
+						Logger.WriteError("[gpu-tuning] 恢复曲线未确认：" + restoreDetail);
+					else
+					{
+						AppConfig.Set("gpu_vf_curve_startup_full_range", previousFullRange ? 1 : 0);
+						AppConfig.Flush();
+					}
+				}
 			}
 		}
 	}
 
 	/// <summary>极客调教显卡页单独下发核心/显存偏移，不写入任何性能档配置。</summary>
-	public async Task<bool> ApplyGpuTuningOffsetsAsync(bool on, int core, int memory, CancellationToken ct = default)
+	public async Task<bool> ApplyGpuTuningOffsetsAsync(bool on, int core, int memory, CancellationToken ct = default, bool preserveCurve = false)
 	{
 		await _gate.WaitAsync(ct).ConfigureAwait(continueOnCapturedContext: false);
 		try
 		{
-			return await _backend.ApplyGpuOverclockAsync(on, core, memory, ct).ConfigureAwait(continueOnCapturedContext: false);
+			await _boundCurveGate.WaitAsync(ct).ConfigureAwait(false);
+			try
+			{
+				GpuVfCurveSlot slot;
+				if (preserveCurve && NvapiVfCurve.IsCurveActive)
+				{
+					var curve = await Task.Run(NvapiVfCurve.Probe, ct).ConfigureAwait(false);
+					if (!curve.Available) return false;
+					slot = new("实时曲线", curve.Points, AppConfig.Is("gpu_vf_curve_startup_full_range"), false, 0, on ? memory : 0);
+				}
+				else slot = new("实时偏移", Array.Empty<NvapiVfPoint>(), false, true, on ? core : 0, on ? memory : 0);
+				var result = await ApplyGpuSlotCoreAsync(slot).ConfigureAwait(false);
+				if (!result.Ok) Logger.WriteError("[gpu-tuning] 偏移应用失败 · " + result.Detail);
+				return result.Ok;
+			}
+			finally { _boundCurveGate.Release(); }
 		}
 		finally
 		{
 			_gate.Release();
 		}
+	}
+
+	internal async Task<(bool Ok, string Detail)> ResetGpuTuningAsync()
+	{
+		await _gate.WaitAsync().ConfigureAwait(false);
+		try
+		{
+			await _boundCurveGate.WaitAsync().ConfigureAwait(false);
+			try
+			{
+				if (!_hw.TryGetDirectGpuOverclockReadback(out int previousCore, out int previousMemory))
+					return (false, "无法读取当前显卡偏移，未执行复位");
+				var curve = NvapiVfCurve.Probe();
+				if (!curve.Available && NvapiVfCurve.IsCurveActive)
+					return (false, "无法读取当前曲线，未执行复位");
+				bool committed = false;
+				try
+				{
+					if (!await _backend.ApplyGpuOverclockAsync(false, 0, 0, CancellationToken.None).ConfigureAwait(false))
+						return (false, "核心或显存偏移复位未确认");
+					if (curve.Available && !NvapiVfCurve.Reset(out string detail, clearStartupSettings: false, updateConfiguration: false))
+						return (false, detail);
+					GpuTuningConfig.ClearAppliedSettings();
+					committed = true;
+					return (true, curve.Available ? "核心、显存和曲线偏移已复位并回读确认" : "核心和显存偏移已复位，当前设备未提供曲线接口");
+				}
+				finally
+				{
+					if (!committed && !await _backend.ApplyGpuOverclockAsync(true, previousCore, previousMemory, CancellationToken.None).ConfigureAwait(false))
+						Logger.WriteError("[gpu-tuning] 复位失败后恢复原偏移未确认");
+				}
+			}
+			finally { _boundCurveGate.Release(); }
+		}
+		finally { _gate.Release(); }
 	}
 
 	private static PerfApplyStep? BoundPowerPlanStep(string modeId)

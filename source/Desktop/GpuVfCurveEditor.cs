@@ -15,6 +15,9 @@ public sealed class GpuVfCurveEditor : Control
     private int[]? _dragFrequencies;
     private Point _start;
     private Point _end;
+    private Point _dragScreenStart;
+    private bool _startingInteraction;
+    private readonly List<(ScrollViewer Viewer, double Horizontal, double Vertical)> _lockedScrollViewers = new();
     private bool _selecting;
     private int _focusIndex = -1;
     private NvapiVfPoint[]? _editStartPoints;
@@ -53,6 +56,51 @@ public sealed class GpuVfCurveEditor : Control
     {
         Focusable = true;
         ClipToBounds = true;
+        RequestBringIntoView += (_, e) =>
+        {
+            if (_startingInteraction || IsMouseCaptured) e.Handled = true;
+        };
+        Unloaded += (_, _) =>
+        {
+            if (IsMouseCaptured) ReleaseMouseCapture();
+            UnlockPageScrolling();
+        };
+    }
+
+    private void LockPageScrolling()
+    {
+        UnlockPageScrolling();
+        for (DependencyObject? parent = VisualTreeHelper.GetParent(this); parent != null; parent = VisualTreeHelper.GetParent(parent))
+        {
+            if (parent is not ScrollViewer viewer) continue;
+            _lockedScrollViewers.Add((viewer, viewer.HorizontalOffset, viewer.VerticalOffset));
+            viewer.PreviewMouseWheel += BlockPageMouseWheel;
+            viewer.ScrollChanged += KeepPageScrollPosition;
+        }
+    }
+
+    private void BlockPageMouseWheel(object sender, MouseWheelEventArgs e) => e.Handled = true;
+
+    private void KeepPageScrollPosition(object sender, ScrollChangedEventArgs e)
+    {
+        if (sender is not ScrollViewer viewer || !ReferenceEquals(e.OriginalSource, viewer)) return;
+        foreach (var locked in _lockedScrollViewers)
+        {
+            if (!ReferenceEquals(locked.Viewer, viewer)) continue;
+            if (viewer.VerticalOffset != locked.Vertical) viewer.ScrollToVerticalOffset(locked.Vertical);
+            if (viewer.HorizontalOffset != locked.Horizontal) viewer.ScrollToHorizontalOffset(locked.Horizontal);
+            return;
+        }
+    }
+
+    private void UnlockPageScrolling()
+    {
+        foreach (var locked in _lockedScrollViewers)
+        {
+            locked.Viewer.PreviewMouseWheel -= BlockPageMouseWheel;
+            locked.Viewer.ScrollChanged -= KeepPageScrollPosition;
+        }
+        _lockedScrollViewers.Clear();
     }
 
     internal void SetPoints(IReadOnlyList<NvapiVfPoint> points)
@@ -188,9 +236,21 @@ public sealed class GpuVfCurveEditor : Control
     {
         base.OnMouseDown(e);
         if (!IsEnabled || _points.Length < 2 || e.ChangedButton is not (MouseButton.Left or MouseButton.Right)) return;
-        Focus();
         Point mouse = e.GetPosition(this);
         if (!Plot.Contains(mouse)) return;
+        _dragScreenStart = PointToScreen(mouse);
+        LockPageScrolling();
+        _startingInteraction = true;
+        try
+        {
+            Focus();
+            if (!CaptureMouse())
+            {
+                UnlockPageScrolling();
+                return;
+            }
+        }
+        finally { _startingInteraction = false; }
         _start = _end = mouse;
         bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
         _selecting = shift || e.ChangedButton == MouseButton.Right;
@@ -208,7 +268,6 @@ public sealed class GpuVfCurveEditor : Control
             _dragFrequencies = hit >= 0 && IsEditable(hit) ? _points.Select(p => p.FrequencyMhz).ToArray() : null;
             _editStartPoints = _dragFrequencies == null ? null : _points.ToArray();
         }
-        CaptureMouse();
         InvalidateVisual();
         SelectionChanged?.Invoke(this, EventArgs.Empty);
         e.Handled = true;
@@ -240,7 +299,7 @@ public sealed class GpuVfCurveEditor : Control
         }
         else if (_dragFrequencies != null)
         {
-            int delta = (int)Math.Round((_start.Y - mouse.Y) / Plot.Height * (_maximumFrequency - _minimumFrequency));
+            int delta = (int)Math.Round((PointFromScreen(_dragScreenStart).Y - mouse.Y) / Plot.Height * (_maximumFrequency - _minimumFrequency));
             MoveSelection(delta, _dragFrequencies);
         }
         e.Handled = true;
@@ -269,6 +328,7 @@ public sealed class GpuVfCurveEditor : Control
     protected override void OnLostMouseCapture(MouseEventArgs e)
     {
         base.OnLostMouseCapture(e);
+        UnlockPageScrolling();
         CommitPendingEdit();
         _selecting = false;
         _dragFrequencies = null;

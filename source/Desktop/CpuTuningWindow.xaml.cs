@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -143,6 +143,8 @@ public partial class CpuTuningWindow : Window
     private bool _gpuTuningLoading;
     private bool _gpuTuningTextSyncing;
     private bool _gpuTuningBusy;
+    private bool _gpuCoreOffsetEdited;
+    private bool _gpuVfPointsFromLive;
     private bool _gpuTuningDraftLoaded;
     private int _gpuTuningDraftCoreMhz;
     private int _gpuTuningDraftMemoryMhz;
@@ -338,7 +340,7 @@ public partial class CpuTuningWindow : Window
         if (_activeTab == TuningTab.Gpu)
         {
             RefreshGpuCurveAvailability();
-            SyncGpuPageWithActiveMode();
+            if (!_gpuVfApplying && !_gpuTuningBusy) EnterGpuLiveMode();
             return;
         }
         if (_activeTab == TuningTab.Ec)
@@ -1762,12 +1764,16 @@ public partial class CpuTuningWindow : Window
         GpuVfModel.Text = ReadCachedGpuModel();
         GpuVfHint.Text = WpfStrings.Get("GpuVfEditorHint");
         GpuVfAutoApplyToggle.IsChecked = MROToolkit.AppConfig.Is("gpu_vf_curve_auto_apply");
-        GpuVfEditor.Edited += (_, _) => UpdateGpuVfSelection();
+        GpuVfEditor.Edited += (_, _) =>
+        {
+            ++_gpuVfLiveCurveSeq;
+            UpdateGpuVfSelection();
+        };
         GpuVfEditor.SelectionChanged += (_, _) => UpdateGpuVfSelection();
         UpdateGpuVfSelection();
         GpuVfProbeButton.Content = WpfStrings.L("读取曲线", "Read curve");
         GpuVfApplyButton.Content = WpfStrings.L("应用曲线", "Apply curve");
-        GpuVfResetButton.Content = WpfStrings.L("恢复原厂", "Restore stock");
+        GpuVfResetButton.Content = WpfStrings.L("复位", "Reset");
         GpuVfSlotApplyButton.Content = WpfStrings.L("应用", "Apply");
         GpuVfSlotApplyButton.ToolTip = WpfStrings.L("将所选槽位应用到显卡", "Apply the selected slot to the GPU");
         GpuVfSlotRenameButton.Content = WpfStrings.L("重命名", "Rename");
@@ -1843,7 +1849,6 @@ public partial class CpuTuningWindow : Window
     private void SelectTab(TuningTab tab)
     {
         RefreshCpuConflictState();
-        TuningTab previousTab = _activeTab;
         if (_activeTab != tab)
         {
             ClearTransientStatus(StatusText);
@@ -1868,7 +1873,7 @@ public partial class CpuTuningWindow : Window
         if (tab == TuningTab.Gpu)
         {
             RefreshGpuCurveAvailability();
-            if (_gpuCurveAvailable && previousTab != TuningTab.Gpu)
+            if (_gpuCurveAvailable && !_gpuVfApplying && !_gpuTuningBusy)
             {
                 _gpuVfLoaded = true;
                 EnterGpuLiveMode();
@@ -1896,6 +1901,7 @@ public partial class CpuTuningWindow : Window
         GpuVfFullRangeToggle.IsChecked = false;
         GpuVfEditor.SetFullRange(false);
         GpuVfEditor.SetPoints(Array.Empty<NvapiVfPoint>());
+        _gpuVfPointsFromLive = false;
         ClearGpuVfSlotSelection();
         LoadGpuTuningValues();
         _ = RefreshGpuVfLiveCurveAsync();
@@ -1924,23 +1930,43 @@ public partial class CpuTuningWindow : Window
         int seq = ++_gpuVfLiveCurveSeq;
         try
         {
-            var probe = await Task.Run(() => (State: WpfBackend.ProbeGpuVfCurve(), Model: ReadGpuModel()));
+            var probe = await Task.Run(() =>
+            {
+                var state = WpfBackend.ProbeGpuVfCurve();
+                bool offsetsRead = WpfBackend.TryReadGpuTuningOffsets(out int core, out int memory);
+                return (State: state, Model: ReadGpuModel(), OffsetsRead: offsetsRead, Core: core, Memory: memory);
+            });
             if (seq != _gpuVfLiveCurveSeq || !string.IsNullOrEmpty(SelectedGpuVfSlot)) return;
             GpuVfModel.Text = probe.Model;
+            if (probe.OffsetsRead)
+            {
+                _gpuTuningLoading = true;
+                try
+                {
+                    GpuCoreOffsetSlider.Value = Math.Clamp(probe.Core, GpuCoreOffsetSlider.Minimum, GpuCoreOffsetSlider.Maximum);
+                    GpuMemoryOffsetSlider.Value = Math.Clamp(probe.Memory, GpuMemoryOffsetSlider.Minimum, GpuMemoryOffsetSlider.Maximum);
+                    _gpuTuningDraftCoreMhz = (int)Math.Round(GpuCoreOffsetSlider.Value);
+                    _gpuTuningDraftMemoryMhz = (int)Math.Round(GpuMemoryOffsetSlider.Value);
+                    _gpuCoreOffsetEdited = false;
+                }
+                finally { _gpuTuningLoading = false; }
+                UpdateGpuTuningTexts();
+            }
             if (!probe.State.Available)
             {
                 ShowTransientStatus(GpuVfStatus, WpfStrings.L("显卡曲线不可用。", "GPU curve is unavailable."), probe.State.Error);
                 return;
             }
             GpuVfEditor.SetPoints(probe.State.Points);
+            _gpuVfPointsFromLive = true;
             ShowTransientStatus(
                 GpuVfStatus,
                 WpfStrings.L("已读取实时显卡曲线。", "Live GPU curve loaded."),
                 WpfStrings.L(
                     $"{probe.State.Points.Count} 个锚点 · 电压 {probe.State.MinimumVoltageMv}–{probe.State.MaximumVoltageMv} mV · 最高 {probe.State.MaximumFrequencyMhz} MHz",
                     $"{probe.State.Points.Count} anchors · voltage {probe.State.MinimumVoltageMv}-{probe.State.MaximumVoltageMv} mV · max {probe.State.MaximumFrequencyMhz} MHz"));
-            GpuVfApplyButton.IsEnabled = GpuVfEditor.Points.Count > 0 && !IsGpuCoreOcActive();
-            GpuVfResetButton.IsEnabled = GpuVfEditor.Points.Count > 0;
+            GpuVfApplyButton.IsEnabled = GpuVfEditor.Points.Count > 0 && !_gpuVfApplying && !_gpuTuningBusy;
+            GpuVfResetButton.IsEnabled = !_gpuVfApplying && !_gpuTuningBusy;
         }
         catch (Exception ex)
         {
@@ -1966,8 +1992,8 @@ public partial class CpuTuningWindow : Window
     private void InitializeGpuTuningControls()
     {
         GpuOcTitle.Text = WpfStrings.L("显卡核心与显存超频", "GPU core and memory overclocking");
-        GpuOcHint.Text = WpfStrings.L("显卡核心超频与显卡电压曲线互斥；显卡曲线生效时仅可调节显存超频。",
-            "GPU core overclocking and the GPU voltage-frequency curve are mutually exclusive; only memory overclocking is available while the curve is active.");
+        GpuOcHint.Text = WpfStrings.L("应用核心偏移后刷新曲线；逐点曲线生效时核心栏显示 Curve。",
+            "Applying a core offset refreshes the curve. The core field shows Curve while a per-point curve is active.");
         GpuCoreOffsetLabel.Text = WpfStrings.L("显卡核心偏移 (MHz)", "GPU core offset (MHz)");
         GpuMemoryOffsetLabel.Text = WpfStrings.L("显存偏移 (MHz)", "Memory offset (MHz)");
         GpuTuningApplyButton.Content = WpfStrings.L("应用", "Apply");
@@ -1984,6 +2010,7 @@ public partial class CpuTuningWindow : Window
 
     private void LoadGpuTuningValues()
     {
+        _gpuCoreOffsetEdited = false;
         _gpuTuningLoading = true;
         try
         {
@@ -2035,7 +2062,8 @@ public partial class CpuTuningWindow : Window
         _gpuTuningTextSyncing = true;
         try
         {
-            if (GpuCoreOffsetText != null) GpuCoreOffsetText.Text = ((int)Math.Round(GpuCoreOffsetSlider.Value)).ToString(CultureInfo.InvariantCulture);
+            bool curve = !_gpuCoreOffsetEdited && (_gpuSlotPreview is { } preview ? !preview.IsOffset : WpfBackend.GpuVfCurveActive);
+            if (GpuCoreOffsetText != null) GpuCoreOffsetText.Text = curve ? "Curve" : ((int)Math.Round(GpuCoreOffsetSlider.Value)).ToString(CultureInfo.InvariantCulture);
             if (GpuMemoryOffsetText != null) GpuMemoryOffsetText.Text = ((int)Math.Round(GpuMemoryOffsetSlider.Value)).ToString(CultureInfo.InvariantCulture);
         }
         finally
@@ -2050,7 +2078,9 @@ public partial class CpuTuningWindow : Window
         Slider slider = ReferenceEquals(textBox, GpuCoreOffsetText) ? GpuCoreOffsetSlider : GpuMemoryOffsetSlider;
         if (!int.TryParse(textBox.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value)
             || value < slider.Minimum || value > slider.Maximum) return;
+        if (ReferenceEquals(slider, GpuCoreOffsetSlider)) _gpuCoreOffsetEdited = true;
         slider.Value = value;
+        RefreshGpuTuningAvailability();
     }
 
     private void GpuOffsetText_LostKeyboardFocus(object sender, RoutedEventArgs e)
@@ -2077,9 +2107,14 @@ public partial class CpuTuningWindow : Window
 
     private void GpuTuningSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
+        if (!_gpuTuningLoading && ReferenceEquals(sender, GpuCoreOffsetSlider))
+        {
+            _gpuCoreOffsetEdited = true;
+        }
         UpdateGpuTuningTexts();
         if (!_gpuTuningLoading)
         {
+            ++_gpuVfLiveCurveSeq;
             _gpuTuningDraftCoreMhz = (int)Math.Round(GpuCoreOffsetSlider.Value);
             _gpuTuningDraftMemoryMhz = (int)Math.Round(GpuMemoryOffsetSlider.Value);
             _gpuTuningDraftLoaded = true;
@@ -2092,43 +2127,35 @@ public partial class CpuTuningWindow : Window
         if (!_gpuCurveAvailable) return;
         bool curveActive = _gpuSlotPreview is { } preview ? !preview.IsOffset : WpfBackend.GpuVfCurveActive;
         bool busy = _gpuTuningBusy || _gpuVfApplying;
-        GpuCoreOffsetSlider.IsEnabled = GpuCoreOffsetText.IsEnabled = !curveActive && !busy;
+        GpuCoreOffsetSlider.IsEnabled = GpuCoreOffsetText.IsEnabled = !busy;
         GpuMemoryOffsetSlider.IsEnabled = GpuMemoryOffsetText.IsEnabled = !busy;
-        double coreOpacity = curveActive ? 0.45 : 1.0;
-        GpuCoreOffsetLabel.Opacity = coreOpacity;
-        GpuCoreOffsetSlider.Opacity = coreOpacity;
-        GpuCoreOffsetText.Opacity = coreOpacity;
+        GpuCoreOffsetLabel.Opacity = 1.0;
+        GpuCoreOffsetSlider.Opacity = 1.0;
+        GpuCoreOffsetText.Opacity = 1.0;
         string? coreTip = curveActive
-            ? WpfStrings.L("显卡曲线启用时显卡核心超频不可用", "GPU core overclocking is unavailable while the GPU curve is enabled")
+            ? WpfStrings.L("修改并应用核心偏移将切换为统一偏移。", "Applying a new core offset switches to a uniform offset.")
             : null;
         GpuCoreOffsetLabel.ToolTip = coreTip;
         GpuCoreOffsetSlider.ToolTip = coreTip;
         GpuCoreOffsetText.ToolTip = coreTip;
 
-        ApplyGpuVfAvailability(IsGpuCoreOcActive());
+        UpdateGpuTuningTexts();
+        ApplyGpuVfAvailability();
         RefreshGpuVfSlotAvailability();
     }
 
-    private bool IsGpuCoreOcActive() => _gpuSlotPreview?.IsOffset
-        ?? (WpfBackend.GpuTuningCoreOcActive || (int)Math.Round(GpuCoreOffsetSlider.Value) != 0);
-
-    /// <summary>核心超频开启时只禁用曲线编辑与应用；槽位保存、绑定与恢复原厂保持可用。</summary>
-    private void ApplyGpuVfAvailability(bool coreOcActive)
+    private void ApplyGpuVfAvailability()
     {
-        bool editable = !coreOcActive && !_gpuVfApplying && !_gpuTuningBusy;
+        bool editable = !_gpuVfApplying && !_gpuTuningBusy;
         GpuVfEditor.IsEnabled = editable;
-        GpuVfEditor.Opacity = coreOcActive ? 0.45 : 1.0;
+        GpuVfEditor.Opacity = 1.0;
         GpuVfFullRangeToggle.IsEnabled = editable;
         GpuVfAutoApplyToggle.IsEnabled = !_gpuVfApplying && !_gpuTuningBusy;
         GpuVfProbeButton.IsEnabled = !_gpuVfApplying && !_gpuTuningBusy;
         GpuVfApplyButton.IsEnabled = editable && GpuVfEditor.Points.Count > 0;
-        GpuVfResetButton.IsEnabled = !_gpuVfApplying && !_gpuTuningBusy && GpuVfEditor.Points.Count > 0;
-        string? tip = coreOcActive
-            ? WpfStrings.L("显卡核心超频开启时显卡电压曲线不可用", "GPU voltage-frequency tuning is unavailable while GPU core overclocking is active")
-            : null;
-        GpuVfEditor.ToolTip = tip;
-        GpuVfApplyButton.ToolTip = tip;
-        GpuVfFullRangeToggle.ToolTip = tip ?? WpfStrings.GpuVfFullRangeHint;
+        GpuVfResetButton.IsEnabled = !_gpuVfApplying && !_gpuTuningBusy;
+        GpuVfApplyButton.ToolTip = null;
+        GpuVfFullRangeToggle.ToolTip = WpfStrings.GpuVfFullRangeHint;
         GpuVfAutoApplyToggle.ToolTip = WpfStrings.GpuVfAutoApplyHint;
         RefreshGpuVfSlotAvailability();
     }
@@ -2151,16 +2178,18 @@ public partial class CpuTuningWindow : Window
             _gpuTuningDraftCoreMhz = core;
             _gpuTuningDraftMemoryMhz = memory;
             _gpuTuningDraftLoaded = true;
-            bool curveActive = WpfBackend.GpuVfCurveActive;
-            int applyCore = curveActive ? 0 : core;
+            bool preserveCurve = WpfBackend.GpuVfCurveActive && !_gpuCoreOffsetEdited;
+            int applyCore = preserveCurve ? 0 : core;
             bool on = applyCore != 0 || memory != 0;
-            bool ok = await WpfBackend.ApplyGpuTuningOffsetsAsync(on, applyCore, memory);
+            bool ok = await WpfBackend.ApplyGpuTuningOffsetsAsync(on, applyCore, memory, preserveCurve);
             if (!ok)
             {
                 ShowTransientStatus(GpuTuningStatus, WpfStrings.L("显卡超频应用失败。", "Failed to apply GPU overclocking."));
                 return;
             }
-            WpfBackend.SaveGpuTuningOffsets(applyCore, memory, on);
+            _gpuCoreOffsetEdited = false;
+            GpuVfAutoApplyToggle.IsChecked = MROToolkit.AppConfig.Is("gpu_vf_curve_auto_apply");
+            await RefreshGpuVfLiveCurveAsync();
             ShowTransientStatus(GpuTuningStatus, WpfStrings.L("显卡超频已应用。", "GPU overclocking applied."));
         }
         catch (Exception ex)
@@ -2174,53 +2203,47 @@ public partial class CpuTuningWindow : Window
         }
     }
 
-    private async void GpuTuningReset_Click(object sender, RoutedEventArgs e)
+    private async void GpuTuningReset_Click(object sender, RoutedEventArgs e) => await ResetGpuTuningAsync();
+
+    private async Task ResetGpuTuningAsync()
     {
-        if (_gpuTuningBusy || !_gpuCurveAvailable) return;
+        if (_gpuTuningBusy || _gpuVfApplying || !_gpuCurveAvailable) return;
+        ++_gpuVfLiveCurveSeq;
         SetGpuTuningBusy(true);
-        ShowTransientStatus(GpuTuningStatus, WpfStrings.L("正在复位显卡超频…", "Resetting GPU overclocking…"));
+        SetGpuVfBusy(true);
+        ShowTransientStatus(GpuTuningStatus, WpfStrings.L("正在复位显卡调节…", "Resetting GPU tuning…"));
         try
         {
-            bool curveActive = WpfBackend.GpuVfCurveActive;
-            bool ok = await WpfBackend.ApplyGpuTuningOffsetsAsync(false, 0, 0);
-            if (!ok)
+            var result = await WpfBackend.ResetGpuTuningAsync();
+            if (result.Ok)
             {
-                ShowTransientStatus(GpuTuningStatus, WpfStrings.L("显卡超频复位失败。", "Failed to reset GPU overclocking."));
-                return;
-            }
-            _gpuTuningLoading = true;
-            try
-            {
-                GpuCoreOffsetSlider.Value = Math.Clamp(0, GpuCoreOffsetSlider.Minimum, GpuCoreOffsetSlider.Maximum);
-                GpuMemoryOffsetSlider.Value = Math.Clamp(0, GpuMemoryOffsetSlider.Minimum, GpuMemoryOffsetSlider.Maximum);
-            }
-            finally
-            {
-                _gpuTuningLoading = false;
-            }
-            UpdateGpuTuningTexts();
-            _gpuTuningDraftCoreMhz = 0;
-            _gpuTuningDraftMemoryMhz = 0;
-            _gpuTuningDraftLoaded = true;
-            if (curveActive) WpfBackend.SaveGpuTuningCurveMemory(0);
-            else
-            {
-                WpfBackend.SaveGpuTuningOffsets(0, 0, false);
-                MROToolkit.Gpu.GpuTuningConfig.ClearStartupContent();
+                _gpuSlotPreview = null;
+                _gpuCoreOffsetEdited = false;
+                _gpuTuningDraftLoaded = false;
                 GpuVfAutoApplyToggle.IsChecked = false;
-                MROToolkit.AppConfig.Set("gpu_vf_curve_auto_apply", 0);
-                MROToolkit.AppConfig.Flush();
+                GpuVfEditor.SetPoints(Array.Empty<NvapiVfPoint>());
+                ClearGpuVfSlotSelection();
+                LoadGpuTuningValues();
+                await RefreshGpuVfLiveCurveAsync();
             }
-            ShowTransientStatus(GpuTuningStatus, WpfStrings.L("显卡超频已复位。", "GPU overclocking reset."));
+            else Logger.WriteError("[gpu-tuning] 显卡复位失败 · " + result.Detail);
+            string summary = result.Ok
+                ? WpfStrings.L("显卡调节已复位。", "GPU tuning reset.")
+                : WpfStrings.L("显卡调节复位失败。", "Failed to reset GPU tuning.");
+            ShowTransientStatus(GpuTuningStatus, summary, result.Detail);
+            ShowTransientStatus(GpuVfStatus, summary, result.Detail);
         }
         catch (Exception ex)
         {
-            ShowTransientStatus(GpuTuningStatus, WpfStrings.L("显卡超频复位失败。", "Failed to reset GPU overclocking."), ex.Message);
+            Logger.WriteError("[gpu-tuning] 显卡复位异常 · " + ex.Message);
+            string summary = WpfStrings.L("显卡调节复位失败。", "Failed to reset GPU tuning.");
+            ShowTransientStatus(GpuTuningStatus, summary, ex.Message);
+            ShowTransientStatus(GpuVfStatus, summary, ex.Message);
         }
         finally
         {
+            SetGpuVfBusy(false);
             SetGpuTuningBusy(false);
-            RefreshGpuTuningAvailability();
         }
     }
 
@@ -2459,6 +2482,8 @@ public partial class CpuTuningWindow : Window
             return;
         }
         _gpuSlotPreview = slot;
+        _gpuCoreOffsetEdited = false;
+        _gpuVfPointsFromLive = false;
         _gpuTuningLoading = true;
         try
         {
@@ -2499,7 +2524,8 @@ public partial class CpuTuningWindow : Window
         if (_gpuSlotPreview is not { } preview || _gpuVfApplying || _gpuTuningBusy || !_gpuCurveAvailable) return;
         var slot = preview with
         {
-            CoreOffsetMhz = preview.IsOffset ? (int)Math.Round(GpuCoreOffsetSlider.Value) : 0,
+            IsOffset = preview.IsOffset || _gpuCoreOffsetEdited,
+            CoreOffsetMhz = preview.IsOffset || _gpuCoreOffsetEdited ? (int)Math.Round(GpuCoreOffsetSlider.Value) : 0,
             MemoryOffsetMhz = (int)Math.Round(GpuMemoryOffsetSlider.Value),
             Points = GpuVfEditor.Points.ToArray(),
             FullRange = GpuVfEditor.FullRange
@@ -2509,12 +2535,37 @@ public partial class CpuTuningWindow : Window
         ShowTransientStatus(GpuVfSlotStatus, WpfStrings.L("正在应用显卡调节槽位…", "Applying GPU tuning slot…"));
         try
         {
-            var result = await WpfBackend.ApplyGpuSlotAsync(slot);
+            var result = await WpfBackend.ApplyGpuSlotAsync(slot, includeCurrentCoreOffset: !slot.IsOffset && _gpuVfPointsFromLive);
             if (!ReferenceEquals(preview, _gpuSlotPreview)) return;
             ShowTransientStatus(GpuVfSlotStatus, result.Ok
                 ? WpfStrings.L("显卡调节槽位已应用。", "GPU tuning slot applied.")
                 : WpfStrings.L("显卡调节槽位应用失败。", "Failed to apply the GPU tuning slot."), result.Detail);
-            if (result.Ok && !slot.IsOffset) GpuVfEditor.SetPoints(result.Points);
+            if (result.Ok && !slot.IsOffset)
+            {
+                GpuVfEditor.SetPoints(result.Points);
+                _gpuVfPointsFromLive = true;
+            }
+            if (result.Ok)
+            {
+                _gpuCoreOffsetEdited = false;
+                var appliedPreview = slot with { Points = result.Points };
+                _gpuSlotPreview = appliedPreview;
+                if (slot.IsOffset)
+                {
+                    var live = await Task.Run(WpfBackend.ProbeGpuVfCurve);
+                    if (live.Available && ReferenceEquals(_gpuSlotPreview, appliedPreview))
+                    {
+                        GpuVfEditor.SetPoints(live.Points);
+                        _gpuVfPointsFromLive = true;
+                    }
+                }
+                else
+                {
+                    _gpuTuningLoading = true;
+                    try { GpuCoreOffsetSlider.Value = 0; }
+                    finally { _gpuTuningLoading = false; }
+                }
+            }
             if (result.Ok && slot.IsOffset && slot.CoreOffsetMhz == 0 && slot.MemoryOffsetMhz == 0)
                 GpuVfAutoApplyToggle.IsChecked = false;
         }
@@ -2593,7 +2644,7 @@ public partial class CpuTuningWindow : Window
     private bool TrySaveCurrentTuningToSlot(string slotName)
     {
         int memory = (int)Math.Round(GpuMemoryOffsetSlider.Value);
-        bool saveCurve = _gpuSlotPreview is { } preview ? !preview.IsOffset : WpfBackend.GpuVfCurveActive;
+        bool saveCurve = !_gpuCoreOffsetEdited && (_gpuSlotPreview is { } preview ? !preview.IsOffset : WpfBackend.GpuVfCurveActive);
         if (saveCurve)
         {
             if (GpuVfEditor.Points.Count == 0)
@@ -2663,13 +2714,15 @@ public partial class CpuTuningWindow : Window
     private void SetGpuVfBusy(bool busy)
     {
         _gpuVfApplying = busy;
-        ApplyGpuVfAvailability(IsGpuCoreOcActive());
+        RefreshGpuTuningAvailability();
     }
 
     private async void GpuVfApply_Click(object sender, RoutedEventArgs e)
     {
-        if (_gpuSlotPreview != null)
+        if (_gpuSlotPreview is { } preview)
         {
+            _gpuCoreOffsetEdited = false;
+            _gpuSlotPreview = preview with { IsOffset = false };
             await ApplySelectedGpuSlotAsync();
             return;
         }
@@ -2678,21 +2731,21 @@ public partial class CpuTuningWindow : Window
         SetGpuVfBusy(true);
         try
         {
-            var result = await Task.Run(() =>
-            {
-                bool ok = WpfBackend.ApplyGpuVfPoints(points, fullRange, out var applied, out string detail);
-                return (ok, applied, detail);
-            });
+            var result = await WpfBackend.ApplyGpuVfPointsAsync(points, fullRange, (int)Math.Round(GpuMemoryOffsetSlider.Value));
             ShowTransientStatus(
                 GpuVfStatus,
-                result.ok
+                result.Ok
                     ? WpfStrings.L("显卡电压曲线已应用。", "GPU voltage curve applied.")
                     : WpfStrings.L("显卡电压曲线应用失败。", "Failed to apply the GPU voltage curve."),
-                result.detail);
-            if (result.ok)
+                result.Detail);
+            if (result.Ok)
             {
-                GpuVfEditor.SetPoints(result.applied);
-                WpfBackend.SaveGpuTuningCurveMemory(WpfBackend.GpuTuningMemoryOffsetMhz);
+                GpuVfEditor.SetPoints(result.Points);
+                _gpuVfPointsFromLive = true;
+                _gpuCoreOffsetEdited = false;
+                _gpuTuningLoading = true;
+                try { GpuCoreOffsetSlider.Value = 0; }
+                finally { _gpuTuningLoading = false; }
                 RefreshGpuTuningAvailability();
             }
         }
@@ -2732,41 +2785,7 @@ public partial class CpuTuningWindow : Window
                 : WpfStrings.L("已关闭开机自动应用。", "Startup auto-apply disabled."));
     }
 
-    private async void GpuVfReset_Click(object sender, RoutedEventArgs e)
-    {
-        SetGpuVfBusy(true);
-        bool reset = false;
-        try
-        {
-            var result = await Task.Run(() =>
-            {
-                bool ok = WpfBackend.ResetGpuVfCurve(out string detail);
-                return (ok, detail);
-            });
-            reset = result.ok;
-            ShowTransientStatus(
-                GpuVfStatus,
-                result.ok
-                    ? WpfStrings.L("显卡电压曲线已恢复原厂设置。", "GPU voltage curve reset to factory settings.")
-                    : WpfStrings.L("显卡电压曲线恢复失败。", "Failed to reset the GPU voltage curve."),
-                result.detail);
-        }
-        catch (Exception ex)
-        {
-            ShowTransientStatus(
-                GpuVfStatus,
-                WpfStrings.L("显卡电压曲线恢复失败。", "Failed to reset the GPU voltage curve."),
-                ex.Message);
-        }
-        finally { SetGpuVfBusy(false); }
-        if (reset)
-        {
-            GpuVfAutoApplyToggle.IsChecked = false;
-            MROToolkit.Gpu.GpuTuningConfig.ClearStartupContent();
-            RefreshGpuTuningAvailability();
-            GpuVfProbe_Click(sender, e);
-        }
-    }
+    private async void GpuVfReset_Click(object sender, RoutedEventArgs e) => await ResetGpuTuningAsync();
 
     // ==========================================================================================
     // 电源计划调节

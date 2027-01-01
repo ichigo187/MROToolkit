@@ -2252,10 +2252,18 @@ internal static bool XingyaoSetKeyboardSleepTimeout(bool alwaysOn, out string de
     internal static Task<int> PawnIoInstallAsync() => MROToolkit.Hardware.PawnIOInstaller.RunInstallerAsync();
 
     internal static MROToolkit.Gpu.NvapiVfCurveState ProbeGpuVfCurve() => MROToolkit.Gpu.NvapiVfCurve.Probe();
+    internal static bool TryReadGpuTuningOffsets(out int core, out int memory) =>
+        MROToolkit.Gpu.NvapiPStates.TryGetP0Offsets(out core, out memory);
     internal static bool ApplyGpuVfCurve(int voltageMv, int frequencyMhz, out string detail) =>
         MROToolkit.Gpu.NvapiVfCurve.Apply(voltageMv, frequencyMhz, out detail);
     internal static bool ResetGpuVfCurve(out string detail) =>
         MROToolkit.Gpu.NvapiVfCurve.Reset(out detail);
+    internal static async Task<(bool Ok, string Detail)> ResetGpuTuningAsync()
+    {
+        if (!EnsurePerfModeService() || MROToolkit.Mode.PerfModeService.Instance is not { } perf)
+            return (false, "显卡调节服务未就绪");
+        return await Task.Run(perf.ResetGpuTuningAsync).ConfigureAwait(false);
+    }
     internal static bool ApplyGpuVfPoints(IReadOnlyList<MROToolkit.Gpu.NvapiVfPoint> points, out string detail) =>
         MROToolkit.Gpu.NvapiVfCurve.ApplyPoints(points, out detail);
     internal static bool ApplyGpuVfPoints(IReadOnlyList<MROToolkit.Gpu.NvapiVfPoint> points,
@@ -2263,6 +2271,11 @@ internal static bool XingyaoSetKeyboardSleepTimeout(bool alwaysOn, out string de
         MROToolkit.Gpu.NvapiVfCurve.ApplyPoints(points, out applied, out detail);
     internal static bool GpuVfCurveActive => MROToolkit.Gpu.NvapiVfCurve.IsCurveActive;
     internal static bool GpuTuningActive => MROToolkit.Gpu.GpuTuningConfig.TuningActive;
+    internal static event EventHandler GpuTuningStateChanged
+    {
+        add => MROToolkit.Gpu.GpuTuningConfig.StateChanged += value;
+        remove => MROToolkit.Gpu.GpuTuningConfig.StateChanged -= value;
+    }
     internal static bool GpuTuningCoreOcActive => MROToolkit.Gpu.GpuTuningConfig.CoreOcActive;
     internal static int GpuTuningCoreOffsetMhz => MROToolkit.Gpu.GpuTuningConfig.CoreOffsetMhz;
     internal static int GpuTuningMemoryOffsetMhz => MROToolkit.Gpu.GpuTuningConfig.MemoryOffsetMhz;
@@ -2270,19 +2283,28 @@ internal static bool XingyaoSetKeyboardSleepTimeout(bool alwaysOn, out string de
         MROToolkit.Gpu.GpuTuningConfig.SaveOffsets(coreMhz, memoryMhz, active);
     internal static void SaveGpuTuningCurveMemory(int memoryMhz) =>
         MROToolkit.Gpu.GpuTuningConfig.SaveCurveMemory(memoryMhz);
-    internal static async Task<(bool Ok, IReadOnlyList<MROToolkit.Gpu.NvapiVfPoint> Points, string Detail)> ApplyGpuSlotAsync(MROToolkit.Gpu.GpuVfCurveSlot slot)
+    internal static async Task<(bool Ok, IReadOnlyList<MROToolkit.Gpu.NvapiVfPoint> Points, string Detail)> ApplyGpuSlotAsync(
+        MROToolkit.Gpu.GpuVfCurveSlot slot, bool includeCurrentCoreOffset = false)
     {
         if (!EnsurePerfModeService() || MROToolkit.Mode.PerfModeService.Instance is not { } perf)
             return (false, slot.Points, "显卡调节服务未就绪");
-        return await Task.Run(() => perf.ApplyGpuSlotAsync(slot)).ConfigureAwait(false);
+        return await Task.Run(() => perf.ApplyGpuSlotAsync(slot, includeCurrentCoreOffset)).ConfigureAwait(false);
     }
-    internal static async Task<bool> ApplyGpuTuningOffsetsAsync(bool on, int coreMhz, int memoryMhz)
+    internal static async Task<bool> ApplyGpuTuningOffsetsAsync(bool on, int coreMhz, int memoryMhz, bool preserveCurve = false)
     {
         if (!EnsurePerfModeService() || MROToolkit.Mode.PerfModeService.Instance is not { } perf)
         {
             return false;
         }
-        return await perf.ApplyGpuTuningOffsetsAsync(on, coreMhz, memoryMhz).ConfigureAwait(false);
+        return await Task.Run(() => perf.ApplyGpuTuningOffsetsAsync(on, coreMhz, memoryMhz, preserveCurve: preserveCurve)).ConfigureAwait(false);
+    }
+    internal static async Task<(bool Ok, IReadOnlyList<MROToolkit.Gpu.NvapiVfPoint> Points, string Detail)> ApplyGpuVfPointsAsync(
+        IReadOnlyList<MROToolkit.Gpu.NvapiVfPoint> points, bool fullRange, int memoryMhz)
+    {
+        if (!EnsurePerfModeService() || MROToolkit.Mode.PerfModeService.Instance is not { } perf)
+            return (false, points, "显卡调节服务未就绪");
+        var slot = new MROToolkit.Gpu.GpuVfCurveSlot("实时曲线", points, fullRange, false, 0, memoryMhz);
+        return await Task.Run(() => perf.ApplyGpuSlotAsync(slot, includeCurrentCoreOffset: true)).ConfigureAwait(false);
     }
     internal static bool ApplyGpuVfPoints(IReadOnlyList<MROToolkit.Gpu.NvapiVfPoint> points, bool fullRange,
         out IReadOnlyList<MROToolkit.Gpu.NvapiVfPoint> applied, out string detail) =>

@@ -98,6 +98,7 @@ public static class NvapiVfCurve
             AppConfig.Set("gpu_vf_curve_target_mhz", targetFrequencyMhz);
             AppConfig.Flush();
             detail = $"VF 曲线已应用 · {targetVoltageMv}mV / {targetFrequencyMhz}MHz";
+            GpuTuningConfig.NotifyStateChanged();
             return true;
         }
     }
@@ -105,7 +106,7 @@ public static class NvapiVfCurve
     public static bool Reset(out string detail)
         => Reset(out detail, clearStartupSettings: true);
 
-    internal static bool Reset(out string detail, bool clearStartupSettings)
+    internal static bool Reset(out string detail, bool clearStartupSettings, bool updateConfiguration = true)
     {
         lock (Gate)
         {
@@ -114,6 +115,7 @@ public static class NvapiVfCurve
             if (!ReadBuffers(out byte[] status, out byte[] control)) { detail = "NVAPI VF 曲线读取失败"; return false; }
             List<NvapiVfPoint> points = ParsePoints(status, control);
             if (points.Count < 8) { detail = "有效 VF 锚点不足"; return false; }
+            byte[] backup = (byte[])control.Clone();
             for (int i = 1; i < points.Count; i++)
             {
                 int offset = 100 + (i - 1) * 36 + 24;
@@ -121,7 +123,11 @@ public static class NvapiVfCurve
                 WriteInt32(control, offset, 0);
             }
             bool ok = Call(IdSetControl, control);
-            if (ok)
+            byte[] readback = CreateBuffer(ControlSize, control);
+            ok = ok && Call(IdGetControl, readback);
+            for (int i = 1; ok && i < points.Count; i++)
+                ok = ReadInt32(readback, 100 + (i - 1) * 36 + 24) == 0;
+            if (ok && updateConfiguration)
             {
                 AppConfig.Set("gpu_vf_curve_enabled", 0);
                 if (clearStartupSettings)
@@ -132,8 +138,14 @@ public static class NvapiVfCurve
                 }
                 AppConfig.Flush();
                 detail = "VF 曲线已恢复";
+                GpuTuningConfig.NotifyStateChanged();
             }
-            else detail = "VF 曲线恢复失败";
+            else if (!ok)
+            {
+                WriteControl(backup);
+                detail = "VF 曲线恢复未确认，已尝试恢复原曲线";
+            }
+            if (ok) detail = "VF 曲线已恢复";
             return ok;
         }
     }
@@ -150,20 +162,11 @@ public static class NvapiVfCurve
 
     public static bool ApplyPoints(IReadOnlyList<NvapiVfPoint> requested, bool fullRange,
         out IReadOnlyList<NvapiVfPoint> applied, out string detail)
-        => ApplyPoints(requested, fullRange, out applied, out detail, coreOffsetCleared: false);
-
-    internal static bool ApplyPoints(IReadOnlyList<NvapiVfPoint> requested, bool fullRange,
-        out IReadOnlyList<NvapiVfPoint> applied, out string detail, bool coreOffsetCleared)
     {
         lock (Gate)
         {
             applied = Array.Empty<NvapiVfPoint>();
             detail = "";
-            if (!coreOffsetCleared && GpuTuningConfig.CoreOcActive)
-            {
-                detail = "显卡核心超频启用中，显卡电压曲线不可用";
-                return false;
-            }
             if (!Open(out detail)) return false;
             if (!ReadBuffers(out byte[] status, out byte[] control))
             {
@@ -171,57 +174,12 @@ public static class NvapiVfCurve
                 return false;
             }
             List<NvapiVfPoint> current = ParsePoints(status, control);
-            if (current.Count < 8 || requested.Count != current.Count)
-            {
-                detail = "曲线锚点已变化，请重新读取";
-                return false;
-            }
+            if (!TryPreparePoints(requested, current, fullRange, out var normalized, out detail)) return false;
             byte[] backup = (byte[])control.Clone();
-            NvapiVfPoint[] normalized = requested.ToArray();
-            for (int i = 0; i < current.Count; i++)
+            for (int i = 1; i < current.Count; i++)
             {
-                NvapiVfPoint point = requested[i];
-                if (!fullRange && current[i].VoltageMv is < 700 or > 1250)
-                {
-                    // 保留低电压段，防止降压超频导致低负载不稳定。
-                    normalized[i] = current[i];
-                    continue;
-                }
-                int stock = current[i].FrequencyMhz - current[i].DeltaMhz;
-                if (point.VoltageMv != current[i].VoltageMv
-                    || (long)point.FrequencyMhz - point.DeltaMhz != stock)
-                {
-                    detail = "曲线基线已变化，请重新读取";
-                    return false;
-                }
-                if (i == 0 && point != current[i])
-                {
-                    detail = "首个曲线锚点为只读";
-                    return false;
-                }
-                if (i == 0) continue;
-                if (point.FrequencyMhz <= 0)
-                {
-                    detail = "频率必须为正数";
-                    return false;
-                }
-                int frequency = Math.Max(point.FrequencyMhz, normalized[i - 1].FrequencyMhz);
-                long delta = (long)frequency - stock;
-                if (delta < int.MinValue / 1000 || delta > int.MaxValue / 1000)
-                {
-                    detail = "频率偏移超出 NVAPI 整数字段范围";
-                    return false;
-                }
-                point = point with { FrequencyMhz = frequency, DeltaMhz = (int)delta };
-                normalized[i] = point;
-                if (point == current[i]) continue;
-                long deltaKhz = (long)point.DeltaMhz * 1000;
-                if (point.FrequencyMhz <= 0 || deltaKhz < int.MinValue || deltaKhz > int.MaxValue)
-                {
-                    detail = "频率无效或偏移超出 NVAPI 整数字段范围";
-                    return false;
-                }
-                WriteInt32(control, 100 + (i - 1) * 36 + 24, (int)deltaKhz);
+                if (normalized[i] == current[i]) continue;
+                WriteInt32(control, 100 + (i - 1) * 36 + 24, checked(normalized[i].DeltaMhz * 1000));
             }
             if (!Call(IdSetControl, control))
             {
@@ -242,14 +200,100 @@ public static class NvapiVfCurve
                 detail = "VF 曲线回读未确认，已尝试恢复";
                 return false;
             }
+            byte[] liveStatus = CreateBuffer(StatusSize, control);
+            if (!Call(IdStatus, liveStatus))
+            {
+                WriteControl(backup);
+                detail = "写入后读取实时曲线失败，已尝试恢复";
+                return false;
+            }
+            var livePoints = ParsePoints(liveStatus, readback);
+            if (livePoints.Count != current.Count || livePoints.Where((point, index) => point.VoltageMv != current[index].VoltageMv).Any())
+            {
+                WriteControl(backup);
+                detail = "写入后曲线锚点发生变化，已尝试恢复";
+                return false;
+            }
             AppConfig.Set("gpu_vf_curve_enabled", 1);
-            AppConfig.Set(StartupPointsKey, JsonSerializer.Serialize(normalized));
+            AppConfig.Set(StartupPointsKey, JsonSerializer.Serialize(livePoints));
             AppConfig.Set(StartupFullRangeKey, fullRange ? 1 : 0);
             AppConfig.Flush();
-            applied = normalized;
+            applied = livePoints;
             detail = "VF 曲线点位已应用并回读确认";
+            GpuTuningConfig.NotifyStateChanged();
             return true;
         }
+    }
+
+    internal static bool TryPreparePoints(IReadOnlyList<NvapiVfPoint> saved,
+        IReadOnlyList<NvapiVfPoint> current, bool fullRange, out NvapiVfPoint[] rebased, out string detail)
+    {
+        rebased = Array.Empty<NvapiVfPoint>();
+        detail = "";
+        if (current.Count < 8 || saved.Count != current.Count)
+        {
+            detail = "曲线锚点数量已变化，请重新读取并保存存档";
+            return false;
+        }
+        var result = new NvapiVfPoint[current.Count];
+        for (int i = 0; i < current.Count; i++)
+        {
+            if (saved[i].VoltageMv != current[i].VoltageMv)
+            {
+                detail = "曲线电压锚点已变化，请重新读取并保存存档";
+                return false;
+            }
+            if (i == 0 || (!fullRange && current[i].VoltageMv is < 700 or > 1250))
+            {
+                result[i] = current[i];
+                continue;
+            }
+            long stock = (long)current[i].FrequencyMhz - current[i].DeltaMhz;
+            long delta = saved[i].DeltaMhz;
+            long frequency = stock + delta;
+            if (frequency <= 0 || frequency > int.MaxValue || delta < int.MinValue / 1000 || delta > int.MaxValue / 1000)
+            {
+                detail = "存档频率无效或偏移超出范围";
+                return false;
+            }
+            // 逐点偏移作为写入值，显示频率按本次曲线重新计算。
+            result[i] = saved[i] with { FrequencyMhz = (int)frequency };
+        }
+        rebased = result;
+        return true;
+    }
+
+    internal static bool TryPreserveCurveAfterCoreReset(IReadOnlyList<NvapiVfPoint> requested,
+        IReadOnlyList<NvapiVfPoint> before, IReadOnlyList<NvapiVfPoint> after,
+        out NvapiVfPoint[] points, out string detail)
+    {
+        points = Array.Empty<NvapiVfPoint>();
+        detail = "";
+        if (requested.Count != before.Count || before.Count != after.Count || after.Count < 8)
+        {
+            detail = "核心偏移切换前后曲线锚点不匹配";
+            return false;
+        }
+        var result = new NvapiVfPoint[requested.Count];
+        for (int i = 0; i < result.Length; i++)
+        {
+            if (requested[i].VoltageMv != before[i].VoltageMv || before[i].VoltageMv != after[i].VoltageMv)
+            {
+                detail = "核心偏移切换前后曲线电压点不匹配";
+                return false;
+            }
+            long beforeReference = (long)before[i].FrequencyMhz - before[i].DeltaMhz;
+            long afterReference = (long)after[i].FrequencyMhz - after[i].DeltaMhz;
+            long delta = requested[i].DeltaMhz + beforeReference - afterReference;
+            if (delta < int.MinValue / 1000 || delta > int.MaxValue / 1000)
+            {
+                detail = "曲线偏移超出范围";
+                return false;
+            }
+            result[i] = requested[i] with { DeltaMhz = (int)delta };
+        }
+        points = result;
+        return true;
     }
 
     public static bool ApplySavedAtStartup(out string detail)

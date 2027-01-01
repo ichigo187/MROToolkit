@@ -200,11 +200,6 @@ internal static class NvapiPStates
 	{
 		appliedCoreMhz = 0;
 		appliedMemMhz = 0;
-		if (!GpuWorkerRuntime.IsWorker && coreMhz != 0 && NvapiVfCurve.IsCurveActive)
-		{
-			_lastError = "VF 曲线调节开启中，拒绝 P0 核心偏移";
-			return false;
-		}
         if (!GpuWorkerRuntime.IsWorker)
         {
             var response = ExecuteRemote(new("p0-set") { Value = coreMhz, OtherValue = memMhz });

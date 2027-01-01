@@ -19,11 +19,15 @@ public static class GpuTuningConfig
 
     public static int MemoryOffsetMhz => AppConfig.Get(MemoryKey, 0);
 
-    /// <summary>显卡核心超频启用（与显卡电压曲线互斥）。</summary>
+    /// <summary>已保存的统一核心偏移处于启用状态。</summary>
     public static bool CoreOcActive => OffsetActive && CoreOffsetMhz != 0;
 
     /// <summary>极客显卡调节中有任一项处于启用状态。</summary>
     public static bool TuningActive => NvapiVfCurve.IsCurveActive || OffsetActive;
+
+    public static event EventHandler? StateChanged;
+
+    internal static void NotifyStateChanged() => StateChanged?.Invoke(null, EventArgs.Empty);
 
     /// <summary>保存核心/显存偏移配置。</summary>
     public static void SaveOffsets(int coreMhz, int memoryMhz, bool active)
@@ -38,6 +42,7 @@ public static class GpuTuningConfig
             AppConfig.Set(StartOffsetMemoryKey, memoryMhz);
         }
         AppConfig.Flush();
+        NotifyStateChanged();
     }
 
     /// <summary>曲线生效时记录显存偏移，核心偏移由曲线接管。</summary>
@@ -48,6 +53,7 @@ public static class GpuTuningConfig
         AppConfig.Set(ActiveKey, memoryMhz != 0 ? 1 : 0);
         AppConfig.Set(StartupModeKey, "curve");
         AppConfig.Flush();
+        NotifyStateChanged();
     }
 
     private static string StartupMode => AppConfig.GetString(StartupModeKey) ?? "";
@@ -66,5 +72,21 @@ public static class GpuTuningConfig
         AppConfig.Remove(StartOffsetCoreKey);
         AppConfig.Remove(StartOffsetMemoryKey);
         AppConfig.Flush();
+    }
+
+    internal static void ClearAppliedSettings()
+    {
+        AppConfig.Set(CoreKey, 0);
+        AppConfig.Set(MemoryKey, 0);
+        AppConfig.Set(ActiveKey, 0);
+        AppConfig.Set("gpu_vf_curve_enabled", 0);
+        AppConfig.Set("gpu_vf_curve_auto_apply", 0);
+        AppConfig.Remove("gpu_vf_curve_startup_points");
+        AppConfig.Remove("gpu_vf_curve_startup_full_range");
+        AppConfig.Remove(StartupModeKey);
+        AppConfig.Remove(StartOffsetCoreKey);
+        AppConfig.Remove(StartOffsetMemoryKey);
+        AppConfig.Flush();
+        NotifyStateChanged();
     }
 }

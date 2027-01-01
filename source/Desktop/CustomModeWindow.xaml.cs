@@ -104,6 +104,21 @@ public partial class CustomModeWindow : Window
         ApplyDeviceRanges();
         ApplyCpuPowerLabels();
         LoadModes(initialModeId);
+        Loaded += (_, _) =>
+        {
+            WpfBackend.GpuTuningStateChanged += OnGpuTuningStateChanged;
+            UpdateGpuOcAvailability();
+        };
+        Unloaded += (_, _) => WpfBackend.GpuTuningStateChanged -= OnGpuTuningStateChanged;
+    }
+
+    private void OnGpuTuningStateChanged(object? sender, EventArgs e)
+    {
+        if (Dispatcher.HasShutdownStarted) return;
+        _ = Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (IsLoaded) UpdateGpuOcAvailability();
+        }));
     }
 
     private void WireNumericBoxes()
@@ -1908,6 +1923,7 @@ public partial class CustomModeWindow : Window
             int pl2 = (int)Math.Round(Pl2Slider.Value);
             int pl4 = (int)Math.Round(Pl4Slider.Value);
             int? tcc = TccSwitch.IsChecked == true ? (int)TccSlider.Value : null;
+            bool preserveGpuOc = WpfBackend.GpuTuningActive;
             MROToolkit.Mode.PerfModeSettings edited = _settings with
             {
                 Pl1 = pl1,
@@ -1918,9 +1934,9 @@ public partial class CustomModeWindow : Window
                 GpuDynamicBoostOn = PreserveDbSetting ? _settings.GpuDynamicBoostOn : DbSwitch.IsChecked == true,
                 GpuDynamicBoost = PreserveDbSetting ? _settings.GpuDynamicBoost : (int)DbSlider.Value,
                 GpuTgp = ReadGpuTgpSetting(),
-                GpuOverclockOn = GpuOcSwitch.IsChecked == true,
-                GpuCoreOffset = (int)CoreOffsetSlider.Value,
-                GpuMemoryOffset = (int)MemoryOffsetSlider.Value,
+                GpuOverclockOn = preserveGpuOc ? _settings.GpuOverclockOn : GpuOcSwitch.IsChecked == true,
+                GpuCoreOffset = preserveGpuOc ? _settings.GpuCoreOffset : (int)CoreOffsetSlider.Value,
+                GpuMemoryOffset = preserveGpuOc ? _settings.GpuMemoryOffset : (int)MemoryOffsetSlider.Value,
                 StapmTimeSeconds = StapmTimeRow.Visibility == Visibility.Visible ? (int)StapmTimeSlider.Value : (int?)null,
                 SmuSlowLimit = SmuSlowLimitRow.Visibility == Visibility.Visible ? (int)SmuSlowLimitSlider.Value : (int?)null,
                 SmuSlowTimeSeconds = SmuSlowTimeRow.Visibility == Visibility.Visible ? (int)SmuSlowTimeSlider.Value : (int?)null,
@@ -1935,7 +1951,7 @@ public partial class CustomModeWindow : Window
                 FanBoost = null // 强冷不再随自定义配置保存（只有快捷开关一个入口）
             };
             edited = PreserveUnavailableLinkedPower(edited);
-            if (edited.GpuOverclockOn == true)
+            if (!preserveGpuOc && edited.GpuOverclockOn == true)
             {
                 int defaultCoreOffset = WpfBackend.DefaultGpuCoreOffsetMhz;
                 int defaultMemoryOffset = WpfBackend.DefaultGpuMemoryOffsetMhz;
@@ -1990,7 +2006,11 @@ public partial class CustomModeWindow : Window
             }
             bool gpuOk = true;
             bool ocVisible = CoreOffsetSlider.IsVisible || GpuOcSwitch.IsVisible;
-            if (!ocVisible)
+            if (WpfBackend.GpuTuningActive)
+            {
+                detail += " · GPU超频=由极客调节管理";
+            }
+            else if (!ocVisible)
             {
                 // 超频项没显示 ⇒ 不下发、不检查（原来会因"直写初始化失败"把整体判成部分失败）。
                 detail += " · GPU超频=未显示";
