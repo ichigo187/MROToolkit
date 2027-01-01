@@ -26,9 +26,9 @@ public partial class OverlayWindow
         ItemCpuRpm => WpfStrings.L("CPU 转速", "CPU fan"), ItemCpuDuty => WpfStrings.L("CPU 占空", "CPU duty"),
         ItemCpuPower => WpfStrings.L("CPU 功耗", "CPU power"), ItemCpuUsage => WpfStrings.L("CPU 占用", "CPU load"),
         ItemCpuMemory => WpfStrings.L("内存", "RAM"),
-        ItemGpuTemp => SmartGpuLabel("温度", "temp"), ItemGpuFreq => SmartGpuLabel("频率", "clock"),
-        ItemGpuRpm => SmartGpuLabel("转速", "fan"), ItemGpuDuty => SmartGpuLabel("占空", "duty"),
-        ItemGpuPower => SmartGpuLabel("功耗", "power"), ItemGpuUsage => SmartGpuLabel("占用", "load"),
+        ItemGpuTemp => HardwareControlLabel("温度", "temp"), ItemGpuFreq => HardwareControlLabel("频率", "clock"),
+        ItemGpuRpm => HardwareControlLabel("转速", "fan"), ItemGpuDuty => HardwareControlLabel("占空", "duty"),
+        ItemGpuPower => HardwareControlLabel("功耗", "power"), ItemGpuUsage => HardwareControlLabel("占用", "load"),
         ItemGpuMemory => WpfStrings.L("显存", "VRAM"), ItemBattery => WpfStrings.L("电池", "Battery"),
         ItemClock => WpfStrings.L("时间", "Time"),
         ItemDownload => WpfStrings.L("下载", "Download"), ItemUpload => WpfStrings.L("上传", "Upload"), _ => ""
@@ -36,7 +36,7 @@ public partial class OverlayWindow
 
     internal static string GroupLabel(string group) => group switch
     {
-        "fps" => "FPS", "cpu" => "CPU", "gpu" => GroupGpuLabel(),
+        "fps" => "FPS", "cpu" => "CPU", "gpu" => (MROToolkit.HardwareControl.SmartUsingIntegratedGpu ? WpfStrings.L("核显", "iGPU") : WpfStrings.L("独显", "dGPU")),
         "ram" => "RAM", "vram" => "VRAM",
         "network" => WpfStrings.L("网络", "Network"),
         "battery" => WpfStrings.L("电池", "Battery"),
@@ -174,7 +174,7 @@ public partial class OverlayWindow
             if ((pair.Key & ItemsFrames) != 0) pair.Value.ToolTip = MetricLabel(pair.Key) + " · " + frames.Target + " · "
                 + (pair.Key == ItemDisplayFps && (frames.Fps.HasValue || frames.DisplayFps.HasValue) ? frames.DisplayStatus : frames.Status);
             if ((pair.Key & ItemsNetwork) != 0) pair.Value.ToolTip = MetricLabel(pair.Key) + " · " + network?.Adapter;
-            if (MROToolkit.HardwareControl.SmartGpuSourceActive && pair.Key is ItemGpuTemp or ItemGpuFreq or ItemGpuRpm or ItemGpuDuty or ItemGpuPower or ItemGpuUsage or ItemGpuMemory)
+            if (pair.Key is ItemGpuTemp or ItemGpuFreq or ItemGpuRpm or ItemGpuDuty or ItemGpuPower or ItemGpuUsage or ItemGpuMemory)
                 pair.Value.ToolTip = MetricLabel(pair.Key);
             if (pair.Key == ItemBattery)
             {
@@ -193,17 +193,8 @@ public partial class OverlayWindow
         FrameRateMonitor.SetEnabled(enabled);
     }
 
-    private static string GroupGpuLabel()
-    {
-        if (!MROToolkit.HardwareControl.SmartGpuSourceActive) return "GPU";
-        return MROToolkit.HardwareControl.SmartUsingIntegratedGpu ? WpfStrings.L("核显", "iGPU") : WpfStrings.L("独显", "dGPU");
-    }
-
-    private static string SmartGpuLabel(string zhSuffix, string enSuffix)
-    {
-        if (!MROToolkit.HardwareControl.SmartGpuSourceActive) return WpfStrings.L("GPU " + zhSuffix, "GPU " + enSuffix);
-        return MROToolkit.HardwareControl.SmartUsingIntegratedGpu ? WpfStrings.L("核显 " + zhSuffix, "iGPU " + enSuffix) : WpfStrings.L("独显 " + zhSuffix, "dGPU " + enSuffix);
-    }
+    private static string HardwareControlLabel(string zhSuffix, string enSuffix) =>
+        MROToolkit.HardwareControl.SmartUsingIntegratedGpu ? WpfStrings.L("核显 " + zhSuffix, "iGPU " + enSuffix) : WpfStrings.L("独显 " + zhSuffix, "dGPU " + enSuffix);
 
     private static void RefreshGroupLabelTexts(DependencyObject root)
     {
@@ -213,7 +204,8 @@ public partial class OverlayWindow
             DependencyObject child = VisualTreeHelper.GetChild(root, i);
             if (child is TextBlock tb && tb.Tag is string tag && tag.StartsWith("overlay-group:", StringComparison.Ordinal))
             {
-                string text = GroupLabel(tag.Substring("overlay-group:".Length));
+                string group = tag.Substring("overlay-group:".Length);
+                string text = GroupLabel(group);
                 if (tb.Text != text) tb.Text = text;
             }
             RefreshGroupLabelTexts(child);
