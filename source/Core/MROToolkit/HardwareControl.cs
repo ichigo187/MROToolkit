@@ -110,6 +110,11 @@ public static class HardwareControl
 	private static int _gpuTempFacadeWritten;
 	private static bool _preferIntegratedGpu;
 	private static IntegratedGpuUsageSampler? _integratedGpuUsageSampler;
+	private static NvmlHelper.TelemetrySnapshot _lastNvidiaTelemetry;
+	/// <summary>智能双源仲裁是否在本机生效（非 Intel 核显+独显混合机型或未开启配置时为 false）。</summary>
+	public static bool SmartGpuSourceActive { get; set; }
+	/// <summary>当前展示侧是否为核显（仅在 SmartGpuSourceActive 为 true 时用于标签显示）。</summary>
+	public static bool SmartUsingIntegratedGpu { get; set; }
 
 	public static int cpuTemp;
 
@@ -2345,6 +2350,7 @@ public static class HardwareControl
 			}, "cpu-power-perfcounter-early", countsAsHealthFailure: false);
 		}
 		NvmlHelper.TelemetrySnapshot nvidia = NvmlHelper.ReadTelemetry();
+		_lastNvidiaTelemetry = nvidia;
 		bool preferIntegrated = !nvidia.Awake && (nvidia.Presence is DgpuPresence.Present or DgpuPresence.Disabled
 			|| Program.hw?.DgpuEverPresent == true);
 		if (preferIntegrated != _preferIntegratedGpu)
@@ -2870,6 +2876,9 @@ public static class HardwareControl
 
 	private static LocalSensorSnapshot CaptureLocalSnapshot()
 	{
+		bool? smartSource = SmartGpuArbiter.Apply(_lastNvidiaTelemetry);
+		SmartGpuSourceActive = smartSource.HasValue;
+		SmartUsingIntegratedGpu = smartSource ?? _preferIntegratedGpu;
 		TryGetLocalRam(out int ramUsage, out int ramUsedMb);
 		var ip3 = Program.hw is { UsesIp3Wmi: true } hw ? hw : null;
 		return new LocalSensorSnapshot(
@@ -2890,7 +2899,7 @@ public static class HardwareControl
 			vramUsedMb,
 			ramUsage,
 			ramUsedMb,
-			_preferIntegratedGpu);
+			(smartSource ?? _preferIntegratedGpu));
 	}
 
 	internal static void SampleLocalPower()

@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Windows;
@@ -51,6 +51,10 @@ public partial class MainWindow : Window
     private bool _navCollapsed;
     private readonly List<(RoundedBar Bar, TextBlock Value, string Unit)> _cpuMetrics = new();
     private readonly List<(RoundedBar Bar, TextBlock Value, string Unit)> _gpuMetrics = new();
+    private TextBlock? _gpuCardTitleText;
+    private TextBlock? _gpuCardModelText;
+    private static string? _cachedIgpuModelName;
+    private bool _gpuSmartLabelApplied;
     private RingGauge? _cpuFanRing;
     private RingGauge? _gpuFanRing;
     private TextBlock? _cpuDutyText;
@@ -521,6 +525,7 @@ public partial class MainWindow : Window
         SetMetric(_cpuMetrics, 1, snapshot.CpuUsagePercent, "%");
         SetMetric(_cpuMetrics, 2, snapshot.CpuPowerWatts ?? double.NaN, "W");
         SetMetric(_cpuMetrics, 3, snapshot.CpuFrequencyMhz > 0 ? snapshot.CpuFrequencyMhz : double.NaN, "MHz");
+        UpdateGpuCardHeaderLabels();
         SetMetric(_gpuMetrics, 0, snapshot.GpuTempC, "℃");
         SetMetric(_gpuMetrics, 1, snapshot.GpuUsagePercent, "%");
         SetMetric(_gpuMetrics, 2, snapshot.GpuPowerWatts ?? double.NaN, "W");
@@ -740,6 +745,60 @@ public partial class MainWindow : Window
         return string.Join(" · ", parts);
     }
 
+    private void UpdateGpuCardHeaderLabels()
+    {
+        bool active = MROToolkit.HardwareControl.SmartGpuSourceActive;
+        if (!active && !_gpuSmartLabelApplied) return;
+        if (!active)
+        {
+            _gpuSmartLabelApplied = false;
+            if (_gpuCardTitleText != null) _gpuCardTitleText.Text = "GPU";
+            if (_gpuCardModelText != null)
+            {
+                string model = ResolveGpuModel();
+                _gpuCardModelText.Text = model;
+                _gpuCardModelText.ToolTip = model;
+            }
+            if (_homeTrendCards != null && _homeTrendCards.TryGetValue("gpu", out var origCard) && origCard != null)
+                origCard.SetTitle(WpfStrings.HomeSensorGpu);
+            return;
+        }
+        _gpuSmartLabelApplied = true;
+        bool igpu = MROToolkit.HardwareControl.SmartUsingIntegratedGpu;
+        string title = igpu ? WpfStrings.L("核显", "iGPU") : WpfStrings.L("独显", "dGPU");
+        if (_gpuCardTitleText != null && _gpuCardTitleText.Text != title) _gpuCardTitleText.Text = title;
+        if (_gpuCardModelText != null)
+        {
+            string model = igpu ? ResolveIgpuModelName() : ResolveGpuModel();
+            if (_gpuCardModelText.Text != model)
+            {
+                _gpuCardModelText.Text = model;
+                _gpuCardModelText.ToolTip = model;
+            }
+        }
+        if (_homeTrendCards != null && _homeTrendCards.TryGetValue("gpu", out var trendCard) && trendCard != null)
+            trendCard.SetTitle(igpu ? WpfStrings.L("核显 GPU", "iGPU") : WpfStrings.L("独显 GPU", "dGPU"));
+    }
+
+    private static string ResolveIgpuModelName()
+    {
+        if (!string.IsNullOrWhiteSpace(_cachedIgpuModelName)) return _cachedIgpuModelName;
+        try
+        {
+            foreach (var adapter in MROToolkit.Gpu.GpuAdapterReader.ReadFromRegistry(out _))
+            {
+                string n = adapter?.Name ?? "";
+                if (n.IndexOf("Intel", StringComparison.OrdinalIgnoreCase) >= 0 && n.IndexOf("Graphics", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    _cachedIgpuModelName = n.Trim();
+                    return _cachedIgpuModelName;
+                }
+            }
+        }
+        catch { }
+        return "Intel UHD Graphics";
+    }
+
     private Border BuildCpuGpuCard(string title, bool cpu)
     {
         string model = cpu ? ResolveCpuModel() : ResolveGpuModel();
@@ -767,6 +826,7 @@ public partial class MainWindow : Window
         Grid.SetColumn(modelText, 1);
         header.Children.Add(titleText);
         header.Children.Add(modelText);
+        if (!cpu) { _gpuCardTitleText = titleText; _gpuCardModelText = modelText; }
 
         StackPanel left = new() { Width = 140, VerticalAlignment = VerticalAlignment.Center };
         RingGauge ring = new()
