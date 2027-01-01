@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="TopLapRgb.Tests" />
+    <InternalsVisibleTo Include="MROToolkit.TopLapRGB" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\TopLapRgb.Core\TopLapRgb.Core.csproj" />

@@ -23,8 +23,11 @@ internal static class IsolatedGpuTelemetry
             if (_pending is { IsCompleted: true })
             {
                 GpuWorkerResponse result = _pending.GetAwaiter().GetResult();
-                _snapshot = result.Success ? result.Telemetry : null;
-                _snapshotAt = Environment.TickCount64;
+                if (result.Success && result.Telemetry != null)
+                {
+                    _snapshot = result.Telemetry;
+                    _snapshotAt = Environment.TickCount64;
+                }
                 _pending = null;
             }
             if (!canRead)
@@ -38,13 +41,13 @@ internal static class IsolatedGpuTelemetry
                 return null;
             }
             long now = Environment.TickCount64;
-            if (_pending == null && now - _requestedAt >= (nvidia == DgpuPresence.Present ? 2000 : 1000))
+            if (_pending == null && now - _requestedAt >= (nvidia == DgpuPresence.Present ? 3000 : 1000))
             {
                 _requestedAt = now;
                 _readingHardware = true;
                 _pending = Task.Run(() => GpuWorkerServices.Native.Execute(new("lhm-read")));
             }
-            return now - _snapshotAt <= 3000 ? _snapshot : null;
+            return now - _snapshotAt <= 5000 ? _snapshot : null;
         }
     }
 }

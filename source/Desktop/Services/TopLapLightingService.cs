@@ -33,8 +33,13 @@ internal static class TopLapLightingService
     private static readonly HashSet<object> PreviewConsumers = [];
     internal static event Action<string, string>? DeviceStateApplied;
     internal static bool OwnsKeyboard => ExternalLightingControl.Active;
+    internal static bool OwnsChannel(string topic) => ExternalLightingControl.OwnsChannel(topic);
     internal static bool Enabled => SupportsBuiltInKeyboard || AppConfig.Is("tlr_lighting_enabled");
     internal static ILightingBackend? Backend => _backend;
+    internal static IReadOnlyList<LightingBackendDevice> Devices => _backend?.GetDevices() ?? [];
+    internal static bool ImportEffectPack(string key, string json) => _backend?.ImportEffectPack(key, json) == true;
+    internal static string ExportEffectPack(string key, string name) => _backend?.ExportEffectPack(key, name) ?? throw new InvalidOperationException("灯光组件未就绪");
+    internal static string ValidateEffectPack(string json) => _backend?.ValidateEffectPack(json) ?? throw new InvalidOperationException("灯光组件未就绪");
     internal static event Action? DeviceControlChanged;
     internal static LightingBackendDevice? FindChannel(string topic) =>
         _backend?.GetDevices().FirstOrDefault(device => device.Topic == topic && device.Attached);
@@ -118,9 +123,210 @@ internal static class TopLapLightingService
     {
         get
         {
-            var keyboard = _backend?.GetDevices().FirstOrDefault(item => item.DriverId == "tongfang-hid-keyboard");
-            return keyboard == null ? WpfBackend.rgb?.Brightness ?? 100
-                : (int)Math.Round((JsonNode.Parse(keyboard.StateJson)?["Brightness"]?.GetValue<double>() ?? 1) * 100);
+            return TryGetKeyboardState(out _, out int brightness)
+                ? brightness
+                : WpfBackend.rgb?.Brightness ?? 100;
+        }
+    }
+
+    internal static bool IsBuiltInKeyboard(LightingBackendDevice device)
+    {
+        if (!string.Equals(device.Topic, LightingTopics.Keyboard, StringComparison.Ordinal)) return false;
+        try
+        {
+            var caps = JsonNode.Parse(device.CapabilitiesJson)?.AsObject();
+            return caps?["IsBuiltIn"]?.GetValue<bool>() == true
+                && string.Equals(caps?["FormFactor"]?.GetValue<string>(), "Keyboard", StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static LightingBackendDevice? FindBuiltInKeyboard() =>
+        _backend?.GetDevices().FirstOrDefault(IsBuiltInKeyboard);
+
+    private static bool HasNativeEffects(LightingBackendDevice device)
+    {
+        try
+        {
+            return JsonNode.Parse(device.CapabilitiesJson)?["NativeEffects"] is JsonObject { Count: > 0 };
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    internal static bool TryGetKeyboardState(out bool enabled, out int brightness)
+    {
+        enabled = false;
+        brightness = 0;
+        LightingBackendDevice? keyboard = FindBuiltInKeyboard();
+        if (keyboard == null) return false;
+        try
+        {
+            var state = JsonNode.Parse(keyboard.StateJson)?.AsObject();
+            if (state == null) return false;
+            enabled = state["Enabled"]?.GetValue<bool>() ?? false;
+            brightness = (int)Math.Round((state["Brightness"]?.GetValue<double>() ?? 0) * 100);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static int SavedKeyboardBrightness()
+    {
+        if (LightingSettingsStore.TryLoad(LightingTopics.Keyboard, out var saved))
+        {
+            int percent = saved.BrightnessPct >= 0 ? saved.BrightnessPct : saved.Light * 25;
+            if (percent > 0) return Math.Clamp(percent, 1, 100);
+        }
+        return 25;
+    }
+
+    private static double NormalizeKeyboardBrightness(int brightness, bool turningOn)
+    {
+        double value = brightness > 4 ? brightness / 100.0 : brightness / 4.0;
+        if (turningOn && value <= 0) value = SavedKeyboardBrightness() / 100.0;
+        return Math.Clamp(value, 0, 1);
+    }
+
+    private static string MapHidMode(int mode) => mode switch
+    {
+        0 => "breathing", 1 or 18 => "wave", 2 or 23 => "sparkle", 3 => "reactive-key",
+        4 => "vortex", 5 => "lightning", 6 => "fire", 7 or 8 => "rain", 10 or 19 => "ripple",
+        11 => "audio-viz", 20 => "marquee", 21 => "flow", _ => "static-solid"
+    };
+
+    private static string MapKeyboardEffect(string? effect, bool native)
+    {
+        if (native)
+        {
+            return effect switch
+            {
+                "Single" or "static" or "static-solid" => "static",
+                "Breathing" or "breathing" => "breathing",
+                "Rainbow" or "Manual" or "Mix" or "ColorMarquee" or "rainbow" or "color-cycle" => "color-cycle",
+                _ => "static"
+            };
+        }
+        if (effect?.StartsWith("hid:", StringComparison.OrdinalIgnoreCase) == true
+            && int.TryParse(effect.AsSpan(4), out int mode))
+            return MapHidMode(mode);
+        return effect switch
+        {
+            "Single" or "static" or "static-solid" => "static-solid",
+            "Breathing" or "breathing" => "breathing",
+            "Rainbow" or "Manual" or "Mix" or "ColorMarquee" or "rainbow" or "color-cycle" => "rainbow",
+            "Wave" or "wave" => "wave",
+            "Ripple" or "Impact" or "ripple" => "ripple",
+            "Raindrop" or "rain" => "rain",
+            "Reactive" or "reactive-key" => "reactive-key",
+            "Spark" or "Sparkle" or "Flash" or "sparkle" => "sparkle",
+            "Marquee" or "marquee" => "marquee",
+            "Vortex" or "vortex" => "vortex",
+            "Lightning" or "lightning" => "lightning",
+            "Fire" or "fire" => "fire",
+            "Flow" or "Thinking" or "flow" => "flow",
+            "Audio" or "AudioViz" or "audio-viz" => "audio-viz",
+            "Scan" or "scan" => "scan",
+            "Beam" or "beam" => "beam",
+            "Heatmap" or "heatmap" => "heatmap",
+            "CustomFrame" or "CustomPaint" or "custom-paint" => "custom-paint",
+            _ => "static-solid"
+        };
+    }
+
+    internal static bool ApplyKeyboardIntent(SetKeyboardIntent intent)
+    {
+        if (_stopping || _backend == null || !OwnsKeyboard) return false;
+        LightingBackendDevice? keyboard = FindBuiltInKeyboard();
+        if (keyboard == null) return false;
+        try
+        {
+            var state = JsonNode.Parse(keyboard.StateJson)?.AsObject();
+            if (state == null) return false;
+            bool native = HasNativeEffects(keyboard);
+            state["Enabled"] = intent.On;
+            state["Brightness"] = NormalizeKeyboardBrightness(intent.Light, intent.On);
+            state["ControlSource"] = native ? "Native" : "Software";
+            var layers = state["Layers"] as JsonArray;
+            if (layers == null)
+            {
+                layers = [];
+                state["Layers"] = layers;
+            }
+            var layer = layers.OfType<JsonObject>().FirstOrDefault();
+            if (layer == null)
+            {
+                layer = new JsonObject();
+                layers.Insert(0, layer);
+            }
+            if (layer["Id"] == null) layer["Id"] = "mrt-keyboard";
+            layer["Effect"] = MapKeyboardEffect(intent.Effect, native);
+            layer["Visible"] = true;
+            if (layer["Blend"] == null) layer["Blend"] = "Normal";
+            if (layer["Opacity"] == null) layer["Opacity"] = 1;
+            var parameters = layer["Params"] as JsonObject ?? new JsonObject();
+            parameters["color"] = $"#{intent.ColorArgb & 0xFFFFFF:X6}";
+            parameters["colorMode"] = "single";
+            if (intent.Speed > 0)
+                parameters["speed"] = Math.Clamp(intent.Speed / 4.0, 0, 1)
+                    .ToString(System.Globalization.CultureInfo.InvariantCulture);
+            layer["Params"] = parameters;
+            return ApplyDevice(keyboard.Key, state.ToJsonString());
+        }
+        catch (Exception ex)
+        {
+            Logger.WriteLine("[tlr] 键盘意图应用失败 " + ex.Message);
+            return false;
+        }
+    }
+
+    internal static bool ApplyKeyboardEffect(string effect, bool on)
+    {
+        if (_stopping || _backend == null || !OwnsKeyboard) return false;
+        LightingBackendDevice? keyboard = FindBuiltInKeyboard();
+        if (keyboard == null) return false;
+        try
+        {
+            var state = JsonNode.Parse(keyboard.StateJson)?.AsObject();
+            if (state == null) return false;
+            bool native = HasNativeEffects(keyboard);
+            state["Enabled"] = on;
+            if (on && (state["Brightness"]?.GetValue<double>() ?? 0) <= 0)
+                state["Brightness"] = NormalizeKeyboardBrightness(0, true);
+            state["ControlSource"] = native ? "Native" : "Software";
+            var layers = state["Layers"] as JsonArray;
+            if (layers == null)
+            {
+                layers = [];
+                state["Layers"] = layers;
+            }
+            var layer = layers.OfType<JsonObject>().FirstOrDefault();
+            if (layer == null)
+            {
+                layer = new JsonObject();
+                layers.Insert(0, layer);
+            }
+            if (layer["Id"] == null) layer["Id"] = "mrt-keyboard";
+            layer["Effect"] = MapKeyboardEffect(effect, native);
+            layer["Visible"] = true;
+            if (layer["Blend"] == null) layer["Blend"] = "Normal";
+            if (layer["Opacity"] == null) layer["Opacity"] = 1;
+            if (layer["Params"] is not JsonObject)
+                layer["Params"] = new JsonObject { ["color"] = "#ffffff", ["colorMode"] = "single" };
+            return ApplyDevice(keyboard.Key, state.ToJsonString());
+        }
+        catch (Exception ex)
+        {
+            Logger.WriteLine("[tlr] 键盘灯效应用失败 " + ex.Message);
+            return false;
         }
     }
     internal static string ComponentDirectory => Path.Combine(AppContext.BaseDirectory, "TopLapRGB");
@@ -139,24 +345,13 @@ internal static class TopLapLightingService
             saved = new("hid:" + rgb.KbHidMode, KeyboardRgb.MapSoftwareBrightnessToHardwareLevel(rgb.Brightness),
                 1, color.ToArgb(), rgb.KbPowerOn, BrightnessPct: rgb.Brightness);
         }
-        string effect = saved.Effect switch
-        {
-            "Breathing" => "breathing", "Rainbow" or "Manual" => "rainbow",
-            "Wave" => "wave", _ => "static-solid"
-        };
-        if (saved.Effect?.StartsWith("hid:", StringComparison.OrdinalIgnoreCase) == true
-            && int.TryParse(saved.Effect.AsSpan(4), out int mode))
-            effect = mode switch
-            {
-                0 => "breathing", 1 or 18 => "wave", 2 or 23 => "sparkle", 3 => "reactive-key",
-                4 => "vortex", 5 => "lightning", 6 => "fire", 7 or 8 => "rain", 10 or 19 => "ripple",
-                11 => "audio-viz", 20 => "marquee", 21 => "flow", _ => "static-solid"
-            };
+        bool powerOn = LightingState.ResolveSwitchWithoutReadback(saved.PowerExplicit, saved.PowerOn);
+        double brightness = Math.Clamp((saved.BrightnessPct >= 0 ? saved.BrightnessPct : saved.Light * 25) / 100.0, 0, 1);
+        if (powerOn && brightness <= 0) brightness = SavedKeyboardBrightness() / 100.0;
         return System.Text.Json.JsonSerializer.Serialize(new
         {
-            Enabled = saved.PowerOn, ControlSource = "Software",
-            Brightness = Math.Clamp((saved.BrightnessPct >= 0 ? saved.BrightnessPct : saved.Light * 25) / 100.0, 0, 1),
-            Layers = new[] { new { Id = "mrt-keyboard", Effect = effect, Visible = true, Blend = "Normal", Opacity = 1,
+            Enabled = powerOn, ControlSource = "Software", Brightness = brightness,
+            Layers = new[] { new { Id = "mrt-keyboard", Effect = MapKeyboardEffect(saved.Effect, false), Visible = true, Blend = "Normal", Opacity = 1,
                 Params = new Dictionary<string, string> { ["color"] = $"#{saved.ColorArgb & 0xFFFFFF:X6}", ["colorMode"] = "single" } } }
         });
     }
@@ -228,7 +423,6 @@ internal static class TopLapLightingService
             }
             await Task.Run(() => _backend.Start(options)).ConfigureAwait(false);
             _backend.DevicesChanged += RefreshChannelOwnership;
-            SyncPolicy();
             _ = _backend.GetDevices();
             ExternalLightingControl.ApplyState = SetKeyboardState;
             ExternalLightingControl.ApplyChannel = ApplyChannel;
@@ -270,12 +464,22 @@ internal static class TopLapLightingService
     internal static bool SetKeyboardState(bool on, int brightness)
     {
         if (_stopping || _backend == null || !OwnsKeyboard) return false;
-        var keyboard = _backend.GetDevices().FirstOrDefault(item => item.DriverId == "tongfang-hid-keyboard");
+        LightingBackendDevice? keyboard = FindBuiltInKeyboard();
         if (keyboard == null) return false;
-        var state = JsonNode.Parse(keyboard.StateJson)!.AsObject();
-        state["Enabled"] = on;
-        state["Brightness"] = Math.Clamp(brightness, 0, 100) / 100.0;
-        return ApplyDevice(keyboard.Key, state.ToJsonString());
+        try
+        {
+            var state = JsonNode.Parse(keyboard.StateJson)?.AsObject();
+            if (state == null) return false;
+            state["Enabled"] = on;
+            state["Brightness"] = NormalizeKeyboardBrightness(brightness, on);
+            state["ControlSource"] = HasNativeEffects(keyboard) ? "Native" : "Software";
+            return ApplyDevice(keyboard.Key, state.ToJsonString());
+        }
+        catch (Exception ex)
+        {
+            Logger.WriteLine("[tlr] 键盘开关应用失败 " + ex.Message);
+            return false;
+        }
     }
 
     private static void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
@@ -296,9 +500,6 @@ internal static class TopLapLightingService
             _backend?.SetPreviewVisible(PreviewConsumers.Count > 0);
         }
     }
-
-    internal static void SyncPolicy() => _backend?.SetPolicy(AppConfig.Is("lighting_off_on_battery"),
-        AppConfig.Get("lighting_idle_seconds", 0));
 
     internal static async Task StopAsync(bool shutdown = false)
     {

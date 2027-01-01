@@ -130,8 +130,6 @@ internal sealed class QuickSwitchService : IQuickSwitchService
         {
             MachineIdentity identity = BackendRouter.CurrentIdentity;
             return identity.TongfangFamily
-                && !identity.IsIntelNuc
-                && !identity.IsUmi
                 && identity.ProcessorVendor != CpuVendorKind.Amd
                 && !CpuVendor.IsAmd;
         }

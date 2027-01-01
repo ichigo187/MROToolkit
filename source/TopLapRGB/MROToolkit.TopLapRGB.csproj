@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="LightingBackend.cs" />
+    <Compile Include="LightingBackend.Configuration.cs" />
     <Compile Include="OptionalLightingDevice.cs" />
     <ProjectReference Include="../Contracts/MROToolkit.Contracts.csproj" />
     <ProjectReference Include="Upstream/src/TopLapRgb.Host/TopLapRgb.Host.csproj" />

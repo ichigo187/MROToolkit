@@ -33,7 +33,8 @@ internal sealed class GpuWorkerClient : IDisposable
     {
         _role = role;
         _failureLog = new RepeatedFailureLog("[gpu-worker] " + role);
-        _executable = executable ?? Path.Combine(AppContext.BaseDirectory, "MROToolkit.GpuWorker.exe");
+        _executable = executable ?? Path.Combine(AppContext.BaseDirectory,
+            role == "gpu-smi" ? "MROToolkit.GpuSmiQuery.exe" : "MROToolkit.GpuSensorControl.exe");
         _timeoutMs = timeoutMs;
         _retryMs = retryMs;
     }
@@ -89,6 +90,8 @@ internal sealed class GpuWorkerClient : IDisposable
         {
             UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = AppContext.BaseDirectory
         };
+        start.Environment["DOTNET_gcServer"] = "0";
+        start.Environment["DOTNET_GCConserveMemory"] = "5";
         start.Environment[Logger.LogDirectoryOverrideVariable] = Path.Combine(Logger.appPath, "gpu-workers", _role);
         start.ArgumentList.Add("--" + _role);
         start.ArgumentList.Add(pipeName);

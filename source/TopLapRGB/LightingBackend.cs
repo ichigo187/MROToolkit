@@ -12,7 +12,7 @@ using TopLapRgb.Platform.Windows.LampArray;
 
 namespace MROToolkit.TopLapRGB;
 
-public sealed class LightingBackend : ILightingBackend
+public sealed partial class LightingBackend : ILightingBackend
 {
     public event Action? DevicesChanged;
     private static readonly JsonSerializerOptions Json = new()
@@ -83,7 +83,7 @@ public sealed class LightingBackend : ILightingBackend
                         : DefaultState.Create().Layers
                 };
             }
-            if (options.OffOnBattery) document.Global.DcPolicy = DcPolicy.Off;
+            if (!saved && options.OffOnBattery) document.Global.DcPolicy = DcPolicy.Off;
             _runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
             {
                 State = document, Devices = opened, RawInput = _input, Audio = _audio, Screen = _screen,

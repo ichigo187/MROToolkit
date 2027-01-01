@@ -93,12 +93,13 @@ internal static class SmuAvailability
 			catch (Exception ex)
 			{
 				reason = "SMU 探测异常: " + ex.GetType().Name + " " + ex.Message;
+				Logger.WriteError("[smu] " + reason);
 			}
 			_reason = reason;
 			Volatile.Write(ref _readyCache, ready ? 1 : 0);
 			try
 			{
-				Logger.WriteLine("[smu] 通路探测（进程内只一次，已缓存）: " + reason);
+				Logger.WriteInfo("[smu] 通路探测（进程内只一次，已缓存）: " + reason);
 			}
 			catch
 			{

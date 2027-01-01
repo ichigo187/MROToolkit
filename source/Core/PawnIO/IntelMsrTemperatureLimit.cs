@@ -87,6 +87,15 @@ internal static class IntelMsrTemperatureLimit
 
 	internal static bool TryRead(out int tjMax, out int offset, out bool locked, out string detail)
 	{
+		tjMax = 0;
+		offset = 0;
+		locked = false;
+		using var transaction = IntelMsrAccess.TryEnter();
+		if (transaction == null)
+		{
+			detail = "MSR 通道忙，请稍后重试";
+			return false;
+		}
 		lock (Gate)
 		{
 			tjMax = 0;
@@ -113,6 +122,15 @@ internal static class IntelMsrTemperatureLimit
 
 	internal static bool TryApplyTarget(int targetCelsius, out int tjMax, out int offset, out bool locked, out string detail)
 	{
+		tjMax = 0;
+		offset = 0;
+		locked = false;
+		using var transaction = IntelMsrAccess.TryEnter();
+		if (transaction == null)
+		{
+			detail = "MSR 通道忙，请稍后重试";
+			return false;
+		}
 		lock (Gate)
 		{
 			tjMax = 0;
@@ -158,6 +176,15 @@ internal static class IntelMsrTemperatureLimit
 
 	internal static bool TryApplyOffset(int targetOffset, out int tjMax, out int offset, out bool locked, out string detail)
 	{
+		tjMax = 0;
+		offset = 0;
+		locked = false;
+		using var transaction = IntelMsrAccess.TryEnter();
+		if (transaction == null)
+		{
+			detail = "MSR 通道忙，请稍后重试";
+			return false;
+		}
 		lock (Gate)
 		{
 			tjMax = 0;

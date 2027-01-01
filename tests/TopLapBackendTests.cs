@@ -12,6 +12,50 @@ namespace MROToolkit.Tests;
 
 public class TopLapBackendTests
 {
+    [Fact]
+    public async Task QuickSettingsPersistWithoutLegacyBatteryPolicyOverwritingThem()
+    {
+        string directory = Path.Combine(AppContext.BaseDirectory, "TopLapRGB");
+        string assemblyPath = Path.Combine(directory, "MROToolkit.TopLapRGB.dll");
+        string statePath = Path.Combine(Path.GetTempPath(), "mrt-tlr-quick-" + Guid.NewGuid(), "state.json");
+        var context = new Context(assemblyPath);
+        ILightingBackend Create() => (ILightingBackend)Activator.CreateInstance(context.LoadFromAssemblyPath(assemblyPath)
+            .GetType("MROToolkit.TopLapRGB.LightingBackend", true)!)!;
+        var options = new LightingBackendOptions(directory, statePath, "", false, true, _ => { }, OffOnBattery: true);
+        try
+        {
+            await using (var backend = Create())
+            {
+                backend.Start(options);
+                Assert.True(backend.UpdateGlobalState("""
+                    {"MasterBrightness":72,"IdleTimeoutSeconds":120,"IdleAction":"off",
+                     "IdleFadeSeconds":13,"WakeFadeSeconds":9,"DcPolicy":"Normal"}
+                    """));
+                Assert.True(backend.UpdateGlobalState("""{"GlobalSpeedScale":0.85}"""));
+                var state = JsonNode.Parse(backend.GetGlobalState())!;
+                Assert.Equal(120, state["IdleTimeoutSeconds"]!.GetValue<int>());
+                Assert.Equal(72, state["MasterBrightness"]!.GetValue<int>());
+            }
+            Assert.True(File.Exists(statePath));
+            await using (var backend = Create())
+            {
+                backend.Start(options);
+                var state = JsonNode.Parse(backend.GetGlobalState())!;
+                Assert.Equal("Normal", state["DcPolicy"]!.GetValue<string>());
+                Assert.Equal("off", state["IdleAction"]!.GetValue<string>());
+                Assert.Equal(120, state["IdleTimeoutSeconds"]!.GetValue<int>());
+                Assert.Equal(13, state["IdleFadeSeconds"]!.GetValue<int>());
+                Assert.Equal(9, state["WakeFadeSeconds"]!.GetValue<int>());
+                Assert.Equal(0.85, state["GlobalSpeedScale"]!.GetValue<double>());
+                Assert.True(backend.UpdateGlobalState("""{"DcPolicy":"Off"}"""));
+                Assert.Equal("Off", JsonNode.Parse(backend.GetGlobalState())!["DcPolicy"]!.GetValue<string>());
+                Assert.True(backend.UpdateGlobalState("""{"DcPolicy":"PowerSave"}"""));
+                Assert.Equal("PowerSave", JsonNode.Parse(backend.GetGlobalState())!["DcPolicy"]!.GetValue<string>());
+            }
+        }
+        finally { context.Unload(); }
+    }
+
     [Theory]
     [InlineData("rk-r98-ansi", 99)]
     [InlineData("langtu-t98", 102)]

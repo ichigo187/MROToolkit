@@ -451,7 +451,7 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Path Data="{StaticResource GpuModeCardIcon}" Fill="{DynamicResource MutedBrush}" Width="16" Height="16" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,8,0" /><TextBlock x:Name="GpuSectionHeader" Text="{x:Static loc:WpfStrings.OriginalStyleWindow_Text_15}" Style="{StaticResource SectionHeader}" Margin="0" /></StackPanel>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Path Data="{StaticResource GpuModeCardIconWithText}" Fill="{DynamicResource MutedBrush}" Width="16" Height="16" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,8,0" /><TextBlock x:Name="GpuSectionHeader" Text="{x:Static loc:WpfStrings.OriginalStyleWindow_Text_15}" Style="{StaticResource SectionHeader}" Margin="0" /></StackPanel>
                             <TextBlock x:Name="GpuStat" Grid.Column="1" Text="GPU —" Style="{StaticResource StatText}" />
                         </Grid>
                         <Grid x:Name="GpuModeRow" Margin="{StaticResource SectionButtonRowMargin}">

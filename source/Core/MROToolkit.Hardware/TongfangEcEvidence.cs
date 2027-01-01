@@ -154,7 +154,7 @@ internal static class TongfangEcEvidence
 				" · 0x7B9=", okUpper ? upper.ToString("X2") : "读不到",
 				" · 0x7D0=", okLower ? lower.ToString("X2") : "读不到",
 				" · 0x740=", okProject ? project.ToString("X2") : "读不到", "）");
-			Logger.WriteError("[同方EC] 布局证据：" + _describe + " ⇒ " + (_cached == 1 ? "成立" : "不成立（只读，未写任何寄存器）"));
+			Logger.WriteInfo("[同方EC] 布局证据：" + _describe + " ⇒ " + (_cached == 1 ? "成立" : "不成立（只读，未写任何寄存器）"));
 		}
 	}
 }

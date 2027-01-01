@@ -268,6 +268,8 @@ internal sealed class DisplayService : IDisplayService
 
     public async Task<ServiceResult> ApplyCalibrationAsync(bool on, int mode)
     {
+        if (on && !WpfBackend.CanApplyCalibration(showOsd: true))
+            return ServiceResult.Fail(WpfStrings.L("内屏已关闭，无法应用校色", "The built-in display is off. Calibration cannot be applied."));
         BackendProbe? probe = _backend.Probe;
         if (probe == null)
         {

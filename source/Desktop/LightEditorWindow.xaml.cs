@@ -70,21 +70,11 @@ public partial class LightEditorWindow : Window
         _colorPicker.ColorChanged += OnColorPickerChanged;
         ColorPickerHost.Children.Add(_colorPicker);
         bool keyboard = string.Equals(topic, LightingTopics.Keyboard, StringComparison.Ordinal);
-        bool welcomeSupported = !keyboard || (!whiteBacklightOnly && !WpfBackend.IsFourZoneKeyboard() && WpfBackend.SupportsFirmwareWelcome);
-        WelcomeAutoCheck.IsChecked = MROToolkit.AppConfig.Is("welcome_auto");
-        WelcomeAutoCheck.IsEnabled = welcomeSupported;
-        WelcomeButton.IsEnabled = welcomeSupported;
-        if (keyboard)
-        {
-            WelcomeButton.Content = "固件灯效存档";
-            WelcomeButton.Visibility = welcomeSupported ? Visibility.Visible : Visibility.Collapsed;
-        }
-        ManualResetButton.Content = WpfStrings.L("恢复默认六色", "Restore default six colors");
         _topic = topic;
         _effects = effects;
         _applyIntent = applyIntent;
-        _whiteBacklightOnly = whiteBacklightOnly && string.Equals(topic, "Keyboard/Ctrl", StringComparison.Ordinal);
-        _keyboard = string.Equals(topic, "Keyboard/Ctrl", StringComparison.Ordinal);
+        _whiteBacklightOnly = whiteBacklightOnly && keyboard;
+        _keyboard = keyboard;
         _fourZone = _keyboard && WpfBackend.IsFourZoneKeyboard();
         _ecExperimentKeyboard = _keyboard && MROToolkit.Desktop.Services.WpfBackend.EcKbdActive;
         _nucSingleZone = _keyboard && !_fourZone && WpfBackend.KeyboardKindOverride is "auto" or "single"
@@ -93,6 +83,19 @@ public partial class LightEditorWindow : Window
                     && MROToolkit.Desktop.Services.WpfBackend.NucKbdIsSingleZone())
                 // EC 模式的同方单区键盘与 NUC 单区同一套 EC 写法。
                 || MROToolkit.Desktop.Services.WpfBackend.EcKbdIsSingleZone);
+        bool singleZone = _keyboard && !_fourZone
+            && (WpfBackend.IsSingleZoneRgbKeyboard() || _nucSingleZone);
+        bool welcomeSupported = !keyboard || (!whiteBacklightOnly && !_fourZone && !singleZone && WpfBackend.SupportsFirmwareWelcome);
+        WelcomeAutoCheck.IsChecked = MROToolkit.AppConfig.Is("welcome_auto");
+        WelcomeAutoCheck.IsEnabled = welcomeSupported;
+        WelcomeAutoCheck.Visibility = keyboard && !welcomeSupported ? Visibility.Collapsed : Visibility.Visible;
+        WelcomeButton.IsEnabled = welcomeSupported;
+        if (keyboard)
+        {
+            WelcomeButton.Content = "固件灯效存档";
+            WelcomeButton.Visibility = welcomeSupported ? Visibility.Visible : Visibility.Collapsed;
+        }
+        ManualResetButton.Content = WpfStrings.L("恢复默认六色", "Restore default six colors");
         _hideSpeedForNucLightbar = string.Equals(topic, "HidLightbar/Ctrl", StringComparison.Ordinal)
             && WpfBackend.MachineUsesUmiLightbar;
         Title = title;
@@ -493,30 +496,6 @@ public partial class LightEditorWindow : Window
         EffectRow.Visibility = Visibility.Collapsed;
         TitleText.Visibility = Visibility.Collapsed;
         HintText.Visibility = Visibility.Collapsed;
-    }
-
-    internal void UseNativeConsole()
-    {
-        PrepareConsole();
-        if (Content is Grid root)
-        {
-            root.Margin = new Thickness(0);
-            root.RowDefinitions[1].Height = GridLength.Auto;
-        }
-        UIElement body = (UIElement)Content;
-        Content = null;
-        var console = new LightingConsoleView();
-        var options = new StackPanel();
-        if (CreateKeyboardLogoSwitch() is { } logo) options.Children.Add(logo);
-        if (_keyboard && _powerOwner?.CreateWhiteKeyboardTimeoutControl() is { } timeout) options.Children.Add(timeout);
-        console.MountBuiltInControls(options, body);
-        console.SetBuiltInChannels([new NativeLightingChannel(_topic, Title, ConsoleEffects,
-            () => ConsoleSelectedEffect, SelectConsoleEffect, SingleZoneColor: ConsoleSingleZoneColor,
-            SingleZoneLayout: ConsoleSingleZoneLayout)], _topic, _ => { });
-        Content = new Border { Padding = new Thickness(16), Child = console };
-        Width = 1000;
-        Height = 740;
-        MinWidth = 800;
     }
 
     internal void SelectConsoleEffect(string effect)

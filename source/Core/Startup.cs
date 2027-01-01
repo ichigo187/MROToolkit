@@ -387,8 +387,10 @@ public class Startup
 
 	internal static StartupTaskPlan GetUserStartupTaskPlan()
 	{
-		return new StartupTaskPlan(TimeSpan.FromSeconds(10L), 3, TimeSpan.FromMinutes(1L));
+		return new StartupTaskPlan(TimeSpan.Zero, 3, TimeSpan.FromMinutes(1L));
 	}
+
+	internal static bool MatchesStartupTriggerDelay(TimeSpan delay) => delay == GetUserStartupTaskPlan().TriggerDelay;
 
 	internal static TaskRunLevel GetUserStartupTaskRunLevel()
 	{
@@ -410,12 +412,15 @@ public class Startup
 	internal static bool MatchesUserStartupPlan(TaskDefinition definition)
 	{
 		StartupTaskPlan plan = GetUserStartupTaskPlan();
-		bool flag = definition.Triggers.OfType<LogonTrigger>().Any((LogonTrigger trigger) => trigger.Delay >= plan.TriggerDelay);
-		bool flag2 = definition.Triggers.OfType<SessionStateChangeTrigger>().Any((SessionStateChangeTrigger trigger) => trigger.StateChange == TaskSessionStateChangeType.ConsoleConnect && trigger.Delay >= plan.TriggerDelay);
+		bool flag = definition.Triggers.OfType<LogonTrigger>().Any((LogonTrigger trigger) => MatchesStartupTriggerDelay(trigger.Delay));
+		bool flag2 = definition.Triggers.OfType<SessionStateChangeTrigger>().Any((SessionStateChangeTrigger trigger) => trigger.StateChange == TaskSessionStateChangeType.ConsoleConnect && MatchesStartupTriggerDelay(trigger.Delay));
 		TaskRunLevel runLevel = definition.Principal.RunLevel;
 		bool flag3 = (uint)runLevel <= 1u;
 		bool flag4 = flag3;
-		if ((((flag | flag2) && definition.Principal.LogonType == TaskLogonType.InteractiveToken) & flag4) && definition.Settings.RestartCount >= plan.RestartCount && definition.Settings.RestartInterval >= plan.RestartInterval)
+		bool delaysMatch = definition.Triggers.OfType<LogonTrigger>().All(trigger => MatchesStartupTriggerDelay(trigger.Delay))
+			&& definition.Triggers.OfType<SessionStateChangeTrigger>().Where(trigger => trigger.StateChange == TaskSessionStateChangeType.ConsoleConnect)
+				.All(trigger => MatchesStartupTriggerDelay(trigger.Delay));
+		if ((((flag | flag2) && delaysMatch && definition.Principal.LogonType == TaskLogonType.InteractiveToken) & flag4) && definition.Settings.RestartCount >= plan.RestartCount && definition.Settings.RestartInterval >= plan.RestartInterval)
 		{
 			return definition.Settings.StartWhenAvailable;
 		}

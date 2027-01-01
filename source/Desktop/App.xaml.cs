@@ -201,17 +201,64 @@ public partial class App : Application
             Shutdown(0);
             return;
         }
-        if (e.Args.Length == 1 && string.Equals(e.Args[0], "--preview-intel-voltage", StringComparison.OrdinalIgnoreCase))
+        if (e.Args.Length >= 1 && string.Equals(e.Args[0], "--preview-intel-voltage", StringComparison.OrdinalIgnoreCase))
         {
             _standaloneUiPreview = true;
             Thread.CurrentThread.CurrentUICulture = CultureInfo.GetCultureInfo("zh-CN");
             base.OnStartup(e);
             ShutdownMode = ShutdownMode.OnMainWindowClose;
+            AppTheme.Apply(!e.Args.Contains("--light"));
             var preview = new CpuTuningWindow(intelPreview: true)
             {
                 WindowStartupLocation = WindowStartupLocation.CenterScreen
             };
             MainWindow = preview;
+            string? snapshot = e.Args.FirstOrDefault(argument => argument.StartsWith("--snapshot=", StringComparison.OrdinalIgnoreCase));
+            if (snapshot != null)
+            {
+                preview.Loaded += async (_, _) =>
+                {
+                    await Task.Delay(300);
+                    preview.UpdateLayout();
+                    var root = (System.Windows.Controls.Panel)preview.Content;
+                    var actions = (FrameworkElement)preview.FindName("TuningActions");
+                    FrameworkElement[] sections =
+                    [
+                        (FrameworkElement)root.Children[0],
+                        (FrameworkElement)root.Children[1],
+                        (FrameworkElement)preview.FindName("CpuPage"),
+                        (FrameworkElement)actions.Parent
+                    ];
+                    double width = sections.Max(section => section.RenderSize.Width) + 36;
+                    double height = sections.Sum(section => section.RenderSize.Height + 12) + 24;
+                    var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(
+                        (int)Math.Ceiling(width), (int)Math.Ceiling(height),
+                        96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                    var visual = new System.Windows.Media.DrawingVisual();
+                    using (var drawing = visual.RenderOpen())
+                    {
+                        drawing.DrawRectangle(preview.Background, null, new Rect(0, 0, width, height));
+                        double top = 12;
+                        foreach (FrameworkElement section in sections)
+                        {
+                            var brush = new VisualBrush(section)
+                            {
+                                Stretch = Stretch.Uniform,
+                                AlignmentX = AlignmentX.Left,
+                                AlignmentY = AlignmentY.Top
+                            };
+                            drawing.DrawRectangle(brush, null,
+                                new Rect(18, top, section.RenderSize.Width, section.RenderSize.Height));
+                            top += section.RenderSize.Height + 12;
+                        }
+                    }
+                    bitmap.Render(visual);
+                    var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                    encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+                    using (var output = System.IO.File.Create(snapshot.Substring("--snapshot=".Length))) encoder.Save(output);
+                    preview.Close();
+                };
+            }
             preview.Show();
             return;
         }
@@ -404,7 +451,7 @@ public partial class App : Application
         {
             if (MROToolkit.Desktop.Services.WpfBackend.SupportsGcuControlMode)
             {
-                Logger.WriteError("[gcu-ready] 载荷=" + (MROToolkit.Desktop.Services.WpfBackend.GcuPayloadMissing ? "缺失" : "存在")
+                Logger.WriteInfo("[gcu-ready] 载荷=" + (MROToolkit.Desktop.Services.WpfBackend.GcuPayloadMissing ? "缺失" : "存在")
                     + " · " + MROToolkit.Desktop.Services.WpfBackend.GcuPayloadDetail
                     + " · 控制端口 13688=" + (MROToolkit.Desktop.Services.WpfBackend.GcuControlPortReachable ? "通" : "不通"));
             }
@@ -619,6 +666,7 @@ public partial class App : Application
         MROToolkit.Desktop.Services.BackgroundEfficiency.Update(true);
         if (_standaloneUiPreview)
         {
+            MROToolkit.Monitoring.FrameRateMonitor.Shutdown();
             MROToolkit.Gpu.GpuWorkerServices.Shutdown();
             Logger.Close();
             base.OnExit(e);
@@ -645,6 +693,7 @@ public partial class App : Application
         if (Current is App { _standaloneUiPreview: true }) return;
         if (Interlocked.Exchange(ref _hardwareExitPrepared, 1) != 0) return;
         MROToolkit.Mode.PerfModeService.Instance?.CancelPendingApply();
+        MROToolkit.Monitoring.FrameRateMonitor.Shutdown();
         MROToolkit.Gpu.GpuWorkerServices.Shutdown();
         HandBackHidKeyboardToFirmware("程序退出");
         // Logo 灯平时只写内存，这里用保存位写回固件，退出后不会回落到单色。

@@ -1224,9 +1224,13 @@ internal sealed class PerfModeService
 			|| settings.GpuCoreOffset.HasValue
 			|| settings.GpuMemoryOffset.HasValue);
 		bool applyPower = !EcGpuPower.UsesLinkedPower(_hw)
-			&& (settings.GpuTgp.HasValue || settings.GpuDynamicBoost.HasValue || settings.GpuDynamicBoostOn.HasValue);
-		var powerStep = new PerfApplyStep(PerfApplyStepKind.WriteFirmwareField, "GpuConfigurableTGPTarget",
-			settings.GpuTgp?.ToString(), Verify: PerfApplyVerify.GpuPowerLimit);
+			&& ((!EcGpuPower.SkipsCtgp(_hw) && settings.GpuTgp.HasValue)
+				|| settings.GpuDynamicBoost.HasValue || settings.GpuDynamicBoostOn.HasValue);
+		var powerStep = EcGpuPower.SkipsCtgp(_hw)
+			? new PerfApplyStep(PerfApplyStepKind.WriteFirmwareField, "GpuDynamicBoost",
+				settings.GpuDynamicBoost?.ToString(), Verify: PerfApplyVerify.GpuPowerLimit)
+			: new PerfApplyStep(PerfApplyStepKind.WriteFirmwareField, "GpuConfigurableTGPTarget",
+				settings.GpuTgp?.ToString(), Verify: PerfApplyVerify.GpuPowerLimit);
 		try
 		{
 			bool ocOn = applyOverclock && settings.GpuOverclockOn == true;
@@ -1252,8 +1256,9 @@ internal sealed class PerfModeService
 				}
 				powerOk = EcGpuPower.TryApply(_hw, tgp, db, dbOn, out powerDetail);
 			}
-			Logger.WriteError("[perfmode] EC 直连本地应用：" + mode.Id + " 显卡超频=" + ocOk
-				+ "（core=" + core + " mem=" + memory + "MHz）· 显卡功耗/动态加速=" + powerOk + " · " + powerDetail);
+			Logger.WriteLine("[perfmode] EC 直连本地应用：" + mode.Id + " 显卡超频=" + ocOk
+				+ "（core=" + core + " mem=" + memory + "MHz）· 显卡功耗/动态加速=" + powerOk + " · " + powerDetail
+				+ (ocOk && powerOk ? "" : " · 应用失败"));
 			return applyPower ? new PerfApplyStepOutcome(powerStep, powerOk ? PerfApplyResult.Confirmed : PerfApplyResult.Failed, powerDetail) : null;
 		}
 		catch (OperationCanceledException) { throw; }
@@ -1276,7 +1281,7 @@ internal sealed class PerfModeService
 			+ (PerfModeStore.ActiveModeId ?? "");
 		if (Logger.TryMarkChanged("perfmode-entry:" + mode.Id + ":" + PerfModeStore.ActiveModeId, switchEntry))
 		{
-			Logger.WriteError(switchEntry);
+			Logger.WriteInfo(switchEntry);
 		}
 		// Intel 星耀 PTL 的自定义 PL1/PL2 已通过当前设备 MSR 验证，允许继续走自定义应用。
 		PerfModeSettings expectedSettings = mode.Settings;
@@ -1434,6 +1439,26 @@ internal sealed class PerfModeService
 			readOnlyList = kept;
 			Logger.WriteLine("[perfmode] EC 直连应用：" + mode.Id + " ⇒ 档位走本地 EC，跳过固件字段 " + ecSkippedSteps.Count + " 项");
 		}
+		if (ecLocalOnly && mode.IsCustom && ecCustomStateApplied && mode.Settings.FanCurveOn != false
+			&& !MROToolkit.Hardware.EcFanFivePoint.InUse
+			&& MROToolkit.Hardware.FanCurve.FanCurveBackendFactory.Resolve(hw) is
+				MROToolkit.Hardware.FanCurve.FanCurveBackendKind.Ec or MROToolkit.Hardware.FanCurve.FanCurveBackendKind.NucUmi)
+		{
+			List<PerfApplyStep> localFanSteps = readOnlyList.ToList();
+			if (mode.Settings.CpuFanDuty is { Length: 16 }
+				&& !localFanSteps.Any(step => step.Kind == PerfApplyStepKind.WriteFanCurve && step.IsCpuCurve))
+			{
+				localFanSteps.Add(new PerfApplyStep(PerfApplyStepKind.WriteFanCurve, IsCpuCurve: true,
+					Curve: mode.Settings.CpuFanDuty, Verify: PerfApplyVerify.FanDuty));
+			}
+			if (mode.Settings.GpuFanDuty is { Length: 16 }
+				&& !localFanSteps.Any(step => step.Kind == PerfApplyStepKind.WriteFanCurve && !step.IsCpuCurve))
+			{
+				localFanSteps.Add(new PerfApplyStep(PerfApplyStepKind.WriteFanCurve, IsCpuCurve: false,
+					Curve: mode.Settings.GpuFanDuty, Verify: PerfApplyVerify.FanDuty));
+			}
+			readOnlyList = localFanSteps;
+		}
 		if (BoundPowerPlanStep(mode.Id) is { } boundPowerPlanStep)
 		{
 			readOnlyList = readOnlyList.Append(boundPowerPlanStep).ToArray();
@@ -1487,7 +1512,7 @@ internal sealed class PerfModeService
             {
                 Logger.WriteError("[perfmode] EC 自定义状态未写入 ⇒ 跳过风扇与显卡后续下发 · " + ecCustomDetail);
             }
-            if (ecLocalOnly && mode.IsCustom && outcome.ModeSwitched
+            if (ecLocalOnly && mode.IsCustom && outcome.ModeSwitched && !fanCurveStepGenerated
                 && MROToolkit.Hardware.FanCurve.FanCurveBackendFactory.Resolve(hw) is
                     MROToolkit.Hardware.FanCurve.FanCurveBackendKind.Ec or MROToolkit.Hardware.FanCurve.FanCurveBackendKind.NucUmi
                 && !MROToolkit.Hardware.EcFanFivePoint.InUse)
@@ -1729,7 +1754,8 @@ internal sealed class PerfModeService
 			{
 				CheckSwitch("GpuDynamicBoostSwitch", expected.GpuDynamicBoostOn, live.GpuDynamicBoostOn);
 				CheckSwitch("OverClockingSwitch", expected.GpuOverclockOn, live.GpuOverclockOn);
-				Check("GpuConfigurableTGPTarget", expected.GpuTgp, live.GpuTgp);
+				if (!EcGpuPower.SkipsCtgp(hw))
+					Check("GpuConfigurableTGPTarget", expected.GpuTgp, live.GpuTgp);
 				Check("GpuDynamicBoost", expected.GpuDynamicBoost, live.GpuDynamicBoost);
 				Check("GpuCoreClockOffsetOC", expected.GpuCoreOffset, live.GpuCoreOffset);
 				Check("GpuMemoryClockOffsetOC", expected.GpuMemoryOffset, live.GpuMemoryOffset);
@@ -1904,7 +1930,7 @@ internal sealed class PerfModeService
 			+ " ⇒ 生成步骤=" + (generated ? "是" : "否") + "（原因=" + reason + " · mode=" + mode.Id + " · route=" + mode.Route + " · write=" + writeText + "）";
 		if (Logger.TryMarkChanged("gpu-oc-plan", message))
 		{
-			Logger.WriteError(message);
+			Logger.WriteInfo(message);
 		}
 	}
 
@@ -1986,7 +2012,7 @@ internal sealed class PerfModeService
 			string message = "[fan-plan] 曲线未生成：原因=" + reason + " · mode=" + mode.Id;
 			if (Logger.TryMarkChanged("fan-plan-" + mode.Id, message))
 			{
-				Logger.WriteError(message);
+				Logger.WriteInfo(message);
 			}
 		}
 	}

@@ -19,7 +19,7 @@ public static class NvmlHelper
     internal const string NvmlModuleName = "nvidia-smi.exe";
 
     /// <summary>同一份快照在 TTL 内复用，避免 2 秒采样泵把子进程频率放大。</summary>
-    internal const int SnapshotTtlMs = 1500;
+    internal const int SnapshotTtlMs = 3000;
 
     internal const int FailureThreshold = 4;
     private const int FailureCooldownMs = 60_000;

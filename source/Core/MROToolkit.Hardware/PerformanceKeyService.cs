@@ -67,7 +67,7 @@ internal sealed class PerformanceKeyService : IDisposable
     /// <summary>COM 通道循环：半同步取事件，超时/异常都继续等。返回 true 表示通道正常收过事件。</summary>
     private bool ListenCom(WmiAcpiComListener com)
     {
-        Logger.WriteError("[perfkey] 已订阅 ACPI 性能键事件 ULong=" + PerformanceKeyCode + "（COM 半同步 · MTA）");
+        Logger.WriteInfo("[perfkey] 已订阅 ACPI 性能键事件 ULong=" + PerformanceKeyCode + "（COM 半同步 · MTA）");
         while (Volatile.Read(ref _started) != 0)
         {
             if (com.TryNext(2000, out int code))
@@ -94,7 +94,7 @@ internal sealed class PerformanceKeyService : IDisposable
                 watcher = new ManagementEventWatcher(scope, new WqlEventQuery("SELECT * FROM AcpiTest_EventULong"));
                 watcher.Options.Timeout = TimeSpan.FromSeconds(3);
                 _watcher = watcher;
-                Logger.WriteError("[perfkey] 已订阅 ACPI 性能键事件 ULong=" + PerformanceKeyCode + "（MTA · 拉取模式）");
+                Logger.WriteInfo("[perfkey] 已订阅 ACPI 性能键事件 ULong=" + PerformanceKeyCode + "（MTA · 拉取模式）");
                 while (Volatile.Read(ref _started) != 0)
                 {
                     ManagementBaseObject? element = null;

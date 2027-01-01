@@ -6,6 +6,7 @@ using System.Management;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using MROToolkit.Gpu;
 
 namespace MROToolkit.Hardware;
 
@@ -109,6 +110,14 @@ internal static class AcpiGpuHotSwitch
     internal static bool TrySetIgpuOnly(bool on, bool stopDisplayContainer, out string detail)
         => TrySetIgpuOnly(on, stopDisplayContainer, out detail, out _);
 
+    internal static bool TrySetIgpuOnlyAcpiFirst(bool on, out string detail, out bool rolledBack)
+    {
+        lock (SwitchLock)
+        {
+            return TrySetIgpuOnlyAcpiFirstCore(on, out detail, out rolledBack);
+        }
+    }
+
     /// <summary>rolledBack：开启失败后已把独显拉回可用状态。</summary>
     internal static bool TrySetIgpuOnly(bool on, bool stopDisplayContainer, out string detail, out bool rolledBack)
     {
@@ -127,10 +136,181 @@ internal static class AcpiGpuHotSwitch
             detail = "本机没有可用的独显静默通道";
             return false;
         }
+        if (on && !CanDisableDgpuForDisplay(out detail)) return false;
         MarkRescuePending();
         return on
             ? SilentDgpu(stopDisplayContainer, out detail, out rolledBack)
             : RestoreDgpu(out detail);
+    }
+
+    private static bool TrySetIgpuOnlyAcpiFirstCore(bool on, out string detail, out bool rolledBack)
+    {
+        detail = "";
+        rolledBack = false;
+        if (on && !CanDisableDgpuForDisplay(out detail)) return false;
+        if (!IsSupported)
+        {
+            if (!on)
+            {
+                return RestoreDgpu(out detail);
+            }
+            return TryDisableDgpuPnpOfficial(out detail, out rolledBack);
+        }
+        if (!on)
+        {
+            return RestoreDgpu(out detail);
+        }
+
+        MarkRescuePending();
+        string[] services = StopNvContainers(out string stopDetail);
+        Thread.Sleep(1000);
+        if (!IsNvidiaHdAudioReady())
+        {
+            RestoreContainers(services.Length > 0 ? services : NvContainerServices);
+            rolledBack = IsDgpuUsable();
+            if (rolledBack) ClearRescuePending();
+            detail = "NVIDIA 音频设备尚未就绪"
+                + (rolledBack ? "，已恢复独显" : "，独显状态未确认");
+            Logger.WriteError("[acpi-gpu] " + detail);
+            return false;
+        }
+
+        bool wrote = TryWriteRaw(RawOn);
+        if (wrote) ScanDevices(out _);
+        bool confirmed = wrote && WaitIgpuOnlyState(true, 3) && WaitSilenceConfirmed(3);
+        if (confirmed)
+        {
+            ClearRescuePending();
+            detail = "已写入 ACPI 核显省电状态"
+                + (stopDetail.Length > 0 ? " · " + stopDetail : "");
+            Logger.WriteError("[acpi-gpu] " + detail);
+            return true;
+        }
+
+        _ = TryWriteRaw(RawOff);
+        RestoreContainers(services.Length > 0 ? services : NvContainerServices);
+        ScanDevices(out _);
+        rolledBack = WaitDgpuUsable(3) && WaitIgpuOnlyState(false, 2);
+        if (rolledBack) ClearRescuePending();
+        detail = (wrote ? "ACPI 状态写入后未确认" : "ACPI 状态写入失败")
+            + (rolledBack ? "，已恢复独显" : "，独显状态未确认");
+        Logger.WriteError("[acpi-gpu] " + detail);
+        return false;
+    }
+
+    private static bool CanDisableDgpuForDisplay(out string detail)
+    {
+        DisplayRouteSnapshot display = WmiDisplayRouteProbe.ProbeAsync().GetAwaiter().GetResult();
+        GpuScenarioVerdict verdict = GpuScenarioGuard.Evaluate(display,
+            occupancySnapshotAvailable: true, occupied: false, forceConfirmed: false, userOverrideDgpuOwnsDisplay: false);
+        detail = verdict.Refused
+            ? verdict.DgpuOwnsOnlyActiveDisplay ? "独显正在驱动唯一活动显示器，无法开启核显省电" : "无法确认显示通路，未开启核显省电"
+            : "";
+        return !verdict.Refused;
+    }
+
+    private static bool TryDisableDgpuPnpOfficial(out string detail, out bool rolledBack)
+    {
+        detail = "";
+        rolledBack = false;
+        List<(string InstanceId, bool Enabled)> instances = FindNvidiaDisplayInstances(out bool valid);
+        if (!valid || instances.Count == 0)
+        {
+            detail = "未发现可用的 NVIDIA 显示设备";
+            return false;
+        }
+        bool anyEnabled = false;
+        foreach ((_, bool enabled) in instances)
+        {
+            anyEnabled |= enabled;
+        }
+        if (!anyEnabled)
+        {
+            detail = "独显当前已是停用状态";
+            return true;
+        }
+
+        MarkRescuePending();
+        List<string> disabled = new();
+        string applyDetail = "";
+        int enabledCount = 0;
+        foreach ((string instanceId, bool enabled) in instances)
+        {
+            if (!enabled)
+            {
+                continue;
+            }
+            enabledCount++;
+            if (!RunPnpPowerShell("Disable-PnpDevice", instanceId, out string psDetail))
+            {
+                applyDetail = psDetail;
+                break;
+            }
+            disabled.Add(instanceId);
+            applyDetail = psDetail;
+        }
+        if (disabled.Count == enabledCount && WaitSilenceConfirmed(3))
+        {
+            ClearRescuePending();
+            detail = "已按 PnP 方式关闭独显";
+            Logger.WriteError("[pnp-gpu] " + detail);
+            return true;
+        }
+
+        foreach (string instanceId in disabled)
+        {
+            _ = EnablePnpInstance(instanceId, out _);
+        }
+        rolledBack = IsDgpuUsable();
+        if (rolledBack)
+        {
+            ClearRescuePending();
+        }
+        detail = "PnP 关闭独显未完成"
+            + (rolledBack ? "，已恢复独显" : "，独显状态未确认")
+            + (applyDetail.Length > 0 ? " · " + applyDetail : "");
+        Logger.WriteError("[pnp-gpu] " + detail);
+        return false;
+    }
+
+    private static bool WaitIgpuOnlyState(bool expectedActive, int seconds)
+    {
+        for (int attempt = 0; attempt < seconds * 2; attempt++)
+        {
+            if (TryGetState(out bool active, out _) && active == expectedActive)
+            {
+                return true;
+            }
+            Thread.Sleep(500);
+        }
+        return false;
+    }
+
+    private static bool IsNvidiaHdAudioReady()
+    {
+        try
+        {
+            using ManagementObjectSearcher searcher = new(@"root\CIMV2",
+                "SELECT StatusInfo FROM Win32_SoundDevice WHERE Name = 'NVIDIA High Definition Audio'");
+            bool found = false;
+            using var devices = searcher.Get();
+            foreach (ManagementObject item in devices)
+            {
+                using (item)
+                {
+                    found = true;
+                    if (item["StatusInfo"] != null && Convert.ToInt32(item["StatusInfo"]) == 3)
+                    {
+                        return true;
+                    }
+                }
+            }
+            return !found;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     /// <summary>独显静默：停容器服务 → 禁用设备 → 等设备停下；未确认就补发一次，仍失败则回滚。</summary>
@@ -159,7 +339,7 @@ internal static class AcpiGpuHotSwitch
             // 静默没确认：设备和容器服务一起拉回，绝不留在半禁用。
             RestoreContainers(services.Length > 0 ? services : NvContainerServices);
             bool recovered = TryRescueDgpu(out string rescueDetail);
-            rolledBack = true;
+            rolledBack = recovered;
             detail = "独显静默未确认（共下发 " + applied + " 次） · " + detail + " · " + rescueDetail;
             Logger.WriteError("[pnp-gpu] 静默失败，已保底回滚 recovered=" + recovered + " · " + detail);
             return false;
@@ -641,13 +821,19 @@ internal static class AcpiGpuHotSwitch
                 using ManagementBaseObject inParams = item.GetMethodParameters("GetSetULong");
                 inParams["Data"] = raw;
                 using ManagementBaseObject outParams = item.InvokeMethod("GetSetULong", inParams, null);
-                return outParams != null;
+                return outParams != null && IsWriteAccepted(raw == RawOn, Convert.ToUInt64(outParams["Return"]));
             }
         }
         catch
         {
         }
         return false;
+    }
+
+    internal static bool IsWriteAccepted(bool enablingSaving, ulong result)
+    {
+        int code = (int)(result & 0xFF);
+        return enablingSaving ? code is 1 or 2 : code == 1;
     }
 
     private static string[] StopNvContainers(out string detail)

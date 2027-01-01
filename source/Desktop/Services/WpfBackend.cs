@@ -288,13 +288,54 @@ internal static bool XingyaoSetKeyboardSleepTimeout(bool alwaysOn, out string de
     internal static bool HasDeclaredBackend => DeclaredBackendKind != MechrevoBackendKind.None;
     internal static void SyncGcuLanguage(BackendProbe? probe, string? language) => GcuLanguageSync.Request(probe?.Hw, language);
 
-    internal static IDisposable StartAcpiKeyMonitor(Action pressed, Action<int> acpiCode)
+    internal static IDisposable StartAcpiKeyMonitor(Action pressed, Action<int> acpiCode, Action<string, string> windowsNotification)
     {
         var monitor = new PerformanceKeyService();
+        var chargerWarnings = new TongfangChargerWarningMonitor(ReadChargerWarningByte);
         monitor.Pressed += pressed;
-        monitor.AcpiCode += acpiCode;
+        monitor.AcpiCode += code =>
+        {
+            if (TongfangChargerWarningMonitor.IsChargerEvent(code))
+            {
+                var warnings = chargerWarnings.Process(code, IsTongfangFamily, EcModeActive);
+                if (warnings != ChargerWarning.None && IsTongfangFamily && EcModeActive)
+                    ShowChargerWarning(warnings, windowsNotification);
+                return;
+            }
+            acpiCode(code);
+        };
         monitor.Start();
         return monitor;
+    }
+
+    private static byte? ReadChargerWarningByte(int address)
+    {
+        try
+        {
+            if (AcpiDriverEc.TryReadByte(address, out byte value)) return value;
+            Logger.WriteLineThrottled("charger-warning-read", "[charger] 状态读取失败，地址=0x" + address.ToString("X"));
+        }
+        catch (Exception ex) { Logger.WriteLineThrottled("charger-warning-read", "[charger] 状态读取失败：" + ex.Message); }
+        return null;
+    }
+
+    private static void ShowChargerWarning(ChargerWarning warnings, Action<string, string> windowsNotification)
+    {
+        var messages = new System.Collections.Generic.List<string>();
+        if ((warnings & ChargerWarning.PoorConnection) != 0)
+            messages.Add(WpfStrings.L("充电器连接异常，请检查连接。", "Charger connection issue. Check the connection."));
+        if ((warnings & ChargerWarning.Uncertified) != 0)
+            messages.Add(WpfStrings.L("当前充电器未通过认证。", "The charger is not certified."));
+        if ((warnings & ChargerWarning.PowerOffOnly) != 0)
+            messages.Add(WpfStrings.L("当前 PD 充电器仅支持关机充电。", "This PD charger only supports charging while powered off."));
+        if ((warnings & ChargerWarning.Unsupported) != 0)
+            messages.Add(WpfStrings.L("当前 PD 充电器不受支持。", "This PD charger is not supported."));
+        Logger.WriteLine("[charger] EC 充电器提示：" + warnings);
+        string title = WpfStrings.L("充电器提示", "Charger");
+        string message = string.Join(Environment.NewLine, messages);
+        OsdService.Show("\uE945", title, message, TimeSpan.FromSeconds(4));
+        try { windowsNotification(title, message); }
+        catch (Exception ex) { Logger.WriteLineThrottled("charger-notification", "[charger] Windows 通知发送失败：" + ex.Message); }
     }
 
     internal static bool TryGetKeyboardDisplayState(out int brightness, out bool powerOn)
@@ -358,12 +399,17 @@ internal static bool XingyaoSetKeyboardSleepTimeout(bool alwaysOn, out string de
     internal static bool IgpuTrySetOnly(bool on, bool stopDisplayContainer, out string detail)
         => AcpiGpuHotSwitch.TrySetIgpuOnly(on, stopDisplayContainer, out detail);
 
+    internal static bool IgpuTrySetOnlyAcpiFirst(bool on, out string detail, out bool rolledBack)
+        => AcpiGpuHotSwitch.TrySetIgpuOnlyAcpiFirst(on, out detail, out rolledBack);
+
     /// <summary>切换核显直连；rolledBack 表示开启失败后已把独显拉回可用。</summary>
     internal static bool IgpuTrySetOnly(bool on, bool stopDisplayContainer, out string detail, out bool rolledBack)
         => AcpiGpuHotSwitch.TrySetIgpuOnly(on, stopDisplayContainer, out detail, out rolledBack);
 
     /// <summary>独显是否已静默（按设备状态判定，不看固件位）。</summary>
     internal static bool IgpuSilenceActive => AcpiGpuHotSwitch.IsDgpuSilenced();
+    internal static bool IgpuHasExternalDisplay =>
+        !MROToolkit.Display.DisplayNative.TryHasActiveExternalDisplay(out bool external, out _) || external;
 
     /// <summary>保底拉回独显：上电 → 重扫 → 启用 → 起服务 → 校验，幂等。</summary>
     internal static bool IgpuRescueDgpu(out string detail) => AcpiGpuHotSwitch.TryRescueDgpu(out detail);
@@ -497,6 +543,18 @@ internal static bool XingyaoSetKeyboardSleepTimeout(bool alwaysOn, out string de
     internal static double RamUsedGb => Hw?.RamUsedGb ?? -1;
     internal static int VramUsedMb => Hw?.VramUsedMb ?? -1;
     internal static bool IsIp3BacklightAvailable => HwOrProgram is { UsesIp3Wmi: true, Ip3BacklightAvailable: true };
+    internal static bool UsesIp3Backlight => HwOrProgram?.IsIp3Mold == true;
+
+    internal static bool CanApplyCalibration(bool showOsd = false)
+    {
+        bool available = VirtualDisplayBlankService.IsActive
+            || !DisplayNative.TryHasActiveInternalDisplay(out bool hasInternal, out _)
+            || hasInternal;
+        if (!available && showOsd)
+            OsdService.Show("\uE7F4", WpfStrings.L("屏幕校色", "Display calibration"),
+                WpfStrings.L("内屏已关闭，无法应用校色", "The built-in display is off. Calibration cannot be applied."), TimeSpan.FromSeconds(3));
+        return available;
+    }
 
     internal static bool TryReadIp3BacklightEditorState(out bool on, out int lastLitLevel)
     {

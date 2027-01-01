@@ -178,6 +178,18 @@ public class CorePolicyTests
     }
 
     [Fact]
+    public void CalibrationRecognizesEmbeddedPanelsAndExcludesVirtualAndExternalOutputs()
+    {
+        Assert.True(DisplayNative.IsInternalOutput(DisplayNative.DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY.DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL));
+        Assert.True(DisplayNative.IsInternalOutput(DisplayNative.DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY.DISPLAYCONFIG_OUTPUT_TECHNOLOGY_LVDS));
+        Assert.True(DisplayNative.IsInternalOutput(DisplayNative.DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY.DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED));
+        Assert.True(DisplayNative.IsInternalOutput(DisplayNative.DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY.DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED));
+        Assert.False(DisplayNative.IsInternalOutput(DisplayNative.DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY.DISPLAYCONFIG_OUTPUT_TECHNOLOGY_HDMI));
+        Assert.False(DisplayNative.IsInternalOutput(DisplayNative.DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY.DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EXTERNAL));
+        Assert.False(DisplayNative.IsInternalOutput(DisplayNative.DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY.DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INDIRECT_VIRTUAL));
+    }
+
+    [Fact]
     public void CpuFrequencySamplerRejectsValuesAboveKnownOrFallbackLimit()
     {
         var cases = new (double Mhz, int BaseMhz, int ReportedMaxMhz, bool Expected)[]

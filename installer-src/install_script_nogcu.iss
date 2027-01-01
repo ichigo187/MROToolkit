@@ -1,25 +1,25 @@
-﻿; Created by "innounp" version 2.67.11
+; Created by "innounp" version 2.67.11
 ; Setup file: pkg-20260919-195709-a076c697.exe
 ; Inno Setup Version: 6.7.0 (Unicode)
 
 [Setup]
 AppName=MROToolkit
-AppVerName=MROToolkit 0.1.1alpha16
+AppVerName=MROToolkit 0.2.0
 AppId={{8F4E2C71-9B3A-4D6E-A1C2-7E5B9D0F3A64}
-AppVersion=0.1.1alpha16
+AppVersion=0.2.0
 AppPublisher=MROToolkit contributors
 AppCopyright=Copyright (C) 2026 L-Mechrevo contributors. GPL-3.0-only.
 LicenseFile=..\source\LICENSES\GPL-3.0.txt
 DefaultDirName={autopf}\MROToolkit
 DefaultGroupName=MROToolkit
-OutputBaseFilename=MRT-0.1.1alpha16-setup
+OutputBaseFilename=MRT-0.2.0-setup
 OutputDir=..\dist\update
 UninstallDisplayIcon={app}\MROToolkit.exe
 SetupIconFile=files\favicon.ico
-VersionInfoVersion=0.1.1.20
-VersionInfoProductVersion=0.1.1.20
-VersionInfoProductTextVersion=0.1.1alpha16
-UninstallDisplayName=MROToolkit 0.1.1alpha16
+VersionInfoVersion=0.2.0.0
+VersionInfoProductVersion=0.2.0.0
+VersionInfoProductTextVersion=0.2.0
+UninstallDisplayName=MROToolkit 0.2.0
 Compression=lzma2
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -39,6 +39,9 @@ Source: "files\favicon.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "files\HidSharp.dll"; DestDir: "{app}"; Flags: ignoreversion 
 Source: "files\MROToolkit.Core.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "files\MROToolkit.GpuWorker.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "files\PresentMon\PresentMon.exe"; DestDir: "{app}\PresentMon"; Flags: ignoreversion
+Source: "files\MROToolkit.GpuSensorControl.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "files\MROToolkit.GpuSmiQuery.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "files\MROToolkit.GpuWorker.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "files\MROToolkit.GpuWorker.deps.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "files\MROToolkit.GpuWorker.runtimeconfig.json"; DestDir: "{app}"; Flags: ignoreversion
@@ -87,6 +90,7 @@ Source: "..\source\LICENSES\LGPL-2.1.txt"; DestDir: "{app}\LICENSES"; Flags: ign
 Source: "..\source\LICENSES\README.md"; DestDir: "{app}\LICENSES"; Flags: ignoreversion
 Source: "..\source\LICENSES\MIT-JiaolongControl.txt"; DestDir: "{app}\LICENSES"; Flags: ignoreversion
 Source: "..\source\LICENSES\MIT-ec-config.txt"; DestDir: "{app}\LICENSES"; Flags: ignoreversion
+Source: "..\source\LICENSES\MIT-PresentMon.txt"; DestDir: "{app}\LICENSES"; Flags: ignoreversion
 Source: "..\source\LICENSES\APACHE-2.0.txt"; DestDir: "{app}\LICENSES"; Flags: ignoreversion
 Source: "..\source\LICENSES\ISC-Lucide.txt"; DestDir: "{app}\LICENSES"; Flags: ignoreversion
 Source: "..\THIRD-PARTY-NOTICES.md"; DestDir: "{app}\LICENSES"; Flags: ignoreversion
@@ -238,6 +242,7 @@ end;
 
 var
   GFreshInstall: Boolean;
+  GInstallingOverLm: Boolean;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
@@ -253,11 +258,22 @@ begin
   end;
 end;
 
+function BoolText(const B: Boolean): String;
+begin
+  if B then
+    Result := 'True'
+  else
+    Result := 'False';
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
 begin
   Result := '';
+  // 旧版 L-Mechrevo 迁移到 MRT 需要重启提示；MRT 安装包覆盖更新不提示。
+  GInstallingOverLm := FileExists(ExpandConstant('{app}\L-Mechrevo.exe'));
+  Log('MRT-UPDATE: 旧版 L-Mechrevo 存在=' + BoolText(GInstallingOverLm));
   if not GFreshInstall then
     Exec(ExpandConstant('{sys}\taskkill.exe'), '/f /im L-Mechrevo.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
@@ -517,5 +533,5 @@ begin
 end;
 function NeedRestart(): Boolean;
 begin
-  Result := True;
+  Result := GInstallingOverLm;
 end;

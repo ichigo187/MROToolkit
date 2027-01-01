@@ -963,7 +963,7 @@ public partial class KeyboardRgb : IDisposable
 				{
 					Logger.WriteError(line);
 				}
-				Logger.WriteError($"[kbd-hid] 逐键 HID 探测：设备 {seen} 个，可用 {usable} 个");
+				Logger.WriteInfo($"[kbd-hid] 逐键 HID 探测：设备 {seen} 个，可用 {usable} 个");
 			}
 			return usable > 0;
 		}

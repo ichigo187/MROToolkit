@@ -84,7 +84,7 @@ internal static class TongfangEcControl
             bool nucRead = NucPerformanceMode.TryReadVisualMode(out int nucVisual);
             bool rawRead = AcpiDriverEc.TryReadByte(ModeIndexAddress, out byte nucMode);
             bool customRead = AcpiDriverEc.TryReadByte(CustomModeFlagAddress, out byte nucCustom);
-            Logger.WriteError(rawRead
+            Logger.WriteLine(rawRead
                 ? $"[nuc-ec] 探针（{reason}）：1963=0x{nucMode:X2} 1798={(customRead ? "0x" + nucCustom.ToString("X2") : "--")} 直读模式={(nucRead ? nucVisual.ToString() : "--")}"
                 : "[nuc-ec] 探针失败：ACPIDriver EC 读取不可用");
             return;
@@ -94,7 +94,7 @@ internal static class TongfangEcControl
             && AcpiDriverEc.TryReadByte(TurboTriggerAddress, out byte turbo))
         {
             TryReadVisualMode(out int visual);
-            Logger.WriteError($"[tongfang-ec] 探针（{reason}）：1963=0x{mode:X2} 1895=0x{trigger:X2} 1115=0x{turbo:X2} 直读模式={visual}");
+            Logger.WriteInfo($"[tongfang-ec] 探针（{reason}）：1963=0x{mode:X2} 1895=0x{trigger:X2} 1115=0x{turbo:X2} 直读模式={visual}");
         }
         else
         {
@@ -170,7 +170,7 @@ internal static class TongfangEcControl
             }
             if ((ap & 0x01) != 0)
             {
-                Logger.WriteErrorIfChanged("hotkey-notify-present",
+                Logger.WriteLineIfChanged("hotkey-notify-present",
                     "[hotkey] 1857=0x" + ap.ToString("X2") + " · AP 位已在位（由掉位守护维持）");
                 Volatile.Write(ref _apBitActive, 1);
                 RuntimeControlMaintenance.Start(Program.hw);
@@ -456,7 +456,7 @@ internal static class TongfangEcControl
                     visualMode = 0;
                 }
             }
-            Logger.WriteErrorIfChanged("tongfang-ec-visual-raw", "[tongfang-ec] 视觉档读回 mode=0x" + mode.ToString("X2") + " turbo=0x" + turbo.ToString("X2") + " custom=0x" + custom.ToString("X2") + " clamp=0x" + clamp.ToString("X2") + " quiet=" + (quietKnown ? "0x" + quietMode.ToString("X2") : "--") + " ⇒ " + visualMode);
+            Logger.WriteLineIfChanged("tongfang-ec-visual-raw", "[tongfang-ec] 视觉档读回 mode=0x" + mode.ToString("X2") + " turbo=0x" + turbo.ToString("X2") + " custom=0x" + custom.ToString("X2") + " clamp=0x" + clamp.ToString("X2") + " quiet=" + (quietKnown ? "0x" + quietMode.ToString("X2") : "--") + " ⇒ " + visualMode);
             if (_lastReadVisual < 0)
             {
                 _lastReadVisual = visualMode;
@@ -764,7 +764,7 @@ internal static class TongfangEcControl
                 {
                     customWrite = AcpiDriverEc.TryWriteByte(CustomModeFlagAddress, 65);
                     bool customReadBack = AcpiDriverEc.TryReadByte(CustomModeFlagAddress, out byte customRaw);
-                    Logger.WriteErrorIfChanged("tongfang-ec-custom-flag", "[tongfang-ec] 自定义标志写后 0x" + (customReadBack ? customRaw.ToString("X2") : "读取失败"));
+                    Logger.WriteLineIfChanged("tongfang-ec-custom-flag", "[tongfang-ec] 自定义标志写后 0x" + (customReadBack ? customRaw.ToString("X2") : "读取失败"));
                 }
             }
             else
@@ -849,7 +849,7 @@ internal static class TongfangEcControl
                     ScheduleCustomFlagRecheck();
                 }
             }
-            Logger.WriteError("[tongfang-ec] EC 模式切换 " + technical + " ⇒ " + (confirmed ? "OK" : "FAIL"));
+            Logger.WriteLine("[tongfang-ec] EC 模式切换 " + technical + " ⇒ " + (confirmed ? "OK" : "FAIL"));
             return confirmed;
         }
         catch (Exception ex)

@@ -254,6 +254,24 @@ public static class NvapiVfCurve
 
     public static bool ApplySavedAtStartup(out string detail)
     {
+        if (!TryReadStartupSlot(out GpuVfCurveSlot slot, out detail)) return false;
+        try
+        {
+            bool ok = ApplyPoints(slot.Points, slot.FullRange, out _, out detail);
+            Logger.WriteLine("[gpu-vf] startup auto-apply success=" + ok + " · " + detail);
+            return ok;
+        }
+        catch (Exception ex)
+        {
+            detail = "曲线启动恢复失败：" + ex.Message;
+            Logger.WriteError("[gpu-vf] " + detail);
+            return false;
+        }
+    }
+
+    internal static bool TryReadStartupSlot(out GpuVfCurveSlot slot, out string detail)
+    {
+        slot = null;
         detail = "";
         if (!AppConfig.Is("gpu_vf_curve_auto_apply")) return false;
         string? json = AppConfig.GetString(StartupPointsKey);
@@ -271,9 +289,8 @@ public static class NvapiVfCurve
                 return false;
             }
             bool fullRange = AppConfig.Is(StartupFullRangeKey);
-            bool ok = ApplyPoints(points, fullRange, out _, out detail);
-            Logger.WriteLine("[gpu-vf] startup auto-apply success=" + ok + " · " + detail);
-            return ok;
+            slot = new GpuVfCurveSlot("启动快照", points, fullRange, false, 0, GpuTuningConfig.MemoryOffsetMhz);
+            return true;
         }
         catch (Exception ex)
         {

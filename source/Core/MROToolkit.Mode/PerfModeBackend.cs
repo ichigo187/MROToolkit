@@ -121,7 +121,7 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 			+ " ⇒ 显示入口=" + fanCurveSupported;
 		if (Logger.TryMarkChanged("fancurve-gate", fanGateText))
 		{
-			Logger.WriteError(fanGateText);
+			Logger.WriteInfo(fanGateText);
 		}
 		return new PerfModeCapabilities
 		{
@@ -235,6 +235,8 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 
 	public Task<bool> WriteDetailFieldAsync(string wireKey, string value, CancellationToken ct)
 	{
+		if (wireKey == "GpuConfigurableTGPTarget" && EcGpuPower.SkipsCtgp(_hw))
+			return Task.FromResult(true);
 		if (_hw.IsTongfang1020EcLocal && wireKey is "PL1" or "PL2" or "PL4")
 		{
 			return Task.FromResult(ApplyTongfang1020PowerLimit(wireKey, value));
@@ -343,14 +345,9 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 			//（无界 EC 表 / NUC·UMI 与同方 EC 整表 / 同方 GCU），这里不再判断机型。
 			string? storedModeId = FanCurveTargetModeId;
 			PerfModeSettings? stored = string.IsNullOrWhiteSpace(storedModeId) ? null : PerfModeStore.LoadSettings(storedModeId);
-			FanCurveRequest request = new FanCurveRequest(
-				cpu ? duty : null,
-				cpu ? null : duty,
-				cpu ? stored?.CpuCurveTemps : null,
-				cpu ? null : stored?.GpuCurveTemps,
-				Independent: false,
-				RampEnabled: stored?.FanSwitchSpeedOn == true,
-				RampMs: stored?.FanSwitchSpeedMs ?? 300);
+			bool wholeTable = Hardware.FanCurve.FanCurveBackendFactory.Resolve(_hw) is
+				Hardware.FanCurve.FanCurveBackendKind.Ec or Hardware.FanCurve.FanCurveBackendKind.NucUmi;
+			FanCurveRequest request = BuildFanCurveRequest(cpu, duty, stored, wholeTable);
 			FanCurveOutcome outcome = await MROToolkit.Hardware.FanCurveChannel.ApplyAsync(_hw, request, ct)
 				.ConfigureAwait(continueOnCapturedContext: false);
 			Logger.WriteLine("[fan] 曲线下发（" + (cpu ? "CPU" : "GPU") + " · " + outcome.Writer + "）⇒ "
@@ -362,6 +359,23 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 			Logger.WriteLine("PerfModeBackend.WriteFanCurve(" + (cpu ? "CPU" : "GPU") + ") failed: " + ex.Message);
 			return false;
 		}
+	}
+
+	internal static FanCurveRequest BuildFanCurveRequest(bool cpu, int[] duty, PerfModeSettings? stored, bool wholeTable)
+	{
+		int[]? cpuDuty = cpu ? duty : null;
+		int[]? gpuDuty = cpu ? null : duty;
+		if (wholeTable)
+		{
+			cpuDuty ??= stored?.CpuFanDuty;
+			gpuDuty ??= stored?.GpuFanDuty;
+		}
+		return new FanCurveRequest(cpuDuty, gpuDuty,
+			cpu || wholeTable ? stored?.CpuCurveTemps : null,
+			!cpu || wholeTable ? stored?.GpuCurveTemps : null,
+			Independent: false,
+			RampEnabled: stored?.FanSwitchSpeedOn == true,
+			RampMs: stored?.FanSwitchSpeedMs ?? 300);
 	}
 
 	private bool ApplyTongfang1020FivePoint(bool cpu, int[] duty)

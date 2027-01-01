@@ -1,9 +1,11 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Threading;
 
 using MROToolkit;
@@ -62,6 +64,7 @@ public partial class CustomModeWindow : Window
             _boundSharedProfileId = initialModeId;
         }
         InitializeComponent();
+        SourceInitialized += (_, _) => HideMinMaxButtons();
         MROToolkit.Desktop.Services.EcTakeoverInteraction.Attach(this);
         WireNumericBoxes();
         // 后端判定这台机没有可写风扇曲线时不显示入口。
@@ -257,7 +260,7 @@ public partial class CustomModeWindow : Window
         SetRange(Pl1Slider, MROToolkit.Desktop.Services.WpfBackend.Pl1Minimum, MROToolkit.Desktop.Services.WpfBackend.Pl1Maximum);
         SetRange(Pl2Slider, MROToolkit.Desktop.Services.WpfBackend.Pl2Minimum, MROToolkit.Desktop.Services.WpfBackend.Pl2Maximum);
         SetRange(Pl4Slider, MROToolkit.Desktop.Services.WpfBackend.Pl4Minimum, MROToolkit.Desktop.Services.WpfBackend.Pl4Maximum);
-            Logger.WriteErrorIfChanged("pl4-range", "[pl4] 自定义窗口范围核对 → " + hw.Pl4Diagnostic() + " · 滑块=" + Pl4Slider.Minimum + "…" + Pl4Slider.Maximum);
+            Logger.WriteLineIfChanged("pl4-range", "[pl4] 自定义窗口范围核对 → " + hw.Pl4Diagnostic() + " · 滑块=" + Pl4Slider.Minimum + "…" + Pl4Slider.Maximum);
         SetRange(TccSlider, MROToolkit.Desktop.Services.WpfBackend.TccMinimum, MROToolkit.Desktop.Services.WpfBackend.TccMaximum);
         SetRange(GpuTgpSlider, MROToolkit.Desktop.Services.WpfBackend.GpuTgpMinimum, MROToolkit.Desktop.Services.WpfBackend.GpuTgpMaximum);
         SetRange(DbSlider, MROToolkit.Desktop.Services.WpfBackend.GpuDbMinimum, MROToolkit.Desktop.Services.WpfBackend.GpuDbMaximum);
@@ -1283,7 +1286,7 @@ public partial class CustomModeWindow : Window
             }
         }
         SetSliderRange(Pl4Slider, MROToolkit.Desktop.Services.WpfBackend.Pl4Minimum, MROToolkit.Desktop.Services.WpfBackend.Pl4Maximum);
-            Logger.WriteErrorIfChanged("pl4-range", "[pl4] 自定义窗口范围核对 → " + hw.Pl4Diagnostic() + " · 滑块=" + Pl4Slider.Minimum + "…" + Pl4Slider.Maximum);
+            Logger.WriteLineIfChanged("pl4-range", "[pl4] 自定义窗口范围核对 → " + hw.Pl4Diagnostic() + " · 滑块=" + Pl4Slider.Minimum + "…" + Pl4Slider.Maximum);
         // GCU Intel 的 PL4/fPPT 可能只回当前值、不回范围；给可调范围，避免 fPPT 被整行隐藏。
         if (IsGcuTongfangMachine() && (MROToolkit.Desktop.Services.WpfBackend.Pl4Minimum < 0 || MROToolkit.Desktop.Services.WpfBackend.Pl4Maximum <= MROToolkit.Desktop.Services.WpfBackend.Pl4Minimum))
         {
@@ -1349,7 +1352,7 @@ public partial class CustomModeWindow : Window
             SetSliderRange(Pl1Slider, MROToolkit.Desktop.Services.WpfBackend.Pl1Minimum, MROToolkit.Desktop.Services.WpfBackend.Pl1Maximum);
             SetSliderRange(Pl2Slider, MROToolkit.Desktop.Services.WpfBackend.Pl2Minimum, MROToolkit.Desktop.Services.WpfBackend.Pl2Maximum);
             SetSliderRange(Pl4Slider, MROToolkit.Desktop.Services.WpfBackend.Pl4Minimum, MROToolkit.Desktop.Services.WpfBackend.Pl4Maximum);
-            Logger.WriteErrorIfChanged("pl4-range", "[pl4] 自定义窗口范围核对 → " + hw.Pl4Diagnostic() + " · 滑块=" + Pl4Slider.Minimum + "…" + Pl4Slider.Maximum);
+            Logger.WriteLineIfChanged("pl4-range", "[pl4] 自定义窗口范围核对 → " + hw.Pl4Diagnostic() + " · 滑块=" + Pl4Slider.Minimum + "…" + Pl4Slider.Maximum);
             SetSliderRange(TccSlider, MROToolkit.Desktop.Services.WpfBackend.TccMinimum, MROToolkit.Desktop.Services.WpfBackend.TccMaximum);
             SetSliderRange(GpuTgpSlider, MROToolkit.Desktop.Services.WpfBackend.GpuTgpMinimum, MROToolkit.Desktop.Services.WpfBackend.GpuTgpMaximum);
             SetSliderRange(DbSlider, MROToolkit.Desktop.Services.WpfBackend.GpuDbMinimum, MROToolkit.Desktop.Services.WpfBackend.GpuDbMaximum);
@@ -2607,6 +2610,26 @@ public partial class CustomModeWindow : Window
             StatusText.Text = WpfStrings.CustomModeWindow_xaml_Text_24 + ex.Message;
         }
     }
+
+    private void HideMinMaxButtons()
+    {
+        nint handle = new WindowInteropHelper(this).Handle;
+        if (handle == 0) return;
+        const int styleIndex = -16;
+        const long minMaxButtons = 0x00020000 | 0x00010000;
+        long style = GetWindowLongPtr(handle, styleIndex).ToInt64();
+        SetWindowLongPtr(handle, styleIndex, (nint)(style & ~minMaxButtons));
+        SetWindowPos(handle, 0, 0, 0, 0, 0, 0x0027);
+    }
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static extern nint GetWindowLongPtr(nint handle, int index);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static extern nint SetWindowLongPtr(nint handle, int index, nint value);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(nint handle, nint insertAfter, int x, int y, int width, int height, uint flags);
 
     private Window? ResolveDialogOwner()
     {

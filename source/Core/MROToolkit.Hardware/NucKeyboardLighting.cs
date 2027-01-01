@@ -193,7 +193,7 @@ internal static class NucKeyboardLighting
             AcpiDriverEc.TryReadByte(AddressBacklightWhite, out byte blRead);
             AcpiDriverEc.TryReadByte(AddressTriggerByte, out byte trRead);
             AcpiDriverEc.TryReadByte(AddressRgbControl, out byte ctrlRead);
-            Logger.WriteError("[tongfang-ec-kbd] EC单区 apply effect=" + effect + " on=" + on
+            Logger.WriteInfo("[tongfang-ec-kbd] EC单区 apply effect=" + effect + " on=" + on
                 + " level=" + level + " speed=" + speed
                 + " · 0x78C=0x" + blRead.ToString("X2")
                 + " 0x767=0x" + trRead.ToString("X2")

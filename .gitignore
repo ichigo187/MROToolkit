@@ -40,6 +40,7 @@ tools/**/*.ttf
 #    说明写在同目录 README.md（那个要入库），镜像本身忽略。
 # ⭐ GCU 五个变体 ≈ 67 MB；厂商服务端二进制 ≈ 14 MB/个
 installer-src/files/GCU/payload/
+installer-src/files/GCU/AiStoneService/
 lm_pkg_files/
 *_unpacked.7z
 GCUService_unpacked.7z
@@ -198,3 +199,6 @@ docs/refs/InpOut32-1501/*
 
 # local publish staging
 ci-publish/
+
+# PresentMon is downloaded from its pinned release by the build workflow.
+source/Dependencies/PresentMon/PresentMon.exe

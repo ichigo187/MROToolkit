@@ -4,6 +4,8 @@ using System.IO.Compression;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace MROToolkit.Hardware;
 
@@ -16,6 +18,7 @@ internal sealed class XingyaoInpOut
 	private const string LicenseName = "license.txt";
 
 	private static readonly object Gate = new object();
+	private static readonly SemaphoreSlim CacheGate = new(1, 1);
 	private static readonly HttpClient Client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
 	{
 		Timeout = TimeSpan.FromSeconds(25),
@@ -52,6 +55,8 @@ internal sealed class XingyaoInpOut
 
 	internal static XingyaoInpOut GetOrLoad(bool downloadIfMissing)
 	{
+		if (downloadIfMissing)
+			PrepareAsync(CancellationToken.None).GetAwaiter().GetResult();
 		lock (Gate)
 		{
 			if (_instance != null)
@@ -59,12 +64,11 @@ internal sealed class XingyaoInpOut
 			if (RuntimeInformation.ProcessArchitecture != System.Runtime.InteropServices.Architecture.X64)
 				throw new PlatformNotSupportedException("InpOutx64 需要 x64 进程");
 
-			string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-			if (string.IsNullOrEmpty(programFiles))
-				throw new InvalidOperationException("找不到 Windows Program Files 目录");
-			string directory = Path.Combine(programFiles, "L-Mechrevo", "Components", "InpOut-1.5.0.1");
+			string directory = Path.Combine(AppContext.BaseDirectory, "Components", "InpOut-1.5.0.1");
 			string path = Path.Combine(directory, LibraryName);
-			using FileStream library = OpenVerifiedLibrary(path, directory, downloadIfMissing);
+			ImportLegacyCache(path, directory);
+			using FileStream library = OpenCachedLibrary(path)
+				?? throw new FileNotFoundException("InpOutx64 组件尚未下载或校验失败");
 			nint handle = NativeLibrary.Load(path, typeof(XingyaoInpOut).Assembly, DllImportSearchPath.System32);
 			try
 			{
@@ -79,21 +83,51 @@ internal sealed class XingyaoInpOut
 		}
 	}
 
-	private static FileStream OpenVerifiedLibrary(string path, string directory, bool downloadIfMissing)
+	private static void ImportLegacyCache(string path, string directory)
 	{
-		FileStream? library = OpenCachedLibrary(path);
-		if (library != null)
-			return library;
-		if (!downloadIfMissing)
-			throw new FileNotFoundException("InpOutx64 组件尚未下载或校验失败");
-
-		byte[] package = Client.GetByteArrayAsync(PackageUrl).GetAwaiter().GetResult();
-		CachePackage(package, path, directory);
-		return OpenCachedLibrary(path)
-			?? throw new InvalidDataException("InpOutx64 缓存校验失败");
+		using (FileStream? current = OpenCachedLibrary(path))
+			if (current != null) return;
+		string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+		if (string.IsNullOrEmpty(programFiles)) return;
+		string legacyDirectory = Path.Combine(programFiles, "L-Mechrevo", "Components", "InpOut-1.5.0.1");
+		using FileStream? cached = OpenCachedLibrary(Path.Combine(legacyDirectory, LibraryName));
+		if (cached == null) return;
+		Directory.CreateDirectory(directory);
+		string stagedPath = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
+		try
+		{
+			using (var destination = new FileStream(stagedPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+				cached.CopyTo(destination);
+			string license = Path.Combine(legacyDirectory, LicenseName);
+			if (File.Exists(license)) File.Copy(license, Path.Combine(directory, LicenseName), overwrite: true);
+			try { File.Move(stagedPath, path, overwrite: true); }
+			catch (IOException)
+			{
+				using FileStream winner = OpenCachedLibrary(path)
+					?? throw new InvalidDataException("InpOutx64 缓存迁移失败");
+			}
+		}
+		finally { File.Delete(stagedPath); }
 	}
 
-	private static void CachePackage(byte[] package, string path, string directory)
+	internal static async Task PrepareAsync(CancellationToken cancellationToken)
+	{
+		await CacheGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+		try
+		{
+			string directory = Path.Combine(AppContext.BaseDirectory, "Components", "InpOut-1.5.0.1");
+			string path = Path.Combine(directory, LibraryName);
+			ImportLegacyCache(path, directory);
+			using (FileStream? library = OpenCachedLibrary(path))
+				if (library != null) return;
+			byte[] package = await Client.GetByteArrayAsync(PackageUrl, cancellationToken).ConfigureAwait(false);
+			cancellationToken.ThrowIfCancellationRequested();
+			CachePackage(package, path, directory);
+		}
+		finally { CacheGate.Release(); }
+	}
+
+	internal static void CachePackage(byte[] package, string path, string directory)
 	{
 		if (Convert.ToHexString(SHA256.HashData(package)) != PackageSha256)
 			throw new InvalidDataException("InpOutx64 下载包 SHA-256 校验失败");
@@ -113,7 +147,12 @@ internal sealed class XingyaoInpOut
 			{
 			}
 			licenseEntry.ExtractToFile(Path.Combine(directory, LicenseName), overwrite: true);
-			File.Move(stagedPath, path, overwrite: true);
+			try { File.Move(stagedPath, path, overwrite: true); }
+			catch (IOException)
+			{
+				using FileStream winner = OpenCachedLibrary(path)
+					?? throw new InvalidDataException("InpOutx64 缓存写入失败");
+			}
 		}
 		finally
 		{

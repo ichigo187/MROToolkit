@@ -65,7 +65,16 @@ public partial class OverlayWindow : Window
     internal const int ItemGpuMemory = 8192;
     internal const int ItemBattery = 16384;
 
-    internal const int ItemsAll = 32767;
+    internal const int ItemFps = 1 << 17;
+    internal const int ItemLowFps = 1 << 18;
+    internal const int ItemFrameTime = 1 << 19;
+    internal const int ItemClock = 1 << 20;
+    internal const int ItemDownload = 1 << 21;
+    internal const int ItemUpload = 1 << 22;
+    internal const int ItemDisplayFps = 1 << 23;
+    internal const int ItemsNetwork = ItemDownload | ItemUpload;
+    internal const int ItemsFrames = ItemFps | ItemDisplayFps | ItemLowFps | ItemFrameTime;
+    internal const int ItemsAll = 32767 | ItemsFrames | ItemClock | ItemsNetwork;
 
     /// <summary>新版标记位：写配置时或上它，读到带标记的值就说明已是新版掩码。</summary>
     internal const int ItemsMarker = 0x10000;
@@ -119,7 +128,7 @@ public partial class OverlayWindow : Window
     /// <summary>档位只按非电池项比较，电池开关不参与档位判定。</summary>
     internal static int NearestPreset(int mask)
     {
-        int body = mask & ~ItemBattery;
+        int body = mask & ItemsFull;
         return body == ItemsFull ? 2 : body == ItemsStandard ? 1 : 0;
     }
 
@@ -142,12 +151,12 @@ public partial class OverlayWindow : Window
             _items = ItemsStandard;
         }
         ApplyDisplayMode();
-        SetSingleLine(ReadSavedSingleLine());
         LocationChanged += (_, _) => UpdateSingleLineWidth();
         DpiChanged += (_, _) => UpdateSingleLineWidth();
         SourceInitialized += (_, _) =>
         {
             ApplyLockState();
+            UpdateMiddleMouseHook();
             try
             {
                 if (PresentationSource.FromVisual(this) is HwndSource src)
@@ -176,15 +185,22 @@ public partial class OverlayWindow : Window
         };
         IsVisibleChanged += (_, _) =>
         {
+            UpdateMiddleMouseHook();
             if (IsVisible)
             {
                 ApplyLockState();
                 Refresh();
                 _timer.Start();
+                OsdService.Show("\uE7F4", WpfStrings.L("悬浮窗已打开", "Overlay opened"),
+                    _locked ? WpfStrings.L("位置已锁定，再按鼠标中键可解锁", "Position locked. Middle-click the overlay to unlock.")
+                        : WpfStrings.L("点击鼠标中键可锁定悬浮窗位置", "Click the middle mouse button to lock the overlay position."),
+                    TimeSpan.FromSeconds(3));
             }
             else
             {
                 _timer.Stop();
+                SetFrameCapture(false);
+                _network.Reset();
                 _pressed = false;
                 _dragging = false;
                 try
@@ -196,7 +212,8 @@ public partial class OverlayWindow : Window
                 }
             }
         };
-        Closed += (_, _) => _timer.Stop();
+        AppTheme.ThemeChanged += ApplyMetricAppearance;
+        Closed += (_, _) => { ReleaseMiddleMouseHook(); _timer.Stop(); SetFrameCapture(false); _network.Reset(); AppTheme.ThemeChanged -= ApplyMetricAppearance; };
     }
 
     private void Refresh()
@@ -206,46 +223,10 @@ public partial class OverlayWindow : Window
             OverlaySnapshot s = _provider();
             _acOnline = s.AcOnline;
             _batteryPercent = s.BatteryPercent;
-            bool showStoppedFans = WpfBackend.ReportsStoppedFans;
             // 无界 APU 没有独显（NoDgpu），但仍有 AMD 核显温度/频率/功耗，GPU 行必须显示。
             _gpuTelemetry = MROToolkit.Desktop.Services.WpfBackend.GpuTelemetryCapability;
             ApplyRowVisibility();
-            GpuTempText.Text = FormatTemp(s.GpuTemp);
-            GpuFreqText.Text = FormatFreq(s.GpuCoreFreq);
-            GpuRpmValue.Text = FormatRpm(s.GpuFanRpm, showStoppedFans);
-            GpuDutyText.Text = FormatDuty(s.GpuFanDuty);
-            GpuPowerText.Text = FormatPower(s.GpuPower);
-            GpuUsageText.Text = FormatPercent(s.GpuUsage);
-            GpuUsageBar.Value = Math.Clamp(s.GpuUsage, 0, 100);
-            GpuMemoryText.Text = s.GpuVramUsedMb > 0 ? (s.GpuVramUsedMb / 1024.0).ToString("0.0") + "GB" : "—";
-            GpuMemoryBar.Value = Math.Clamp(s.GpuVramUsage, 0, 100);
-
-            CpuTempText.Text = FormatTemp(s.CpuTemp);
-            CpuFreqText.Text = FormatFreq(s.CpuFrequency);
-            CpuRpmValue.Text = FormatRpm(s.CpuFanRpm, showStoppedFans);
-            CpuDutyText.Text = FormatDuty(s.CpuFanDuty);
-            CpuPowerText.Text = FormatPower(s.CpuPower);
-            CpuUsageText.Text = FormatPercent(s.CpuUsage);
-            CpuUsageBar.Value = Math.Clamp(s.CpuUsage, 0, 100);
-            CpuMemoryText.Text = s.RamUsage >= 0
-                ? (s.RamUsedGb > 0 ? s.RamUsedGb.ToString("0.0") + "GB" : s.RamUsage + "%")
-                : "—";
-            CpuMemoryBar.Value = Math.Clamp(s.RamUsage, 0, 100);
-
-            string source = FormatPowerSource(s.AcOnline, s.Power);
-            string state = s.Charging ? WpfStrings.OverlayCharging : (s.AcOnline ? (s.BatteryPercent >= 95 ? WpfStrings.OverlayBatteryFull : WpfStrings.OverlayNotCharging) : WpfStrings.OverlayDischarging);
-            BatteryText.Text = s.BatteryPercent >= 0 ? WpfStrings.OverlayBatteryLabel + s.BatteryPercent + "%" : WpfStrings.OverlayBatteryDash;
-            string detail = s.BatteryPercent >= 0 ? source + " · " + state : "";
-            if (s.BatteryPercent >= 0
-                && MROToolkit.Desktop.Services.WpfBackend.MachineIsBaolongda != true
-                && s.Charging
-                && s.BatteryRateWatts is decimal chargeWatts
-                && chargeWatts > 0)
-            {
-                detail += " · 充电 " + chargeWatts.ToString("0.#") + "W";
-            }
-            BatteryDetailText.Text = detail;
-            UpdateBatteryVisibility();
+            RefreshMetrics(s);
         }
         catch
         {
@@ -265,51 +246,13 @@ public partial class OverlayWindow : Window
 
     private static string FormatPercent(int value) => value >= 0 ? value + "%" : "—";
 
-    private void UpdateBatteryVisibility()
-    {
-        // 先看用户有没有关掉电池行；开着时再有电量就显示（插电时同样显示"电量 + 电源供电 · 状态"），
-        // 只有读不到电量且插电时才收起，避免整行只剩一个「—」。
-        bool enabled = (_items & ItemBattery) != 0;
-        bool showBattery = enabled && (_batteryPercent >= 0 || !_acOnline);
-        BatteryPanel.Visibility = showBattery ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private bool HasItem(int bit) => (_items & bit) != 0;
-
-    /// <summary>行是否显示：该行有任意一项被选中，且（GPU 行还要求）当前设备有 GPU 遥测。</summary>
-    private void ApplyRowVisibility()
-    {
-        GpuRow.Visibility = Vis((_items & ItemsGpuRow) != 0 && _gpuTelemetry);
-        CpuRow.Visibility = Vis((_items & ItemsCpuRow) != 0);
-        bool singleLine = OverlayContent.Orientation == System.Windows.Controls.Orientation.Horizontal;
-        CpuRow.Margin = singleLine
-            ? new Thickness(GpuRow.Visibility == Visibility.Visible ? 16 : 0, 0, 0, 0)
-            : new Thickness(0, 3, 0, 0);
-        BatteryPanel.Margin = singleLine
-            ? new Thickness(GpuRow.Visibility == Visibility.Visible || CpuRow.Visibility == Visibility.Visible ? 16 : 0, 0, 0, 0)
-            : new Thickness(0, 4, 0, 0);
-    }
-
-    internal static bool ReadSavedSingleLine() => MROToolkit.AppConfig.Is("overlay_single_line");
-
-    internal void SetSingleLine(bool singleLine)
-    {
-        OverlayContent.Orientation = singleLine
-            ? System.Windows.Controls.Orientation.Horizontal : System.Windows.Controls.Orientation.Vertical;
-        System.Windows.Controls.Grid.SetIsSharedSizeScope(OverlayContent, !singleLine);
-        ApplyRowVisibility();
-        UpdateSingleLineWidth();
-        if (IsVisible)
-        {
-            WindowWorkAreaPolicy.ClampOverlayAfterLayout(this);
-        }
-    }
+    private void ApplyRowVisibility() => RebuildMetricsIfNeeded();
 
     private void UpdateSingleLineWidth()
     {
         nint handle = new WindowInteropHelper(this).Handle;
         double maxWidth = double.PositiveInfinity;
-        if (handle != 0 && OverlayContent.Orientation == System.Windows.Controls.Orientation.Horizontal)
+        if (handle != 0)
         {
             var workArea = System.Windows.Forms.Screen.FromHandle(handle).WorkingArea;
             double dpiScale = VisualTreeHelper.GetDpi(this).DpiScaleX;
@@ -320,8 +263,6 @@ public partial class OverlayWindow : Window
         }
         OverlayContentSizer.MaxWidth = maxWidth;
     }
-
-    private static Visibility Vis(bool on) => on ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>
     /// 读显示项目掩码。只用一个配置键：新版把版本标记写在掩码高位（<see cref="ItemsMarker"/>），
@@ -440,7 +381,8 @@ public partial class OverlayWindow : Window
         Opacity = 1.0;
         try
         {
-            Color color = Color.FromRgb(0x0B, 0x0D, 0x10);
+            Color color = OverlayIsDark ? Color.FromRgb(0x0B, 0x0D, 0x10) : Color.FromRgb(0xF6, 0xF7, 0xF9);
+            OverlayCard.BorderBrush = new SolidColorBrush(OverlayIsDark ? Color.FromArgb(70, 255, 255, 255) : Color.FromArgb(50, 0, 0, 0));
             color.A = (byte)Math.Round(Math.Clamp(opacity, 0, 100) * 255.0 / 100.0);
             OverlayCard.Background = new SolidColorBrush(color);
         }
@@ -530,28 +472,7 @@ public partial class OverlayWindow : Window
 
     private void ApplyDisplayMode()
     {
-        // 逐项独立控制：GPU 行 / CPU 行各 7 项（温度·频率·转速·占空比·功耗·占用·内存），另加电池行。
-        GpuTempText.Visibility = Vis(HasItem(ItemGpuTemp));
-        GpuFreqText.Visibility = Vis(HasItem(ItemGpuFreq));
-        GpuRpmText.Visibility = Vis(HasItem(ItemGpuRpm));
-        GpuDutyText.Visibility = Vis(HasItem(ItemGpuDuty));
-        GpuPowerText.Visibility = Vis(HasItem(ItemGpuPower));
-        GpuUsageText.Visibility = Vis(HasItem(ItemGpuUsage));
-        GpuUsageBar.Visibility = Vis(HasItem(ItemGpuUsage));
-        GpuMemoryText.Visibility = Vis(HasItem(ItemGpuMemory));
-        GpuMemoryBar.Visibility = Vis(HasItem(ItemGpuMemory));
-
-        CpuTempText.Visibility = Vis(HasItem(ItemCpuTemp));
-        CpuFreqText.Visibility = Vis(HasItem(ItemCpuFreq));
-        CpuRpmText.Visibility = Vis(HasItem(ItemCpuRpm));
-        CpuDutyText.Visibility = Vis(HasItem(ItemCpuDuty));
-        CpuPowerText.Visibility = Vis(HasItem(ItemCpuPower));
-        CpuUsageText.Visibility = Vis(HasItem(ItemCpuUsage));
-        CpuUsageBar.Visibility = Vis(HasItem(ItemCpuUsage));
-        CpuMemoryText.Visibility = Vis(HasItem(ItemCpuMemory));
-        CpuMemoryBar.Visibility = Vis(HasItem(ItemCpuMemory));
-        ApplyRowVisibility();
-        UpdateBatteryVisibility();
+        ApplyMetricAppearance();
     }
 
     /// <summary>单击悬浮窗：在「简约 → 标准 → 详细」之间循环，并把结果广播给设置界面。</summary>
@@ -559,7 +480,7 @@ public partial class OverlayWindow : Window
     {
         _displayMode = (_displayMode + 1) % 3;
         // 换档只改「行内项目」，电池开关保持用户自己的选择。
-        _items = PresetFor(_displayMode) | (_items & ItemBattery);
+        _items = PresetFor(_displayMode) | (_items & (ItemBattery | ItemsFrames | ItemClock | ItemsNetwork));
         SaveItems();
         ApplyDisplayMode();
         ItemMaskChanged?.Invoke(_items);
@@ -567,7 +488,7 @@ public partial class OverlayWindow : Window
 
     private void Window_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (_locked || LockButton.IsMouseOver || e.ButtonState != MouseButtonState.Pressed)
+        if (_locked || e.ButtonState != MouseButtonState.Pressed)
         {
             return;
         }
@@ -617,7 +538,7 @@ public partial class OverlayWindow : Window
 
     private void Window_MouseRightButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (_locked || LockButton.IsMouseOver)
+        if (_locked)
         {
             return;
         }
@@ -671,11 +592,12 @@ public partial class OverlayWindow : Window
         {
         }
         ApplyLockState();
-        if (locked && !wasLocked)
+        if (locked != wasLocked)
         {
             try
             {
-                OsdService.Show("\uE72E", "悬浮窗已锁定", "可在托盘菜单或设置中解锁", TimeSpan.FromSeconds(3));
+                OsdService.Show("\uE72E", locked ? "悬浮窗已锁定" : "悬浮窗已解锁",
+                    locked ? "在悬浮窗上再按鼠标中键可解锁" : "可拖动调整位置，鼠标中键可锁定", TimeSpan.FromSeconds(3));
             }
             catch
             {
@@ -704,7 +626,6 @@ public partial class OverlayWindow : Window
         try
         {
             OverlayRoot.IsHitTestVisible = !_locked;
-            LockButton.Visibility = _locked ? Visibility.Collapsed : (IsMouseOver ? Visibility.Visible : Visibility.Collapsed);
             nint handle = new WindowInteropHelper(this).Handle;
             if (handle == IntPtr.Zero)
             {
@@ -727,24 +648,4 @@ public partial class OverlayWindow : Window
         }
     }
 
-    private void OverlayRoot_MouseEnter(object sender, MouseEventArgs e)
-    {
-        if (!_locked)
-        {
-            LockButton.Visibility = Visibility.Visible;
-        }
-    }
-
-    private void OverlayRoot_MouseLeave(object sender, MouseEventArgs e)
-    {
-        if (!_locked && !LockButton.IsMouseOver)
-        {
-            LockButton.Visibility = Visibility.Collapsed;
-        }
-    }
-
-    private void LockButton_Click(object sender, RoutedEventArgs e)
-    {
-        SetLocked(true);
-    }
 }

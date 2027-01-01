@@ -1115,6 +1115,12 @@ public class MechrevoService
 	internal async Task<bool> SetCustomDetail(Dictionary<string, string> fields, CancellationToken cancellationToken)
 	{
 		cancellationToken.ThrowIfCancellationRequested();
+		if (EcGpuPower.SkipsCtgp(_hw) && fields.ContainsKey("GpuConfigurableTGPTarget"))
+		{
+			fields = new Dictionary<string, string>(fields);
+			fields.Remove("GpuConfigurableTGPTarget");
+			if (fields.Count == 0) return true;
+		}
 		// 校验层兜底 —— 下发前先把这一批里的 PL1/PL2/PL4 规范成 PL1 ≤ PL2 ≤ PL4
 		if (!NormalizePowerLimitOrder(fields))
 		{

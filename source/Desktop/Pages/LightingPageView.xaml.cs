@@ -9,6 +9,23 @@ namespace MROToolkit.Desktop.Pages;
 
 public partial class LightingPageView : UserControl
 {
+    private void LightingConfigButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (LightingConfigButton.Visibility == Visibility.Visible)
+            Console?.ToggleLightingConfig(LightingConfigButton);
+    }
+
+    private void UpdateLightingControlVisibility(bool tlr)
+    {
+        UsesTlrControl = tlr;
+        LightingConfigButton.Visibility = tlr ? Visibility.Visible : Visibility.Collapsed;
+        if (!tlr) Console?.CloseLightingConfig();
+        LightingIdleControls.Visibility = HideLegacyIdleControls || tlr || WpfBackend.UsesIp3Backlight || WpfBackend.KeyboardLightHardwareAutonomous
+            ? Visibility.Collapsed : Visibility.Visible;
+        LightingOffBatteryToggle.Visibility = HideLegacyIdleControls || tlr || WpfBackend.KeyboardLightHardwareAutonomous ? Visibility.Collapsed : Visibility.Visible;
+    }
+    internal bool HideLegacyIdleControls { get; set; }
+    internal bool UsesTlrControl { get; private set; }
     internal LightingConsoleView? Console { get; }
     internal event Action? LightingDevicesChanged;
     private ILightingBackend? _backend;
@@ -101,7 +118,7 @@ public partial class LightingPageView : UserControl
             KeyboardDeviceSelector.Items.Clear();
             AddKeyboard("mrt", BuiltInKeyboardName());
             foreach (var device in devices.Where(item => item.Topic == LightingTopics.Keyboard
-                && item.DriverId != "tongfang-hid-keyboard"))
+                && !TopLapLightingService.IsBuiltInKeyboard(item)))
                 AddKeyboard(device.Key, device.Name + (!device.Attached ? WpfStrings.L(" · 未连接", " · Disconnected")
                     : device.Faulted ? WpfStrings.L(" · 连接异常", " · Connection error") : ""));
             if (_keyboardKey == null || !KeyboardDeviceSelector.Items.Cast<ComboBoxItem>()
@@ -150,8 +167,11 @@ public partial class LightingPageView : UserControl
         KeyboardDeviceSelector.Visibility = keyboard ? Visibility.Visible : Visibility.Collapsed;
         bool builtInKeyboard = keyboard && _keyboardKey == "mrt";
         var device = keyboard ? _backend?.GetDevices().FirstOrDefault(item => builtInKeyboard
-                ? item.DriverId == "tongfang-hid-keyboard" : item.Key == _keyboardKey)
+                ? TopLapLightingService.IsBuiltInKeyboard(item) : item.Key == _keyboardKey)
             : _backend?.GetDevices().FirstOrDefault(item => item.Topic == topic && item.Attached);
+        bool useTlr = device is { Controlled: true }
+            && (!builtInKeyboard || TopLapLightingService.SupportsBuiltInKeyboard);
+        UpdateLightingControlVisibility(useTlr);
         RefreshFrameRate(keyboard && (!builtInKeyboard || TopLapLightingService.SupportsBuiltInKeyboard) ? device : null);
         DeviceControlButton.Visibility = !keyboard && device != null ? Visibility.Visible : Visibility.Collapsed;
         if (device != null) DeviceControlButton.Content = !device.Controlled

@@ -31,7 +31,7 @@ internal static class MachineProbeReadOnly
             bool gcu = ServiceExists("GCUBridge") || ServiceExists("GCUService") || ServiceExists("AiStoneService");
             bool nvidia = HasNvidiaDgpu();
             bool mulong = !emdoor && TurboSubModeWmi.IsSupported();
-            Logger.WriteError("[machine-probe] board=" + board
+            Logger.WriteInfo("[machine-probe] board=" + board
                 + " model=" + model
                 + " acpi=" + acpi
                 + " nvram=" + (nvram ? nvramVariable + ":0x" + nvramRaw.ToString("X2") : "absent")

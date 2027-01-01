@@ -757,10 +757,17 @@ public partial class MechrevoHw : IDisposable
 		get
 		{
 			// EC 模式没有 GCU 状态包：直接读 ACPI 热切状态位。
-			if (!IsGcuConnected && AcpiGpuHotSwitch.IsSupported
-				&& AcpiGpuHotSwitch.TryGetState(out bool acpiActive, out _))
+			if (!IsGcuConnected)
 			{
-				return acpiActive ? 0 : 1;
+				bool hasState = AcpiGpuHotSwitch.TryGetState(out bool acpiActive, out _);
+				if (acpiActive || AcpiGpuHotSwitch.IsDgpuSilenced())
+				{
+					return 0;
+				}
+				if (hasState)
+				{
+					return 1;
+				}
 			}
 			return _igpuOnlySaveMode;
 		}
@@ -1370,7 +1377,7 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 		}
 	}
 
-	public bool GpuTgpAdjustable => IsAdjustable(GpuTgpMinimum, GpuTgpMaximum);
+	public bool GpuTgpAdjustable => !EcGpuPower.SkipsCtgp(this) && IsAdjustable(GpuTgpMinimum, GpuTgpMaximum);
 
 	public bool GpuDynamicBoostAdjustable => IsAdjustable(GpuDbMinimum, GpuDbMaximum);
 
@@ -3354,7 +3361,7 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 				+ " · 旧判据=" + oldPredicate + " · EC clamp 可读=" + ecClampReady + " · 声明=" + declared + " ⇒ visible=" + visible;
 			if (Logger.TryMarkChanged("fan-boost-visible", message))
 			{
-				Logger.WriteError(message);
+				Logger.WriteInfo(message);
 			}
 			// 未知机型不盲目写：入口只在这台机器确实能写风扇接管位时出现。
 			if (visible && !FanWriter.TakeoverWriteAllowed(out string fanBlockReason))
@@ -3424,7 +3431,7 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 			"batterylogo" => BatteryLogoSeen, 
 			"gamewhitelist" => GameWhitelistSeen, 
 			// BIOS 高级菜单开关只面向同方标准模具，AMD 平台不提供入口；NUC/UMI 未验证。
-			"cpuadvperf" => !CpuVendor.IsAmd && IsTongfangFamily && !IsNucUmiFamily
+			"cpuadvperf" => !CpuVendor.IsAmd && IsTongfangFamily
 				&& (TongfangControlModeService.IsEcMode
 					? UefiBiosMenu.IsSupported(out _)
 					: IsGcuConnected && CpuAdvancedPerformanceSeen && SupportsOverclockMenu),

@@ -11,10 +11,10 @@
     <AssemblyName>MROToolkit</AssemblyName>
     <Product>MROToolkit</Product>
     <Description>MROToolkit</Description>
-    <Version>0.1.1-alpha16</Version>
-    <AssemblyVersion>0.1.1.0</AssemblyVersion>
-    <FileVersion>0.1.1.20</FileVersion>
-    <InformationalVersion>0.1.1alpha16</InformationalVersion>
+    <Version>0.2.0</Version>
+    <AssemblyVersion>0.2.0.0</AssemblyVersion>
+    <FileVersion>0.2.0.0</FileVersion>
+    <InformationalVersion>0.2.0</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <RootNamespace>MROToolkit.Desktop</RootNamespace>
     <StartupObject>MROToolkit.Desktop.App</StartupObject>
@@ -80,6 +80,12 @@
   <Target Name="MoveSatelliteAssembliesAfterPublish" AfterTargets="Publish" Condition="'$(OS)' == 'Windows_NT'">
     <Exec Command="powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)../Build/Move-SatelliteAssemblies.ps1&quot; -Root &quot;$([System.String]::Copy('$(PublishDir)').TrimEnd('\'))&quot;" />
   </Target>
+  <ItemGroup>
+    <Content Include="../Dependencies/PresentMon/PresentMon.exe" Link="PresentMon/PresentMon.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="PreparePresentMon" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true' and '$(OS)' == 'Windows_NT'">
+    <Exec Command="powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)../Build/Prepare-PresentMon.ps1&quot;" />
+  </Target>
   <Import Project="../Build/TopLapRgb.targets" />
   <Target Name="CollectGpuWorkerFiles" DependsOnTargets="ResolveProjectReferences">
     <MSBuild Projects="$(MSBuildProjectDirectory)/../GpuWorker/MROToolkit.GpuWorker.csproj" Targets="GetTargetPath" BuildInParallel="false">
@@ -88,6 +94,8 @@
     <ItemGroup>
       <GpuWorkerFiles Include="@(GpuWorkerAssembly)" />
       <GpuWorkerFiles Include="@(GpuWorkerAssembly->'%(RootDir)%(Directory)MROToolkit.GpuWorker.exe')" />
+      <GpuWorkerFiles Include="@(GpuWorkerAssembly->'%(RootDir)%(Directory)MROToolkit.GpuSensorControl.exe')" />
+      <GpuWorkerFiles Include="@(GpuWorkerAssembly->'%(RootDir)%(Directory)MROToolkit.GpuSmiQuery.exe')" />
       <GpuWorkerFiles Include="@(GpuWorkerAssembly->'%(RootDir)%(Directory)MROToolkit.GpuWorker.deps.json')" />
       <GpuWorkerFiles Include="@(GpuWorkerAssembly->'%(RootDir)%(Directory)MROToolkit.GpuWorker.runtimeconfig.json')" />
     </ItemGroup>

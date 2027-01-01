@@ -1,6 +1,7 @@
 using System;
 using System.Text.Json;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Win32;
 using MROToolkit.Mode;
 using static MROToolkit.Hardware.XingyaoPmc2.FanConnection;
@@ -31,6 +32,9 @@ internal static class XingyaoFanCurve
 	private static int _previousMain;
 	private static int _previousSecondary;
 	private static long _lastWriteAt;
+	private static CancellationTokenSource? _prepareCancellation;
+	private static Task<string?>? _preparation;
+	private static long _nextPrepareAt;
 
 	internal static Settings Load(string modeId)
 	{
@@ -124,6 +128,9 @@ internal static class XingyaoFanCurve
 			if (_timer != null)
 				return;
 			_requestSensors = requestSensors;
+			_prepareCancellation = new CancellationTokenSource();
+			_preparation = null;
+			_nextPrepareAt = 0;
 			_runtimeProfile = profile;
 			SystemEvents.PowerModeChanged += OnPowerModeChanged;
 			_timer = new Timer(Tick, null, profile.IntervalMs, profile.IntervalMs);
@@ -134,6 +141,10 @@ internal static class XingyaoFanCurve
 	{
 		lock (Gate)
 		{
+			_prepareCancellation?.Cancel();
+			_prepareCancellation?.Dispose();
+			_prepareCancellation = null;
+			_preparation = null;
 			if (_timer != null)
 			{
 				_timer.Dispose();
@@ -235,7 +246,8 @@ internal static class XingyaoFanCurve
 
 	private static void ApplyStep(XingyaoFanProfile profile, Settings settings, int temperature)
 	{
-		_connection ??= Open(downloadIfMissing: false);
+		if (_connection == null && !TryOpenConnection())
+			return;
 		if (!_connection.TryReadRpm(out int main, out int second, out string detail))
 		{
 			Fault(detail);
@@ -269,6 +281,40 @@ internal static class XingyaoFanCurve
 		_lastWriteAt = now;
 		if (takingOver)
 			Logger.WriteLine($"[xingyao-fan] 软件曲线已下发 · {_connection.Channel} · CPU {temperature}°C · 目标 {mainTarget}/{secondTarget} RPM");
+	}
+
+	private static bool TryOpenConnection()
+	{
+		if (Environment.TickCount64 < _nextPrepareAt) return false;
+		if (_preparation == null)
+		{
+			CancellationToken token = _prepareCancellation?.Token ?? new CancellationToken(canceled: true);
+			_preparation = Task.Run(async () =>
+			{
+				try
+				{
+					await XingyaoInpOut.PrepareAsync(token).ConfigureAwait(false);
+					return (string?)null;
+				}
+				catch (Exception ex) { return ex.Message; }
+			});
+			return false;
+		}
+		if (!_preparation.IsCompleted) return false;
+		string? error = _preparation.GetAwaiter().GetResult();
+		_preparation = null;
+		if (error == null)
+		{
+			try
+			{
+				_connection = Open(downloadIfMissing: false);
+				return true;
+			}
+			catch (Exception ex) { error = ex.Message; }
+		}
+		_nextPrepareAt = Environment.TickCount64 + 30000;
+		Logger.WriteErrorIfChanged("xingyao-fan-component", "[xingyao-fan] 控制组件暂不可用，稍后重试 · " + error);
+		return false;
 	}
 
 	internal static int ResolveTarget(byte[] temps, int[] percent, int temperature, int min, int max, int actual, int startRpm)

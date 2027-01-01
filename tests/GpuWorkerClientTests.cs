@@ -19,6 +19,8 @@ public sealed class GpuWorkerClientTests
         using var client = new GpuWorkerClient(role);
         GpuWorkerResponse initial = client.Execute(new("ping"));
         Assert.True(initial.Success, initial.Error);
+        using var process = Process.GetProcessById(initial.Value);
+        Assert.Equal(role == "gpu-smi" ? "MROToolkit.GpuSmiQuery" : "MROToolkit.GpuSensorControl", process.ProcessName);
         Assert.False(client.Execute(new(wrongOperation)).Success);
         GpuWorkerResponse next = client.Execute(new("ping"));
         Assert.True(next.Success, next.Error);

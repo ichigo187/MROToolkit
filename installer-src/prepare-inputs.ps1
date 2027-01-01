@@ -69,9 +69,11 @@ foreach ($line in $lines) {
         foreach ($item in $files) {
             Add-InputFile ('installer-src/' + [IO.Path]::GetRelativePath($PSScriptRoot, $item.FullName)) $item.FullName
         }
+    } elseif ($path -eq 'files/PresentMon/PresentMon.exe') {
+        Add-InputFile $target (Join-Path $publish 'PresentMon/PresentMon.exe')
     } elseif ($path.StartsWith('files/GCU/payload/')) {
         Add-InputFile $target (Join-Path $GcuDir (Split-Path $path -Leaf))
-    } elseif ($path -match '^files/(MROToolkit\.(exe|deps\.json|runtimeconfig\.json)|MROToolkit\.GpuWorker\.(exe|deps\.json|runtimeconfig\.json)|[^/]+\.dll|Language/[^/]+/MROToolkit.*\.dll|Install-PawnIO\.ps1|Fonts/[^/]+\.ttf|Assets/Resources/[^/]+\.png)$') {
+    } elseif ($path -match '^files/(MROToolkit\.(exe|deps\.json|runtimeconfig\.json)|MROToolkit\.GpuWorker\.(exe|deps\.json|runtimeconfig\.json)|MROToolkit\.Gpu(SensorControl|SmiQuery)\.exe|[^/]+\.dll|Language/[^/]+/MROToolkit.*\.dll|Install-PawnIO\.ps1|Fonts/[^/]+\.ttf|Assets/Resources/[^/]+\.png)$') {
         Add-InputFile $target (Join-Path $publish $path.Substring(6))
     } else {
         Add-InputFile $target "$PSScriptRoot/$path"

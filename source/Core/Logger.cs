@@ -189,7 +189,7 @@ public static class Logger
 		Pending = new AutoResetEvent(initialState: false);
 		ThrottleTicks = new ConcurrentDictionary<string, long>();
 		LastMessages = new ConcurrentDictionary<string, string>();
-		Ring = new CrashRingBuffer(CrashRingBufferBytes);
+		Ring = new CrashRingBuffer(MROToolkit.Gpu.GpuWorkerRuntime.IsWorker ? 128 * 1024 : CrashRingBufferBytes);
 		Errors = new CrashRingBuffer(16384);
 		Cleanup();
 		AppDomain.CurrentDomain.ProcessExit += (_, _) => Close();
@@ -245,6 +245,12 @@ public static class Logger
 			WriteLine(logMessage);
 		}
 	}
+
+    public static void WriteInfoIfChanged(string key, string logMessage)
+    {
+        if (TryMarkChanged(key, logMessage))
+            WriteInfo(logMessage);
+    }
 
     /// <summary>错误级日志的内容去重：同一行重复出现（值没变）时只记一次。</summary>
     public static void WriteErrorIfChanged(string key, string logMessage)

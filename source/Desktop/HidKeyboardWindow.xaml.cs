@@ -208,22 +208,6 @@ public partial class HidKeyboardWindow : Window
 
     internal string ConsoleSelectedEffect => SelectedMode + ":" + SelectedAspect;
 
-    internal void UseNativeConsole()
-    {
-        PrepareWideInline();
-        PrepareConsole();
-        UIElement body = (UIElement)Content;
-        Content = null;
-        var console = new LightingConsoleView();
-        console.MountBuiltInControls(new Border(), body);
-        console.SetBuiltInChannels([new NativeLightingChannel(LightingTopics.Keyboard, WpfStrings.LightingKeyboard,
-            ConsoleEffects, () => ConsoleSelectedEffect, SelectConsoleEffect, _rgb)], LightingTopics.Keyboard, _ => { });
-        Content = new Border { Padding = new Thickness(16), Child = console };
-        Width = 1100;
-        Height = 780;
-        MinWidth = 860;
-    }
-
     internal void PrepareConsole()
     {
         if (Content is not Grid root) return;

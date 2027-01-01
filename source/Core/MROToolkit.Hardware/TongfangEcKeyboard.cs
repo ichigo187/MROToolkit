@@ -67,7 +67,7 @@ internal static class TongfangEcKeyboard
         {
             _kind = Detect(out string detail);
             _active = true;
-            Logger.WriteError("[tongfang-ec-kbd] 键盘灯分流 ⇒ " + _kind + "（" + detail + "）");
+            Logger.WriteInfo("[tongfang-ec-kbd] 键盘灯分流 ⇒ " + _kind + "（" + detail + "）");
         }
         //  EC 模式下顺手把「GCU 又起来了」守护挂上：这个入口每次启动必跑，比 UI 启动分支可靠。
         try { TongfangControlModeService.EnsureGuardIfEcMode(); } catch { }
@@ -278,8 +278,8 @@ internal static class TongfangEcKeyboard
             }
             bool applied = NucKeyboardLighting.Apply(targetEffect, on, on ? light : 0, speed, color, CycleColors(settings));
             bool ok = applied && NucKeyboardLighting.TryReadState(out bool readOn, out _) && readOn == on;
-            Logger.WriteError("[tongfang-ec-kbd] EC 单区 effect=" + targetEffect + " on=" + on + " light=" + light
-                + " speed=" + speed + " ⇒ " + (ok ? "OK" : "回读不一致"));
+            Logger.WriteLine("[tongfang-ec-kbd] EC 单区 effect=" + targetEffect + " on=" + on + " light=" + light
+                + " speed=" + speed + " ⇒ " + (ok ? "OK" : "回读失败"));
             return ok;
         }
         if (IsEcWhite)

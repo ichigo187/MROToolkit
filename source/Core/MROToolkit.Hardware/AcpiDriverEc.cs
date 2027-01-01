@@ -202,9 +202,9 @@ internal static class AcpiDriverEc
             bool ok = DeviceIoControl(handle, IoctlEcWrite, input, 8, output, 4, out _, IntPtr.Zero);
             // 写寄存器追踪：同一「地址+值」只记一行，翻日志就能看出程序到底动了哪个字节。
             string mark = "ecw-" + address + "-" + value;
-            if (Logger.TryMarkChanged(mark, mark))
+            if (Logger.TryMarkChanged(mark, ok ? "成功" : "失败"))
             {
-                Logger.WriteError("[ec-write] 0x" + address.ToString("X3") + " ← 0x" + value.ToString("X2") + (ok ? "" : "（写入失败）"));
+                Logger.WriteLine("[ec-write] 0x" + address.ToString("X3") + " ← 0x" + value.ToString("X2") + (ok ? "" : "（写入失败）"));
             }
             return ok;
         }

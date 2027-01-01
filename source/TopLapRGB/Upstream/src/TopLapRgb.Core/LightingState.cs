@@ -32,6 +32,8 @@ public sealed class GlobalLightingState
     public WindowPlacementState? Window { get; set; }
     /// <summary>自定义键组（全局，按语义按键 id 存储，跨布局复用）。</summary>
     public List<KeyGroup> KeyGroups { get; set; } = new();
+    /// <summary>系统状态阈值/持续规则（全局）。</summary>
+    public List<SystemRule> SystemRules { get; set; } = new();
 }
 
 /// <summary>控制台窗口位置与尺寸（物理像素）；Maximized 为 true 时 X/Y/Width/Height 为还原后的正常矩形。</summary>
@@ -50,8 +52,12 @@ public static class LightingOptions
     public const string IdleActionOff = "off";
     public const string IdleActionEco = "eco";
     public const string ScreenBackendAuto = "Auto";
+    public const string ScreenBackendWgc = "WGC";
     public const string ScreenBackendDxgi = "DXGI";
     public const string ScreenBackendGdi = "GDI";
+    public const string ScreenModeFullscreen = "fullscreen";
+    public const string ScreenModeWindow = "window";
+    public const string ScreenModeRoi = "roi";
     public const string LogLevelDebug = "debug";
     public const string LogLevelInfo = "info";
     public const string LogLevelWarn = "warn";
@@ -63,9 +69,18 @@ public static class LightingOptions
     public static string NormalizeScreenBackendPref(string? value)
     {
         string v = value?.Trim() ?? "";
+        if (string.Equals(v, ScreenBackendWgc, StringComparison.OrdinalIgnoreCase)) return ScreenBackendWgc;
         if (string.Equals(v, ScreenBackendDxgi, StringComparison.OrdinalIgnoreCase)) return ScreenBackendDxgi;
         if (string.Equals(v, ScreenBackendGdi, StringComparison.OrdinalIgnoreCase)) return ScreenBackendGdi;
         return ScreenBackendAuto;
+    }
+
+    public static string NormalizeScreenTargetMode(string? value)
+    {
+        string v = value?.Trim() ?? "";
+        if (string.Equals(v, ScreenModeWindow, StringComparison.OrdinalIgnoreCase)) return ScreenModeWindow;
+        if (string.Equals(v, ScreenModeRoi, StringComparison.OrdinalIgnoreCase)) return ScreenModeRoi;
+        return ScreenModeFullscreen;
     }
 
     public static string NormalizeLogLevel(string? value)
@@ -78,11 +93,70 @@ public static class LightingOptions
     }
 }
 
-/// <summary>屏幕采样占位设置；当前仅持久化与透传，不参与校验。</summary>
+/// <summary>归一化屏幕区域（x/y/w/h 均在 0..1，且 x+w、y+h 裁剪在 1 以内）。</summary>
+public sealed class ScreenRoi
+{
+    public double X { get; set; }
+    public double Y { get; set; }
+    public double W { get; set; } = 1;
+    public double H { get; set; } = 1;
+
+    public ScreenRoi Clone() => new() { X = X, Y = Y, W = W, H = H };
+
+    public ScreenRoi Normalize()
+    {
+        double x = double.IsFinite(X) ? Math.Clamp(X, 0.0, 1.0) : 0.0;
+        double y = double.IsFinite(Y) ? Math.Clamp(Y, 0.0, 1.0) : 0.0;
+        double w = double.IsFinite(W) ? Math.Clamp(W, 0.0, 1.0) : 1.0;
+        double h = double.IsFinite(H) ? Math.Clamp(H, 0.0, 1.0) : 1.0;
+        if (x + w > 1.0) w = 1.0 - x;
+        if (y + h > 1.0) h = 1.0 - y;
+        if (w <= 0.001 || h <= 0.001) return new ScreenRoi();
+        return new ScreenRoi { X = x, Y = y, W = w, H = h };
+    }
+
+    public bool SameAs(ScreenRoi? other) =>
+        other != null && X.Equals(other.X) && Y.Equals(other.Y) && W.Equals(other.W) && H.Equals(other.H);
+}
+
+/// <summary>屏幕同步目标设置（全屏 / 当前窗口 / 自定义归一化区域）。</summary>
 public sealed class ScreenSettings
 {
+    public string Mode { get; set; } = LightingOptions.ScreenModeFullscreen;
     public string? DisplayId { get; set; }
-    public JsonElement? Roi { get; set; }
+    public ScreenRoi? Roi { get; set; }
+    public long? WindowHandle { get; set; }
+    public string? WindowTitle { get; set; }
+
+    public ScreenSettings Clone() => new()
+    {
+        Mode = Mode,
+        DisplayId = DisplayId,
+        Roi = Roi?.Clone(),
+        WindowHandle = WindowHandle,
+        WindowTitle = WindowTitle,
+    };
+
+    public void Normalize()
+    {
+        Mode = LightingOptions.NormalizeScreenTargetMode(Mode);
+        DisplayId = string.IsNullOrWhiteSpace(DisplayId) ? null : DisplayId.Trim();
+        if (WindowHandle is <= 0) WindowHandle = null;
+        if (WindowHandle == null) WindowTitle = null;
+        else WindowTitle = string.IsNullOrWhiteSpace(WindowTitle) ? null : WindowTitle.Trim();
+        if (Roi != null) Roi = Roi.Normalize();
+        if (Mode == LightingOptions.ScreenModeRoi) Roi ??= new ScreenRoi();
+    }
+
+    public bool SameTarget(ScreenSettings? other)
+    {
+        if (other == null) return false;
+        return string.Equals(Mode, other.Mode, StringComparison.Ordinal)
+            && string.Equals(DisplayId, other.DisplayId, StringComparison.Ordinal)
+            && WindowHandle == other.WindowHandle
+            && string.Equals(WindowTitle, other.WindowTitle, StringComparison.Ordinal)
+            && (Roi == null ? other.Roi == null : Roi.SameAs(other.Roi));
+    }
 }
 
 /// <summary>超时行为：熄灯或省电。</summary>
@@ -110,7 +184,7 @@ public sealed class DeviceLightingState
     public string? Alias { get; set; }
     public bool Enabled { get; set; } = true;
     public string LayoutId { get; set; } = "";
-    /// <summary>联动方式与画布矩形为 0.4.0 多设备画布预留，当前仅持久化透传。</summary>
+    /// <summary>follow 为 linked 的兼容写法；ZIndex 仅决定画布预览叠放顺序，不参与光效采样。</summary>
     public string SyncMode { get; set; } = "independent";
     public CoordRect CoordRect { get; set; } = new();
     public int ZIndex { get; set; }

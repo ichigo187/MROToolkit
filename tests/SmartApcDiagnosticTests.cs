@@ -5,6 +5,30 @@ namespace MROToolkit.Tests;
 
 public sealed class SmartApcDiagnosticTests
 {
+    [Theory]
+    [InlineData(0xA0, 15, 0xA3, 255)]
+    [InlineData(0xA7, 0, 0xA5, 0)]
+    public void DbOnlyTargetPreservesCtgpOffsetAndControlBits(int control, int db, int expectedControl, int expectedFlag)
+    {
+        var caps = new EcGpuPower.Capabilities { FloorWatts = 115, BaseMaxWatts = 145, DbMaxWatts = 25 };
+        byte[] old = [(byte)control, 23, 0, 10];
+        byte[] target = EcGpuPower.CreateSmartApcTarget(caps, 145, db, old, applyCtgp: false);
+
+        Assert.Equal((byte)expectedControl, target[0]);
+        Assert.Equal((byte)23, target[1]);
+        Assert.Equal((byte)expectedFlag, target[2]);
+        Assert.Equal((byte)db, target[3]);
+        Assert.Equal((byte)control, old[0]);
+    }
+
+    [Fact]
+    public void CtgpCapableTargetStillAppliesCtgpAndDb()
+    {
+        var caps = new EcGpuPower.Capabilities { FloorWatts = 115, BaseMaxWatts = 145, DbMaxWatts = 25 };
+        byte[] target = EcGpuPower.CreateSmartApcTarget(caps, 135, 15, [0xA0, 0, 0, 0], applyCtgp: true);
+        Assert.Equal(new byte[] { 0xA7, 20, 255, 15 }, target);
+    }
+
     [Fact]
     public void CompleteTableShowsRawValuesAndRangeArithmetic()
     {

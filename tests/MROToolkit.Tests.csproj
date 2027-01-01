@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
@@ -40,6 +40,8 @@
     <ItemGroup>
       <ProductionHostFiles Include="@(ProductionHostAssembly)" />
       <ProductionHostFiles Include="@(ProductionHostAssembly->'%(RootDir)%(Directory)MROToolkit.GpuWorker.exe')" />
+      <ProductionHostFiles Include="@(ProductionHostAssembly->'%(RootDir)%(Directory)MROToolkit.GpuSensorControl.exe')" />
+      <ProductionHostFiles Include="@(ProductionHostAssembly->'%(RootDir)%(Directory)MROToolkit.GpuSmiQuery.exe')" />
       <ProductionHostFiles Include="@(ProductionHostAssembly->'%(RootDir)%(Directory)MROToolkit.GpuWorker.deps.json')" />
       <ProductionHostFiles Include="@(ProductionHostAssembly->'%(RootDir)%(Directory)MROToolkit.GpuWorker.runtimeconfig.json')" />
       <TestHostFiles Include="@(TestHostAssembly)" />

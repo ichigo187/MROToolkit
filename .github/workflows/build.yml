@@ -43,6 +43,11 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
+      - name: Download PresentMon
+        shell: pwsh
+        run: |
+          & ./source/Build/Prepare-PresentMon.ps1
+
       - name: Publish WPF app
         shell: pwsh
         run: |
@@ -67,6 +72,13 @@ jobs:
             @{ Src = "MROToolkit.runtimeconfig.json"; Dst = "MROToolkit.runtimeconfig.json" },
             @{ Src = "MROToolkit.Core.dll"; Dst = "MROToolkit.Core.dll" },
             @{ Src = "MROToolkit.Contracts.dll"; Dst = "MROToolkit.Contracts.dll" },
+            @{ Src = "MROToolkit.GpuSensorControl.exe"; Dst = "MROToolkit.GpuSensorControl.exe" },
+            @{ Src = "MROToolkit.GpuSmiQuery.exe"; Dst = "MROToolkit.GpuSmiQuery.exe" },
+            @{ Src = "MROToolkit.GpuWorker.dll"; Dst = "MROToolkit.GpuWorker.dll" },
+            @{ Src = "MROToolkit.GpuWorker.deps.json"; Dst = "MROToolkit.GpuWorker.deps.json" },
+            @{ Src = "MROToolkit.GpuWorker.runtimeconfig.json"; Dst = "MROToolkit.GpuWorker.runtimeconfig.json" },
+            @{ Src = "PresentMon/PresentMon.exe"; Dst = "PresentMon/PresentMon.exe" },
+            @{ Src = "LICENSES/MIT-PresentMon.txt"; Dst = "LICENSES/MIT-PresentMon.txt" },
             @{ Src = "Assets/Resources/qrcode1.png"; Dst = "Assets/Resources/qrcode1.png" },
             @{ Src = "Assets/Resources/qrcode2.png"; Dst = "Assets/Resources/qrcode2.png" },
             @{ Src = "Language/zh-CN/MROToolkit.resources.dll"; Dst = "Language/zh-CN/MROToolkit.resources.dll" },
@@ -74,6 +86,14 @@ jobs:
             @{ Src = "Language/en-US/MROToolkit.resources.dll"; Dst = "Language/en-US/MROToolkit.resources.dll" },
             @{ Src = "Language/en-US/MROToolkit.Core.resources.dll"; Dst = "Language/en-US/MROToolkit.Core.resources.dll" }
           )
+          $lightingRoot = Join-Path "ci-publish" "TopLapRGB"
+          if (-not (Test-Path -LiteralPath (Join-Path $lightingRoot "MROToolkit.TopLapRGB.dll"))) {
+            throw "publish output missing: TopLapRGB/MROToolkit.TopLapRGB.dll"
+          }
+          foreach ($component in Get-ChildItem -LiteralPath $lightingRoot -File -Recurse) {
+            $relative = "TopLapRGB/" + [IO.Path]::GetRelativePath($lightingRoot, $component.FullName).Replace('\','/')
+            $files += @{ Src = $relative; Dst = $relative }
+          }
           $manifestFiles = @()
           foreach ($item in $files) {
             $srcRel = $item.Src

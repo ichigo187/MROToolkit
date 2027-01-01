@@ -27,6 +27,7 @@ internal sealed partial class RuntimeCpuTuning : IDisposable
 
 	//  intel（⑦B）：Intel OC 邮箱（惰性构造 —— 只有真 Intel 且模块载入成功才有值）。
 	private IntelOcMailbox? _intel;
+    private IntelRegisterLimits? _intelLimits;
 
 	private readonly HashSet<string> _changed = new HashSet<string>();
 
@@ -478,8 +479,9 @@ internal sealed partial class RuntimeCpuTuning : IDisposable
 				{
 					detailList.Add("Firmware rejected in this session: " + string.Join(", ", _denied));
 				}
-				int writable = optionList.Count(option => option.CanWrite);
-				string intelStatus = writable == IntelVoltageOptions.Length ? "CpuTuneIntelReady"
+                ProbeIntelRegisterLimits(optionList, detailList);
+                int writable = optionList.Count(option => option.CanWrite);
+				string intelStatus = writable == optionList.Count ? "CpuTuneIntelReady"
 					: writable > 0 ? "CpuTuneIntelPartial"
 					: optionList.Count == 0 ? "CpuTuneProbeFailed" : "CpuTuneUnsupported";
 				return Store(intelStatus, string.Join(Environment.NewLine, detailList), optionList);
@@ -1018,7 +1020,7 @@ internal sealed partial class RuntimeCpuTuning : IDisposable
 		lock (SyncRoot)
 		{
 			if (_paused is { } paused) return paused;
-			bool intelOption = id is "intel-core" or "intel-cache";
+			bool intelOption = id is "intel-core" or "intel-cache" || IntelLimitSettings.Any(setting => setting.Id == id);
 			if (!intelOption && IntelTuningConflict.IsThrottleStopActive(out string conflict)) return new(false, false, conflict);
 			if ((intelOption && !IsIntel()) || (IsIntel() && !intelOption))
 			{
@@ -1038,6 +1040,8 @@ internal sealed partial class RuntimeCpuTuning : IDisposable
 			{
 				return new CpuTuningResult(Success: false, Verified: false, $"本机不支持写入这一项（{id}）：该 SKU 被锁或没有可用的写入命令。");
 			}
+            if (intelOption && (value != decimal.Truncate(value) || value < cpuTuningOption.Minimum || value > cpuTuningOption.Maximum))
+                return new CpuTuningResult(false, false, "Intel tuning value is outside the supported range.");
 			// 超范围不拒绝：按当前设备可写上限/下限压回去再写（SMU 本来也会自己夹，明确压回并告知更好）。
 			decimal requested = value;
 			decimal effective = decimal.Truncate(value);
@@ -1068,6 +1072,12 @@ internal sealed partial class RuntimeCpuTuning : IDisposable
 				_changed.Add(id);
 				if (intelOption)
 				{
+                    if (IntelLimitSettings.Any(setting => setting.Id == id))
+                    {
+                        if (_intelLimits == null) return new(false, false, "Refresh Intel controls before applying.");
+                        _intelLimits.Apply(id, (int)value);
+                        return new(true, true, id + ": " + value + " (readback verified)");
+                    }
 					int domain = id == "intel-core" ? 0 : 2;
 					IntelOcDomain applied = _intel!.Apply(domain, offsetMv: value);
 					_intel.VerifySettled(domain);
@@ -1102,7 +1112,7 @@ internal sealed partial class RuntimeCpuTuning : IDisposable
 
 	private CpuTuningResult RestoreIntelVoltageLocked()
 	{
-		if (!IntelVoltageOptions.Any(option => _changed.Contains(option.Id)))
+		if (!IntelSavedSettings.Any(option => _changed.Contains(option.Id)))
 		{
 			return new CpuTuningResult(true, true, "No Intel voltage offsets changed in this session.");
 		}
@@ -1116,6 +1126,22 @@ internal sealed partial class RuntimeCpuTuning : IDisposable
 		}
 		bool restored = true;
 		List<string> details = new List<string>();
+        foreach (var setting in IntelLimitSettings.Where(setting => _changed.Contains(setting.Id)))
+        {
+            try
+            {
+                if (_intelLimits == null) throw new InvalidOperationException("Intel register baseline is unavailable.");
+                _intelLimits.Restore(setting.Id);
+                _changed.Remove(setting.Id);
+                details.Add(setting.Id + ": original limit restored (readback verified)");
+            }
+            catch (Exception ex)
+            {
+                if (ex.Data.Contains("TuningConflict")) return Pause(ex.Message);
+                restored = false;
+                details.Add(setting.Id + ": " + ex.Message);
+            }
+        }
 		foreach (var (id, _, domain, _) in IntelVoltageOptions)
 		{
 			if (!_changed.Contains(id))
@@ -1883,6 +1909,8 @@ internal sealed partial class RuntimeCpuTuning : IDisposable
 			}
 			_io = new PawnIOWrapper();
 			_intel = null;
+            _intelLimits?.Dispose();
+            _intelLimits = null;
 			_fmax = null;
 			_currentLimits = null;
 			Logger.WriteLine("[cpu-co] 驱动连接已重置（唤醒重放前重建 PawnIO 句柄与 SMU 会话）");
@@ -2336,6 +2364,7 @@ internal sealed partial class RuntimeCpuTuning : IDisposable
 		lock (SyncRoot)
 		{
 			_intel?.Dispose();
+			_intelLimits?.Dispose();
 			_smu?.Dispose();
 			_io.Dispose();
 		}

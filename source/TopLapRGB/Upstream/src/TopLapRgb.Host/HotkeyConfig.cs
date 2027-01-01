@@ -13,6 +13,8 @@ public enum HotkeyAction
     NextEffect,
     RestoreSoftware,
     RestoreAndNextEffect,
+    PeekSystemRule,
+    ToggleSystemRule,
 }
 
 public sealed class HotkeyBinding
@@ -31,9 +33,12 @@ public sealed class GlobalHotkeyBinding
 public sealed class HotkeyConfig
 {
     public const int DefaultBrightnessStepPercent = 25;
+    public const int DefaultSystemPeekSeconds = 5;
 
     public bool Enabled { get; set; } = true;
     public int BrightnessStepPercent { get; set; } = DefaultBrightnessStepPercent;
+    /// <summary>系统状态速览热键点按后的保持秒数。</summary>
+    public int SystemPeekSeconds { get; set; } = DefaultSystemPeekSeconds;
     public List<HotkeyBinding>? Bindings { get; set; } = new();
     public List<GlobalHotkeyBinding>? GlobalBindings { get; set; } = new();
 
@@ -41,6 +46,7 @@ public sealed class HotkeyConfig
     {
         Enabled = true,
         BrightnessStepPercent = DefaultBrightnessStepPercent,
+        SystemPeekSeconds = DefaultSystemPeekSeconds,
         Bindings = [],
         GlobalBindings = [],
     };
@@ -49,6 +55,7 @@ public sealed class HotkeyConfig
     public HotkeyConfig Normalize()
     {
         int step = BrightnessStepPercent is >= 1 and <= 100 ? BrightnessStepPercent : DefaultBrightnessStepPercent;
+        int peekSeconds = SystemPeekSeconds is >= 1 and <= 60 ? SystemPeekSeconds : DefaultSystemPeekSeconds;
         var seen = new HashSet<int>();
         var bindings = new List<HotkeyBinding>();
         foreach (var binding in Bindings ?? [])
@@ -69,7 +76,8 @@ public sealed class HotkeyConfig
             if (binding.Modifiers is < 1 or > 15) continue;
             if (binding.VirtualKey is < 1 or > 254) continue;
             if (binding.Action is not (HotkeyAction.ToggleLighting or HotkeyAction.NextEffect
-                or HotkeyAction.RestoreSoftware or HotkeyAction.RestoreAndNextEffect)) continue;
+                or HotkeyAction.RestoreSoftware or HotkeyAction.RestoreAndNextEffect
+                or HotkeyAction.PeekSystemRule or HotkeyAction.ToggleSystemRule)) continue;
             if (!seenGlobal.Add((binding.Modifiers, binding.VirtualKey))) continue;
             globalBindings.Add(new GlobalHotkeyBinding
             {
@@ -82,6 +90,7 @@ public sealed class HotkeyConfig
         {
             Enabled = Enabled,
             BrightnessStepPercent = step,
+            SystemPeekSeconds = peekSeconds,
             Bindings = bindings,
             GlobalBindings = globalBindings,
         };
@@ -406,7 +415,8 @@ public static class HotkeyConfigJson
     internal static string NormalizeSyncMode(string? mode)
     {
         string value = mode?.Trim() ?? "";
-        if (string.Equals(value, "linked", StringComparison.OrdinalIgnoreCase)) return "linked";
+        if (string.Equals(value, "linked", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(value, "follow", StringComparison.OrdinalIgnoreCase)) return "linked";
         if (string.Equals(value, "canvas", StringComparison.OrdinalIgnoreCase)) return "canvas";
         return "independent";
     }
@@ -452,6 +462,7 @@ public static class HotkeyConfigJson
     internal static GlobalLightingState CloneGlobal(GlobalLightingState g) => new()
     {
         Lifecycle = g.Lifecycle,
+        GlobalSpeedScale = g.GlobalSpeedScale,
         UseGlobalInput = g.UseGlobalInput,
         IdleTimeoutSeconds = g.IdleTimeoutSeconds,
         IdleFadeSeconds = g.IdleFadeSeconds,
@@ -472,13 +483,10 @@ public static class HotkeyConfigJson
         SyncCanvasAspect = g.SyncCanvasAspect,
         ScreenBackendPref = g.ScreenBackendPref,
         LogLevel = g.LogLevel,
-        Screen = new ScreenSettings
-        {
-            DisplayId = g.Screen?.DisplayId,
-            Roi = g.Screen?.Roi is { } roi ? roi.Clone() : null,
-        },
+        Screen = g.Screen?.Clone() ?? new ScreenSettings(),
         Window = CloneWindowPlacement(g.Window),
         KeyGroups = KeyGroupRules.Clone(g.KeyGroups),
+        SystemRules = SystemRuleNormalizer.Clone(g.SystemRules),
     };
 
     internal static WindowPlacementState? CloneWindowPlacement(WindowPlacementState? p) => p == null ? null : new WindowPlacementState
@@ -533,6 +541,7 @@ public static class HotkeyConfigJson
         public ScreenStateDocument Screen { get; set; } = new();
         public WindowPlacementState? Window { get; set; }
         public List<KeyGroup> KeyGroups { get; set; } = new();
+        public List<SystemRule> SystemRules { get; set; } = new();
         public HotkeyConfig? Hotkeys { get; set; }
 
         public static GlobalStateDocument From(GlobalLightingState g, HotkeyConfig hotkeys) => new()
@@ -559,9 +568,10 @@ public static class HotkeyConfigJson
             SyncCanvasAspect = g.SyncCanvasAspect,
             ScreenBackendPref = g.ScreenBackendPref,
             LogLevel = g.LogLevel,
-            Screen = new ScreenStateDocument { DisplayId = g.Screen?.DisplayId, Roi = g.Screen?.Roi?.Clone() },
+            Screen = CloneScreenState(g.Screen),
             Window = CloneWindowPlacement(g.Window),
             KeyGroups = KeyGroupRules.Clone(g.KeyGroups),
+            SystemRules = SystemRuleNormalizer.Clone(g.SystemRules),
             Hotkeys = hotkeys,
         };
 
@@ -589,15 +599,35 @@ public static class HotkeyConfigJson
             SyncCanvasAspect = SyncCanvasAspect,
             ScreenBackendPref = ScreenBackendPref,
             LogLevel = LogLevel,
-            Screen = new ScreenSettings { DisplayId = Screen?.DisplayId, Roi = Screen?.Roi?.Clone() },
+            Screen = new ScreenSettings
+            {
+                Mode = Screen?.Mode ?? LightingOptions.ScreenModeFullscreen,
+                DisplayId = Screen?.DisplayId,
+                Roi = Screen?.Roi?.Clone(),
+                WindowHandle = Screen?.WindowHandle,
+                WindowTitle = Screen?.WindowTitle,
+            },
             Window = CloneWindowPlacement(Window),
             KeyGroups = KeyGroupRules.Clone(KeyGroups),
+            SystemRules = SystemRuleNormalizer.Clone(SystemRules),
         };
     }
 
     internal sealed class ScreenStateDocument
     {
+        public string Mode { get; set; } = LightingOptions.ScreenModeFullscreen;
         public string? DisplayId { get; set; }
-        public JsonElement? Roi { get; set; }
+        public ScreenRoi? Roi { get; set; }
+        public long? WindowHandle { get; set; }
+        public string? WindowTitle { get; set; }
     }
+
+    private static ScreenStateDocument CloneScreenState(ScreenSettings? screen) => new()
+    {
+        Mode = screen?.Mode ?? LightingOptions.ScreenModeFullscreen,
+        DisplayId = screen?.DisplayId,
+        Roi = screen?.Roi?.Clone(),
+        WindowHandle = screen?.WindowHandle,
+        WindowTitle = screen?.WindowTitle,
+    };
 }

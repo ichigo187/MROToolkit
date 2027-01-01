@@ -107,6 +107,13 @@ internal sealed class TrayIconService : IDisposable
     internal event Action<string>? CustomModeRequested;
     internal event Action? SilentTurboRequested;
 
+    internal void ShowNotification(string title, string message)
+    {
+        if (_disposed) return;
+        try { _icon.ShowBalloonTip(5000, title, message, ToolTipIcon.Warning); }
+        catch (Exception ex) { Logger.WriteLineThrottled("tray-notification", "[tray] Windows 通知发送失败：" + ex.Message); }
+    }
+
     internal TrayIconService(bool dark)
     {
         _icon = new NotifyIcon

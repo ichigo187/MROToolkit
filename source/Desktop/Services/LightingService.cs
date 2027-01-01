@@ -216,6 +216,7 @@ internal sealed class LightingService : ILightingService
     private readonly BackendAccessor _backend;
     private readonly object _sharedIdleTimerLock = new();
     private (MechrevoHw Hw, int Generation)? _sharedIdleTimerDisableAttempt;
+    private long _sharedIdleTimerRetryAfter;
 
     internal LightingService(BackendAccessor backend)
     {
@@ -374,8 +375,9 @@ internal sealed class LightingService : ILightingService
     {
         var probe = _backend.Probe;
         var hw = probe?.Hw;
-        // NUC/UMI 的键盘灯空闲计时不套同方 EC 这一路（改动前即如此）。
-        if (hw is not { IsTongfangFamily: true } || hw.IsNucUmiFamily || !KeyboardChannelPolicy.UsesLmIdleTimer(hw))
+        // TLR 接管后关闭共享硬件计时器，空闲策略由灯效运行时处理。
+        if (hw is not { IsTongfangFamily: true }
+            || !TopLapLightingService.OwnsKeyboard && (hw.IsNucUmiFamily || !KeyboardChannelPolicy.UsesLmIdleTimer(hw)))
         {
             return false;
         }
@@ -396,6 +398,7 @@ internal sealed class LightingService : ILightingService
             {
                 return true;
             }
+            if (Environment.TickCount64 < _sharedIdleTimerRetryAfter) return true;
             _sharedIdleTimerDisableAttempt = (hw, generation);
         }
 
@@ -403,10 +406,23 @@ internal sealed class LightingService : ILightingService
         return true;
     }
 
-    private static async Task DisableSharedGcuIdleTimerAsync(MechrevoService service, MechrevoHw hw, int generation, int backendSeconds)
+    private async Task DisableSharedGcuIdleTimerAsync(MechrevoService service, MechrevoHw hw, int generation, int backendSeconds)
     {
-        Logger.WriteError($"[light-idle] HID 键盘使用 MRT 计时，关闭 GCU 共享计时器（原值={backendSeconds} 秒，-1=未知 · 会话={generation}）");
-        bool confirmed = await service.SwitchCloseTimer(0).ConfigureAwait(false);
+        Logger.WriteError($"[light-idle] 键盘使用软件计时，关闭 GCU 共享计时器（原值={backendSeconds} 秒，-1=未知 · 会话={generation}）");
+        bool confirmed = false;
+        try { confirmed = await service.SwitchCloseTimer(0).ConfigureAwait(false); }
+        catch (Exception ex) { Logger.WriteErrorIfChanged("gcu-idle-disable", "[light-idle] 关闭共享计时器失败：" + ex.Message); }
+        if (!confirmed)
+        {
+            lock (_sharedIdleTimerLock)
+            {
+                if (_sharedIdleTimerDisableAttempt == (hw, generation))
+                {
+                    _sharedIdleTimerDisableAttempt = null;
+                    _sharedIdleTimerRetryAfter = Environment.TickCount64 + 30000;
+                }
+            }
+        }
         if (hw.ConnectionGeneration == generation && hw.IsGcuConnected)
         {
             Logger.WriteError($"[light-idle] GCU 共享计时器关闭{(confirmed ? "已确认" : "未确认")}（回读={hw.CloseTimerMinutes} 秒）");
@@ -421,7 +437,6 @@ internal sealed class LightingService : ILightingService
     private void SyncHardwareLightIdleTimer(bool userChanged)
     {
         if (PreviewMode) return;
-        TopLapLightingService.SyncPolicy();
         try
         {
             if (_backend.Probe?.IsIp3Mold == true || _backend.IsBaolongda || UseSoftwareLightIdleTimer())
@@ -1125,6 +1140,13 @@ internal sealed class LightingService : ILightingService
     public async Task<ServiceResult> ApplyKeyboardIntentAsync(SetKeyboardIntent intent)
     {
         if (PreviewMode) return PreviewSent();
+        if (TopLapLightingService.OwnsKeyboard)
+        {
+            bool tlrOk = TopLapLightingService.ApplyKeyboardIntent(intent);
+            return tlrOk
+                ? ServiceResult.Success(WpfStrings.LightSavedApplied)
+                : ServiceResult.Fail(WpfStrings.LightSavedUnconfirmed);
+        }
         BackendProbe? probe = _backend.Probe;
         if (probe == null)
         {

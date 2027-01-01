@@ -11,6 +11,28 @@ namespace MROToolkit.Tests;
 public sealed class LoggingPolicyTests
 {
     [Fact]
+    public void SuccessfulBootMilestonesStayOutOfErrorLog()
+    {
+        string marker = Guid.NewGuid().ToString();
+        MROToolkit.Hardware.BootTrace.Mark(marker);
+
+        Assert.DoesNotContain(marker, Logger.SnapshotErrorBuffer());
+        Assert.Contains("[INFO] [boot-trace] " + marker, Logger.SnapshotRingBuffer());
+    }
+
+    [Theory]
+    [InlineData("[ec-write] 0x783 ← 0x2D", Logger.LogSeverity.Info)]
+    [InlineData("[ec-write] 0x783 ← 0x2D（写入失败）", Logger.LogSeverity.Error)]
+    [InlineData("[light-restore] 键盘灯按保存设置重放成功", Logger.LogSeverity.Info)]
+    [InlineData("[light-restore] 键盘灯按保存设置重放失败（不重试）", Logger.LogSeverity.Error)]
+    [InlineData("[tongfang-ec] EC 模式切换 ⇒ OK", Logger.LogSeverity.Info)]
+    [InlineData("[tongfang-ec] EC 模式切换 ⇒ FAIL", Logger.LogSeverity.Error)]
+    public void OperationResultsKeepFailuresAtErrorLevel(string message, Logger.LogSeverity expected)
+    {
+        Assert.Equal(expected, Logger.ClassifySeverity(message));
+    }
+
+    [Fact]
     public void FrequentSamplesAreBoundedAcrossTwoMinutes()
     {
         string key = Guid.NewGuid().ToString();

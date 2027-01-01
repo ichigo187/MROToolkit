@@ -28,4 +28,9 @@ public interface ILightingBackend : IAsyncDisposable
     void Suspend();
     void Resume();
     void SetPolicy(bool offOnBattery, int idleSeconds);
+    string GetGlobalState() => "{}";
+    bool UpdateGlobalState(string patchJson) => false;
+    string ValidateEffectPack(string json) => throw new NotSupportedException();
+    string ExportEffectPack(string key, string name) => throw new NotSupportedException();
+    bool ImportEffectPack(string key, string json) => false;
 }

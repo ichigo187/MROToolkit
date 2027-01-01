@@ -1,4 +1,8 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Win32;
+using System.IO;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
@@ -11,9 +15,289 @@ using TopLapRgb.Core;
 
 namespace MROToolkit.Desktop;
 
-/// <summary>灯光控制的本地交互预览，参数与图层操作只更新模拟状态。</summary>
+/// <summary>灯光控制台，统一呈现内置通道、TLR 设备及灯效预览。</summary>
 public partial class LightingConsoleView : UserControl
 {
+    private System.Windows.Controls.Primitives.Popup? _lightingConfigPopup;
+    private Border? _lightingConfigBody;
+
+    internal void CloseLightingConfig()
+    {
+        if (_lightingConfigPopup != null) _lightingConfigPopup.IsOpen = false;
+    }
+
+    internal void ToggleLightingConfig(FrameworkElement anchor)
+    {
+        if (_runtimeBackend == null || _runtimeDevice is not { Controlled: true }) return;
+        if (_lightingConfigPopup?.IsOpen == true)
+        {
+            CloseLightingConfig();
+            return;
+        }
+        try { BuildLightingConfigPopup(); }
+        catch (Exception ex) { SetStatus(L("灯光配置读取失败", "Failed to read lighting settings") + " · " + ex.Message); return; }
+        _lightingConfigPopup!.PlacementTarget = anchor;
+        _lightingConfigPopup!.IsOpen = !_lightingConfigPopup.IsOpen;
+    }
+
+    private void BuildLightingConfigPopup()
+    {
+        var state = JsonNode.Parse(_runtimeBackend!.GetGlobalState())?.AsObject()
+            ?? throw new InvalidDataException(L("灯光配置不可用", "Lighting settings unavailable"));
+        T Read<T>(string key, T fallback) => state[key] == null ? fallback : state[key]!.GetValue<T>();
+        var body = new StackPanel { Width = 300, Margin = new Thickness(14) };
+        body.Children.Add(new TextBlock { Text = L("全局", "Global"), FontWeight = FontWeights.SemiBold });
+        AddChoiceRow(body, "", [(L("运行", "Run"), "Active"), (L("暂停", "Pause"), "Idle")],
+            Read("Lifecycle", "Active"), value => UpdateGlobalConfig(new { Lifecycle = value }));
+        AddConfigSlider(body, L("全局亮度", "Global brightness"), 0, 100, Read("MasterBrightness", 100),
+            value => UpdateGlobalConfig(new { MasterBrightness = (int)value }), value => $"{value:0}%", 1);
+        AddConfigSlider(body, L("全局速度", "Global speed"), 0.1, 2, Read("GlobalSpeedScale", 1.0),
+            value => UpdateGlobalConfig(new { GlobalSpeedScale = value }), value => $"{value:0.00}x", 0.05);
+        var idleDetails = new StackPanel { Visibility = Read("IdleTimeoutSeconds", 0) > 0 ? Visibility.Visible : Visibility.Collapsed };
+        AddDurationChoices(body, L("自动超时", "Auto timeout"), "IdleTimeoutSeconds", Read("IdleTimeoutSeconds", 0), true, seconds =>
+        {
+            idleDetails.Visibility = seconds > 0 ? Visibility.Visible : Visibility.Collapsed;
+            UpdateGlobalConfig(new { IdleTimeoutSeconds = seconds });
+        });
+        body.Children.Add(idleDetails);
+        var ecoLimits = new StackPanel { Visibility = Read("IdleAction", "eco") == "eco" ? Visibility.Visible : Visibility.Collapsed };
+        AddChoiceRow(idleDetails, L("超时行为", "Timeout action"), [(L("省电", "Eco"), "eco"), (L("熄灯", "Off"), "off")], Read("IdleAction", "eco"), value =>
+        {
+            ecoLimits.Visibility = value == "eco" ? Visibility.Visible : Visibility.Collapsed;
+            UpdateGlobalConfig(new { IdleAction = value });
+        });
+        idleDetails.Children.Add(ecoLimits);
+        AddConfigSlider(ecoLimits, L("省电帧率", "Eco FPS"), 1, 30, Read("IdleEcoMaxFps", 8),
+            value => UpdateGlobalConfig(new { IdleEcoMaxFps = (int)value }), value => $"{value:0}", 1);
+        AddConfigSlider(ecoLimits, L("省电亮度", "Eco brightness"), 5, 100, Read("IdleEcoBrightnessCap", 0.30) * 100,
+            value => UpdateGlobalConfig(new { IdleEcoBrightnessCap = value / 100 }), value => $"{value:0}%", 1);
+        AddConfigSlider(ecoLimits, L("省电速度", "Eco speed"), 0.2, 1.5, Read("IdleEcoSpeedScale", 0.8),
+            value => UpdateGlobalConfig(new { IdleEcoSpeedScale = value }), value => $"{value:0.00}x", 0.05);
+        AddDurationChoices(idleDetails, L("熄灯渐暗", "Fade out"), "IdleFadeSeconds", Read("IdleFadeSeconds", 2), false,
+            seconds => UpdateGlobalConfig(new { IdleFadeSeconds = seconds }));
+        AddDurationChoices(idleDetails, L("唤醒渐亮", "Fade in"), "WakeFadeSeconds", Read("WakeFadeSeconds", 2), false,
+            seconds => UpdateGlobalConfig(new { WakeFadeSeconds = seconds }));
+        var batteryLimits = new StackPanel { Visibility = Read("DcPolicy", "PowerSave") == "PowerSave" ? Visibility.Visible : Visibility.Collapsed };
+        AddChoiceRow(body, L("电池策略", "Battery policy"), [(L("正常", "Normal"), "Normal"), (L("省电", "Power save"), "PowerSave"), (L("关闭", "Off"), "Off")], Read("DcPolicy", "PowerSave"), value =>
+        {
+            batteryLimits.Visibility = value == "PowerSave" ? Visibility.Visible : Visibility.Collapsed;
+            UpdateGlobalConfig(new { DcPolicy = value });
+        });
+        body.Children.Add(batteryLimits);
+        AddConfigSlider(batteryLimits, L("电池帧率", "Battery FPS"), 1, 30, Read("DcMaxFps", 8),
+            value => UpdateGlobalConfig(new { DcMaxFps = (int)value }), value => $"{value:0}", 1);
+        AddConfigSlider(batteryLimits, L("亮度上限", "Brightness cap"), 0, 100, Read("DcBrightnessCap", 0.30) * 100,
+            value => UpdateGlobalConfig(new { DcBrightnessCap = value / 100 }), value => $"{value:0}%", 1);
+        AddConfigSlider(batteryLimits, L("速度倍率", "Speed scale"), 0.1, 2, Read("DcSpeedScale", 0.8),
+            value => UpdateGlobalConfig(new { DcSpeedScale = value }), value => $"{value:0.00}x", 0.05);
+        var status = new TextBlock { Text = L("系统状态规则", "System status rules"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 14, 0, 4) }; body.Children.Add(status);
+        var lowBattery = new CheckBox { Content = L("电量低于 20% 时使用呼吸效果", "Breathing effect below 20% battery"), Margin = new Thickness(0, 4, 0, 4) };
+        lowBattery.IsChecked = state["SystemRules"]?.AsArray().Any(rule => rule?["Id"]?.GetValue<string>() == "battery-low" && rule?["Enabled"]?.GetValue<bool>() == true) == true;
+        lowBattery.Click += (_, _) => UpdateSystemRule(lowBattery.IsChecked == true); body.Children.Add(lowBattery);
+        var canvas = new Button { Content = L("多设备画布", "Multi-device canvas"), Style = (Style)FindResource("FlatButton"), Margin = new Thickness(0, 8, 0, 0) };
+        canvas.Click += (_, _) => ShowCanvasStatus(); body.Children.Add(canvas);
+        var packTitle = new TextBlock { Text = L("效果包", "Effect packs"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 14, 0, 4) }; body.Children.Add(packTitle);
+        var packButtons = new StackPanel { Orientation = Orientation.Horizontal };
+        var export = new Button { Content = L("导出", "Export"), Style = (Style)FindResource("FlatButton"), Margin = new Thickness(0, 0, 6, 0) };
+        var import = new Button { Content = L("导入", "Import"), Style = (Style)FindResource("FlatButton") };
+        export.Click += (_, _) => ExportPack(); import.Click += (_, _) => ImportPack(); packButtons.Children.Add(export); packButtons.Children.Add(import); body.Children.Add(packButtons);
+        var scroll = new ScrollViewer { Content = body, MaxHeight = Math.Min(700, SystemParameters.WorkArea.Height - 100), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        _lightingConfigBody = new Border { Child = scroll, Background = (Brush)FindResource("PopupBrush"), BorderBrush = (Brush)FindResource("CardBorderBrush"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(16), Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 24, ShadowDepth = 6, Opacity = 0.24 } };
+        _lightingConfigPopup = new Popup { Child = _lightingConfigBody, PlacementTarget = this, Placement = PlacementMode.Bottom, VerticalOffset = 6, StaysOpen = false, AllowsTransparency = true };
+    }
+
+    private void AddChoiceRow(Panel parent, string title, (string Text, string Value)[] choices, string selected, Action<string> changed)
+    {
+        if (!string.IsNullOrEmpty(title)) parent.Children.Add(new TextBlock { Text = title, Margin = new Thickness(0, 10, 0, 4) });
+        var row = new ListBox { Style = (Style)FindResource("InlineChoices"), Tag = choices.Length };
+        foreach (var choice in choices)
+        {
+            var item = new ListBoxItem { Content = choice.Text, Tag = choice.Value };
+            row.Items.Add(item);
+            if (choice.Value == selected) row.SelectedItem = item;
+        }
+        row.SelectionChanged += (_, _) => { if (row.SelectedItem is ListBoxItem { Tag: string value }) changed(value); };
+        parent.Children.Add(row);
+    }
+
+    private void AddDurationChoices(Panel parent, string title, string key, int seconds, bool timeout, Action<int> changed)
+    {
+        int[] presets = timeout ? [0, 10, 180] : [0, 2, 5];
+        bool custom = !presets.Contains(seconds) || AppConfig.Is("tlr_quick_custom_" + key);
+        var customPanel = new StackPanel { Visibility = custom ? Visibility.Visible : Visibility.Collapsed };
+        int customSeconds = Math.Clamp(seconds, 1, timeout ? 3600 : 60);
+        AddChoiceRow(parent, title,
+            [(timeout ? L("从不", "Never") : L("关闭", "Off"), "0"),
+             (timeout ? "10s" : "2s", presets[1].ToString()),
+             (timeout ? "3m" : "5s", presets[2].ToString()), (L("自定义", "Custom"), "custom")],
+            custom ? "custom" : seconds.ToString(), value =>
+            {
+                bool useCustom = value == "custom";
+                customPanel.Visibility = useCustom ? Visibility.Visible : Visibility.Collapsed;
+                AppConfig.Set("tlr_quick_custom_" + key, useCustom ? 1 : 0);
+                AppConfig.Flush();
+                changed(useCustom ? customSeconds : int.Parse(value));
+            });
+        double initial = timeout ? (customSeconds < 60 ? customSeconds - 1 : 58 + Math.Round(customSeconds / 60.0)) : customSeconds;
+        int ToSeconds(double value) => timeout ? (value < 59 ? (int)value + 1 : ((int)value - 58) * 60) : (int)value;
+        AddConfigSlider(customPanel, L("自定义时长", "Custom duration"), timeout ? 0 : 1, timeout ? 118 : 60, initial,
+            value => { customSeconds = ToSeconds(value); changed(customSeconds); }, value => $"{ToSeconds(value)}s", 1);
+        parent.Children.Add(customPanel);
+    }
+
+    private void UpdateSystemRule(bool enabled)
+    {
+        if (_runtimeBackend == null) return;
+        try
+        {
+            var state = JsonNode.Parse(_runtimeBackend.GetGlobalState())!.AsObject();
+            var rules = state["SystemRules"]?.DeepClone().AsArray() ?? [];
+            var rule = rules.OfType<JsonObject>().FirstOrDefault(item => item["Id"]?.GetValue<string>() == "battery-low");
+            if (rule == null)
+            {
+                rule = new JsonObject { ["Id"] = "battery-low", ["Metric"] = "battery", ["Operator"] = "lt", ["Threshold"] = 20.0, ["DurationSeconds"] = 3, ["EffectId"] = "breathing" };
+                rules.Add(rule);
+            }
+            rule["Enabled"] = enabled;
+            UpdateGlobalConfig(new { SystemRules = rules });
+        }
+        catch (Exception ex) { SetStatus(ex.Message); }
+    }
+
+    private string? CurrentPackDevice() => _runtimeDevice?.Key ?? TopLapLightingService.Devices.FirstOrDefault(item => item.Topic == LightingTopics.Keyboard && item.Attached)?.Key;
+
+    private void ExportPack()
+    {
+        string? key = CurrentPackDevice(); if (key == null) return;
+        try
+        {
+            var dialog = new SaveFileDialog { Filter = "TopLapRGB 效果包 (*.json)|*.json", FileName = "灯效包.json" };
+            if (dialog.ShowDialog() == true) File.WriteAllText(dialog.FileName, TopLapLightingService.ExportEffectPack(key, Path.GetFileNameWithoutExtension(dialog.FileName)));
+        }
+        catch (Exception ex) { SetStatus(ex.Message); }
+    }
+
+    private void ImportPack()
+    {
+        string? key = CurrentPackDevice(); if (key == null) return;
+        try
+        {
+            var dialog = new OpenFileDialog { Filter = "TopLapRGB 效果包 (*.json)|*.json" };
+            if (dialog.ShowDialog() == true) { string json = File.ReadAllText(dialog.FileName); TopLapLightingService.ValidateEffectPack(json); if (!TopLapLightingService.ImportEffectPack(key, json)) throw new InvalidOperationException(L("效果包应用失败", "Failed to apply effect pack")); SetStatus(L("效果包已应用", "Effect pack applied")); }
+        }
+        catch (Exception ex) { SetStatus(ex.Message); }
+    }
+
+    private void ShowCanvasStatus()
+    {
+        int count = TopLapLightingService.Devices.Count(item => item.Topic == LightingTopics.Keyboard && item.Attached);
+        if (count < 2) { SetStatus(L($"已发现 {count} 个键盘设备，连接两个设备后可组成画布", $"{count} keyboard device(s) found. Connect two devices to use the canvas.")); return; }
+        var devices = TopLapLightingService.Devices.Where(item => item.Topic == LightingTopics.Keyboard && item.Attached).ToArray();
+        var popup = new Window { Owner = Window.GetWindow(this), Title = L("多设备画布", "Multi-device canvas"), Width = 520, Height = 360, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        if (_runtimeBackend == null) return;
+        try { popup.Content = BuildCanvasControls(_runtimeBackend, devices); popup.ShowDialog(); }
+        catch (Exception ex) { SetStatus(ex.Message); }
+    }
+
+    private Panel BuildCanvasControls(ILightingBackend backend, LightingBackendDevice[] devices)
+    {
+        var global = JsonNode.Parse(backend.GetGlobalState())!.AsObject();
+        int selected = Array.FindIndex(devices, item => item.Key == global["PrimaryDeviceKey"]?.GetValue<string>());
+        if (selected < 0) selected = 0;
+        var panel = new StackPanel { Margin = new Thickness(18) };
+        var primary = new ComboBox { Style = (Style)FindResource("RoundCombo"), ItemsSource = devices.Select(item => item.Name).ToArray(), SelectedIndex = selected, Margin = new Thickness(0, 0, 0, 12) };
+        var modes = new Dictionary<string, ComboBox>();
+        bool refreshing = false;
+        bool SetSync(string key, bool linked)
+        {
+            var current = backend.GetDevices().FirstOrDefault(item => item.Key == key);
+            if (current == null) return false;
+            var state = JsonNode.Parse(current.StateJson)!.AsObject();
+            state["SyncMode"] = linked ? "linked" : "independent";
+            return backend.ApplyDevice(key, state.ToJsonString());
+        }
+        void RefreshModes()
+        {
+            refreshing = true;
+            try
+            {
+                string primaryKey = devices[primary.SelectedIndex].Key;
+                foreach (var device in devices)
+                {
+                    bool isPrimary = device.Key == primaryKey;
+                    var current = backend.GetDevices().FirstOrDefault(item => item.Key == device.Key);
+                    string? sync = JsonNode.Parse(current?.StateJson ?? "{}")?["SyncMode"]?.GetValue<string>();
+                    modes[device.Key].IsEnabled = !isPrimary;
+                    modes[device.Key].SelectedIndex = !isPrimary && sync is "linked" or "follow" ? 1 : 0;
+                }
+            }
+            finally { refreshing = false; }
+        }
+        panel.Children.Add(new TextBlock { Text = L("主控设备", "Primary device"), Margin = new Thickness(0, 0, 0, 4) }); panel.Children.Add(primary);
+        foreach (var device in devices)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 5, 0, 0) };
+            row.Children.Add(new TextBlock { Text = device.Name, Width = 180, VerticalAlignment = VerticalAlignment.Center });
+            var mode = new ComboBox { Style = (Style)FindResource("RoundCombo"), Width = 140, ItemsSource = new[] { L("独立", "Independent"), L("跟随主控", "Follow primary") } };
+            modes.Add(device.Key, mode);
+            mode.SelectionChanged += (_, _) =>
+            {
+                if (refreshing) return;
+                try
+                {
+                    if (!SetSync(device.Key, device.Key != devices[primary.SelectedIndex].Key && mode.SelectedIndex == 1))
+                        SetStatus(L("设备联动设置失败", "Failed to update device synchronization"));
+                    RefreshModes();
+                }
+                catch (Exception ex) { SetStatus(ex.Message); }
+            };
+            row.Children.Add(mode); panel.Children.Add(row);
+        }
+        RefreshModes();
+        primary.SelectionChanged += (_, _) =>
+        {
+            if (primary.SelectedIndex < 0) return;
+            try
+            {
+                string key = devices[primary.SelectedIndex].Key;
+                if (!backend.UpdateGlobalState(JsonSerializer.Serialize(new { PrimaryDeviceKey = key })))
+                {
+                    refreshing = true;
+                    primary.SelectedIndex = selected;
+                    refreshing = false;
+                    SetStatus(L("主控设备设置失败", "Failed to update primary device"));
+                    return;
+                }
+                selected = primary.SelectedIndex;
+                if (!SetSync(key, false)) SetStatus(L("设备联动设置失败", "Failed to update device synchronization"));
+                RefreshModes();
+            }
+            catch (Exception ex) { SetStatus(ex.Message); }
+        };
+        return panel;
+    }
+
+    private void AddConfigSlider(Panel parent, string label, double min, double max, double initial, Action<double> changed,
+        Func<double, string>? format = null, double step = 0.05)
+    {
+        var row = new Grid { Margin = new Thickness(0, 10, 0, 0) }; row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(88) }); row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(42) });
+        row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
+        format ??= value => value.ToString("0.##");
+        var slider = new Slider { Style = (Style)FindResource("RoundSlider"), Minimum = min, Maximum = max, Value = initial, TickFrequency = step, IsSnapToTickEnabled = true, Margin = new Thickness(6, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center }; Grid.SetColumn(slider, 1); row.Children.Add(slider);
+        var value = new TextBlock { Text = format(slider.Value), VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right }; Grid.SetColumn(value, 2); row.Children.Add(value);
+        slider.ValueChanged += (_, _) => { value.Text = format(slider.Value); changed(slider.Value); }; parent.Children.Add(row);
+    }
+
+    private void UpdateGlobalConfig(object patch)
+    {
+        if (_runtimeBackend == null) return;
+        try
+        {
+            if (!_runtimeBackend.UpdateGlobalState(JsonSerializer.Serialize(patch)))
+                SetStatus(L("灯光设置保存失败", "Failed to save lighting settings"));
+        }
+        catch (Exception ex) { SetStatus(ex.Message); }
+    }
     private sealed record EffectItem(string Id, string Name, string Desc, string Group, string Icon, string[] Palette);
 
     private sealed class PreviewLayer
@@ -188,6 +472,7 @@ public partial class LightingConsoleView : UserControl
         Loaded += (_, _) => { if (_runtimeBackend != null) RefreshRuntimeVisibility(); else if (_nativeChannels == null) { RefreshSimulatedChannels(); SelectDevice(_device); } else RefreshNativeChannel(); };
         Unloaded += (_, _) =>
         {
+            if (_lightingConfigPopup != null) _lightingConfigPopup.IsOpen = false;
             _animationTimer.Stop();
             _statusTimer.Stop();
             ReleasePreviewKey();

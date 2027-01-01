@@ -80,7 +80,13 @@ internal static class StartupRecoveryService
 			}
 			else
 			{
-				MROToolkit.Gpu.NvapiVfCurve.ApplySavedAtStartup(out detail);
+				if (MROToolkit.Gpu.NvapiVfCurve.TryReadStartupSlot(out var slot, out detail))
+				{
+					// 复用槽位应用事务，按曲线模式恢复显存偏移并回读确认。
+					var result = await WpfBackend.ApplyGpuSlotAsync(slot).ConfigureAwait(false);
+					detail = result.Detail;
+					if (!result.Ok) Logger.WriteError("[gpu-vf] 启动恢复失败：" + detail);
+				}
 			}
 			Logger.WriteLine("[gpu-vf] startup auto-apply verdict=" + CpuCoAutoApplyGuard.Name(verdict) + " · " + detail);
 		}
@@ -163,6 +169,19 @@ internal static class StartupRecoveryService
             {
                 Logger.WriteLine("[startup-recovery] 显示恢复失败：" + ex.Message);
             }
+        });
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(3000).ConfigureAwait(false);
+                await CalibrationStartupRestore.RunOnceAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Logger.WriteLine("[startup-recovery] 校色恢复失败：" + ex.Message);
+            }
+            await DisplayEffectStartupRestore.RunOnceAsync(hw).ConfigureAwait(false);
         });
         _ = Task.Run(async () =>
         {

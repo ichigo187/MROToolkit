@@ -68,6 +68,8 @@
                 <TextBlock Text="https://github.com/VegQwo/ec-config" TextWrapping="Wrap" />
                 <TextBlock Text="GaoXanSheng/JiaolongControl — MIT" />
                 <TextBlock Text="KanzakiK/DOUZHANZHE-Control — GPL-3.0" />
+                <TextBlock Text="Intel PresentMon 2.6.0 — MIT" />
+                <TextBlock Text="https://github.com/GameTechDev/PresentMon" TextWrapping="Wrap" />
 
                 <TextBlock Text="{x:Static loc:WpfStrings.LicensesWindow_Text_2}"
                            Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,16,0,0" />

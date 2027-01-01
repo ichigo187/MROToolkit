@@ -82,14 +82,14 @@ internal static class LightingStartupRestore
             if (IsLightOffOnBatteryNow())
             {
                 // 实测反馈：离电自动关灯之后再重启，灯应该保持熄灭（插电/唤醒由电源事件恢复）。
-                Logger.WriteError("[light-restore] 离电自动关灯生效中 ⇒ 本次不点亮（保持熄灭）");
+                Logger.WriteLine("[light-restore] 离电自动关灯生效中 ⇒ 本次不点亮（保持熄灭）");
                 return;
             }
             await RestoreKeyboardAsync(hw).ConfigureAwait(false);
             if (WpfBackend.IsLightingTemporarilySuspended || IsLightOffOnBatteryNow()) return;
             if (!await WaitForGcuLightbarReadyAsync(hw).ConfigureAwait(false))
             {
-                Logger.WriteError("[light-restore] GCU 灯带尚未初始化（占位状态）⇒ 本次跳过灯带与联动灯效重放");
+                Logger.WriteLine("[light-restore] GCU 灯带尚未初始化（占位状态）⇒ 本次跳过灯带与联动灯效重放");
                 return;
             }
             bool sharedLightbar = IsSamePhysicalLightbar(hw);
@@ -101,7 +101,7 @@ internal static class LightingStartupRestore
         }
         catch (Exception ex)
         {
-            Logger.WriteError("[light-restore] 灯光重放异常：" + ex.GetType().Name + " " + ex.Message);
+            Logger.WriteLine("[light-restore] 灯光重放异常：" + ex.GetType().Name + " " + ex.Message);
         }
     }
 
@@ -210,7 +210,7 @@ internal static class LightingStartupRestore
             // 否则会把颜色通道和亮度字节一起写坏，白光反而点不亮。
             int whiteLevel = saved.Light <= 0 || saved.Light >= 3 ? 2 : 1;
             bool whiteOk = MROToolkit.Hardware.EcKeyboardLight.TryApply(saved.PowerOn, whiteLevel);
-            Logger.WriteError("[light-restore] 白光键盘按保存设置重放" + (whiteOk ? "成功" : "失败（不重试）")
+            Logger.WriteLine("[light-restore] 白光键盘按保存设置重放" + (whiteOk ? "成功" : "失败（不重试）")
                 + "（档位=" + whiteLevel + " 电源=" + (saved.PowerOn ? "开" : "关") + "）");
             return;
         }
@@ -231,14 +231,14 @@ internal static class LightingStartupRestore
                     }
                     catch (Exception ex)
                     {
-                        Logger.WriteError("[light-restore] 键盘电源恢复异常：" + ex.GetType().Name + " " + ex.Message);
+                        Logger.WriteLine("[light-restore] 键盘电源恢复异常：" + ex.GetType().Name + " " + ex.Message);
                     }
                 }
-                Logger.WriteError("[light-restore] 键盘电源按保存状态恢复 on=" + saved.PowerOn + " ⇒ "
-                    + (!powerAttempted ? "未下发（键盘服务不可用）" : powerOk ? "已下发" : "未确认"));
+                Logger.WriteLine("[light-restore] 键盘电源按保存状态恢复 on=" + saved.PowerOn + " ⇒ "
+                    + (!powerAttempted ? "恢复失败（键盘服务不可用）" : powerOk ? "已下发" : "恢复失败（未确认）"));
             }
             bool hidOk = WpfBackend.ReapplySavedKeyboardRgb(saved.PowerOn, saved.Effect, saved.Light, saved.BrightnessPct, independentHid);
-            Logger.WriteError("[light-restore] 单键 RGB 按保存设置重放" + (hidOk ? "成功" : "失败（不重试）")
+            Logger.WriteLine("[light-restore] 单键 RGB 按保存设置重放" + (hidOk ? "成功" : "失败（不重试）")
                 + "（效果=" + saved.Effect + " 亮度=" + saved.RestoreBrightnessPercent + "%"
                 + (saved.BrightnessPct >= 0 ? "·精确值" : "·档位折算")
                 + " 电源=" + (saved.PowerOn ? "开" : "关") + "）");
@@ -280,7 +280,7 @@ internal static class LightingStartupRestore
                 }
             }
         }
-        Logger.WriteError("[light-restore] 键盘灯按保存设置重放" + (ok ? "成功" : "失败（不重试）")
+        Logger.WriteLine("[light-restore] 键盘灯按保存设置重放" + (ok ? "成功" : "失败（不重试）")
             + "（效果=" + saved.Effect + " 亮度=" + saved.Light + " 电源=" + (saved.PowerOn ? "开" : "关") + "）");
     }
 
@@ -319,7 +319,7 @@ internal static class LightingStartupRestore
             return;
         }
         bool ok = await RestoreOnceAsync(hw, topic, false, () => ApplyChannelAsync(hw, topic, channel, saved, label)).ConfigureAwait(false);
-        Logger.WriteError("[light-restore] " + label + " 按保存设置重放" + (ok ? "成功" : "失败（不重试）")
+        Logger.WriteLine("[light-restore] " + label + " 按保存设置重放" + (ok ? "成功" : "失败（不重试）")
             + "（效果=" + saved.Effect + " 亮度=" + saved.Light + " 电源=" + (saved.PowerOn ? "开" : "关") + "）");
     }
 

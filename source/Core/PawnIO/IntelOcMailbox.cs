@@ -33,7 +33,7 @@ namespace PawnIO;
 //       由 RuntimeCpuTuning.Apply 转成"本会话禁用该选项"（_denied）。
 //   * EncodeOffset/DecodeOffset —— mv × 1.024 四舍五入（AwayFromZero）取整，存 11 位补码；
 //                     范围 -150..0 mV，越界直接抛（绝不静默截断）。
-//   * Locked —— 命名互斥体 "Global\Access_Intel_OC_Mailbox"（1.5 s 超时，
+//   * Locked —— 先获取统一 MSR 事务锁，再获取 "Global\Access_Intel_OC_Mailbox"（1.5 s 超时，
 //                     AbandonedMutexException 当成功），与其它访问该邮箱的程序互斥。
 // ==============================================================================================
 internal sealed class IntelOcMailbox : IDisposable
@@ -120,6 +120,17 @@ internal sealed class IntelOcMailbox : IDisposable
 			return true;
 		});
 	}
+
+	internal uint CaptureOffset(int domain) => ReadDomain(domain, refresh: false).Value;
+
+	internal void RestoreOffsetSnapshot(int domain, uint snapshot) => Locked(() =>
+	{
+		ValidateDomain(domain);
+		uint current = Command(16, domain, 0u);
+		const uint mask = 0xFFE00000u;
+		WriteVerified(domain, (current & ~mask) | (snapshot & mask), current);
+		return true;
+	});
 
 	private static InvalidOperationException Changed(int domain)
 	{
@@ -259,6 +270,7 @@ internal sealed class IntelOcMailbox : IDisposable
 
 	private T Locked<T>(Func<T> action)
 	{
+		using var transaction = IntelMsrAccess.Enter();
 		bool flag;
 		try
 		{

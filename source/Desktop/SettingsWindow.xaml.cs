@@ -129,6 +129,7 @@ public partial class SettingsWindow : Window
         }
         _owner.BackendReady += OwnerBackendReady;
         MROToolkit.Update.UpdateChecker.UpdateAvailabilityChanged += OnUpdateAvailabilityChanged;
+        AppTheme.ThemeChanged += RefreshOverlayPreviewTheme;
         if (!_embedded)
         {
             Closed += (_, _) => CleanupSubscriptions();
@@ -202,6 +203,7 @@ public partial class SettingsWindow : Window
         _owner.BackendReady -= OwnerBackendReady;
         OverlayWindow.ItemMaskChanged -= OnOverlayItemMaskChanged;
         MROToolkit.Update.UpdateChecker.UpdateAvailabilityChanged -= OnUpdateAvailabilityChanged;
+        AppTheme.ThemeChanged -= RefreshOverlayPreviewTheme;
     }
 
     private Window? DialogOwner()
@@ -581,9 +583,7 @@ public partial class SettingsWindow : Window
             }
             OverlayOpacitySlider.Value = opacity;
             OverlayOpacityText.Text = opacity + "%";
-            OverlayLockCheck.IsChecked = _owner?.WideOverlayLocked == true;
-            OverlaySingleLineLabel.Text = WpfStrings.SettingsSingleLineLayout;
-            OverlaySingleLineCheck.IsChecked = OverlayWindow.ReadSavedSingleLine();
+            LoadOverlayLayoutState();
             LoadOverlayItems();
             _overlaySyncing = true;
             // 点悬浮窗会改显示项目，设置这里跟着同步勾选。
@@ -666,7 +666,7 @@ public partial class SettingsWindow : Window
             return;
         }
         // 档位只决定行内项目，电池开关保持用户当前勾选。
-        int mask = OverlayWindow.PresetFor(OverlayValues().Mode) | (SelectedItemMask() & OverlayWindow.ItemBattery);
+        int mask = OverlayWindow.PresetFor(OverlayValues().Mode) | (SelectedItemMask() & (OverlayWindow.ItemBattery | OverlayWindow.ItemsFrames | OverlayWindow.ItemClock | OverlayWindow.ItemsNetwork));
         MROToolkit.AppConfig.Set("overlay_items", mask | OverlayWindow.ItemsMarker);
         ApplyItemChecks(mask);
         _owner.ApplyOverlayItems(mask);
@@ -678,56 +678,9 @@ public partial class SettingsWindow : Window
         ApplyItemChecks(OverlayWindow.ResolveSavedItems(mode));
     }
 
-    private void ApplyItemChecks(int mask)
-    {
-        _overlaySyncing = true;
-        try
-        {
-            OverlayItemCpuTemp.IsChecked = (mask & OverlayWindow.ItemCpuTemp) != 0;
-            OverlayItemCpuFreq.IsChecked = (mask & OverlayWindow.ItemCpuFreq) != 0;
-            OverlayItemCpuRpm.IsChecked = (mask & OverlayWindow.ItemCpuRpm) != 0;
-            OverlayItemCpuDuty.IsChecked = (mask & OverlayWindow.ItemCpuDuty) != 0;
-            OverlayItemCpuPower.IsChecked = (mask & OverlayWindow.ItemCpuPower) != 0;
-            OverlayItemCpuUsage.IsChecked = (mask & OverlayWindow.ItemCpuUsage) != 0;
-            OverlayItemCpuMemory.IsChecked = (mask & OverlayWindow.ItemCpuMemory) != 0;
-            OverlayItemGpuTemp.IsChecked = (mask & OverlayWindow.ItemGpuTemp) != 0;
-            OverlayItemGpuFreq.IsChecked = (mask & OverlayWindow.ItemGpuFreq) != 0;
-            OverlayItemGpuRpm.IsChecked = (mask & OverlayWindow.ItemGpuRpm) != 0;
-            OverlayItemGpuDuty.IsChecked = (mask & OverlayWindow.ItemGpuDuty) != 0;
-            OverlayItemGpuPower.IsChecked = (mask & OverlayWindow.ItemGpuPower) != 0;
-            OverlayItemGpuUsage.IsChecked = (mask & OverlayWindow.ItemGpuUsage) != 0;
-            OverlayItemGpuMemory.IsChecked = (mask & OverlayWindow.ItemGpuMemory) != 0;
-            OverlayItemBattery.IsChecked = (mask & OverlayWindow.ItemBattery) != 0;
-        }
-        catch
-        {
-        }
-        finally
-        {
-            _overlaySyncing = false;
-        }
-    }
+    private void ApplyItemChecks(int mask) => RenderOverlayItems(mask);
 
-    private int SelectedItemMask()
-    {
-        int mask = 0;
-        if (OverlayItemCpuTemp.IsChecked == true) mask |= OverlayWindow.ItemCpuTemp;
-        if (OverlayItemCpuFreq.IsChecked == true) mask |= OverlayWindow.ItemCpuFreq;
-        if (OverlayItemCpuRpm.IsChecked == true) mask |= OverlayWindow.ItemCpuRpm;
-        if (OverlayItemCpuDuty.IsChecked == true) mask |= OverlayWindow.ItemCpuDuty;
-        if (OverlayItemCpuPower.IsChecked == true) mask |= OverlayWindow.ItemCpuPower;
-        if (OverlayItemCpuUsage.IsChecked == true) mask |= OverlayWindow.ItemCpuUsage;
-        if (OverlayItemCpuMemory.IsChecked == true) mask |= OverlayWindow.ItemCpuMemory;
-        if (OverlayItemGpuTemp.IsChecked == true) mask |= OverlayWindow.ItemGpuTemp;
-        if (OverlayItemGpuFreq.IsChecked == true) mask |= OverlayWindow.ItemGpuFreq;
-        if (OverlayItemGpuRpm.IsChecked == true) mask |= OverlayWindow.ItemGpuRpm;
-        if (OverlayItemGpuDuty.IsChecked == true) mask |= OverlayWindow.ItemGpuDuty;
-        if (OverlayItemGpuPower.IsChecked == true) mask |= OverlayWindow.ItemGpuPower;
-        if (OverlayItemGpuUsage.IsChecked == true) mask |= OverlayWindow.ItemGpuUsage;
-        if (OverlayItemGpuMemory.IsChecked == true) mask |= OverlayWindow.ItemGpuMemory;
-        if (OverlayItemBattery.IsChecked == true) mask |= OverlayWindow.ItemBattery;
-        return mask;
-    }
+    private int SelectedItemMask() => _overlayItemChecks.Where(pair => pair.Value.IsChecked == true).Aggregate(0, (mask, pair) => mask | pair.Key);
 
     private void OverlayItem_Click(object sender, RoutedEventArgs e)
     {
@@ -738,6 +691,7 @@ public partial class SettingsWindow : Window
         int mask = SelectedItemMask();
         MROToolkit.AppConfig.Set("overlay_items", mask | OverlayWindow.ItemsMarker);
         _owner?.ApplyOverlayItems(mask);
+        RenderOverlayPreview(mask);
     }
 
     /// <summary>悬浮窗那边点了切换：把勾选和档位一起拉回来，避免界面与实际显示不一致。</summary>
@@ -776,6 +730,7 @@ public partial class SettingsWindow : Window
             OverlayOpacityText.Text = ((int)Math.Round(e.NewValue)) + "%";
         }
         ApplyOverlayValues();
+        if (!_overlaySyncing) RenderOverlayPreview(SelectedItemMask());
     }
 
     private void OverlayInterval_Changed(object sender, SelectionChangedEventArgs e)
@@ -787,18 +742,6 @@ public partial class SettingsWindow : Window
     {
         _owner.ToggleOverlayFromSettings();
         Status(WpfStrings.OverlayStateToggled);
-    }
-
-    private void OverlaySingleLine_Click(object sender, RoutedEventArgs e)
-    {
-        _owner?.SetOverlaySingleLine(OverlaySingleLineCheck.IsChecked == true);
-    }
-
-    private void OverlayLock_Click(object sender, RoutedEventArgs e)
-    {
-        bool locked = OverlayLockCheck.IsChecked == true;
-        _owner?.SetOverlayLockedFromSettings(locked);
-		Status(locked ? WpfStrings.SettingsOverlayLocked : WpfStrings.SettingsOverlayUnlocked);
     }
 
     private void OverlayReset_Click(object sender, RoutedEventArgs e)

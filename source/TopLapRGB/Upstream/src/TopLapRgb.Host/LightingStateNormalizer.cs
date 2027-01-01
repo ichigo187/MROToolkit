@@ -43,12 +43,16 @@ internal static class LightingStateNormalizer
         if (!double.IsFinite(g.SyncCanvasAspect) || g.SyncCanvasAspect <= 0) g.SyncCanvasAspect = 16.0 / 9.0;
         g.ScreenBackendPref = LightingOptions.NormalizeScreenBackendPref(g.ScreenBackendPref);
         g.LogLevel = LightingOptions.NormalizeLogLevel(g.LogLevel);
-        g.Screen ??= new ScreenSettings();
+        g.Screen = g.Screen ?? new ScreenSettings();
+        g.Screen.Normalize();
         if (g.Window is { } w && (w.Width <= 0 || w.Height <= 0 || w.X <= -30000 || w.Y <= -30000))
             g.Window = null;
-        g.KeyGroups = KeyGroupRules.Normalize(g.KeyGroups);
+        g.KeyGroups = NormalizeKeyGroups(g.KeyGroups);
+        g.SystemRules = SystemRuleNormalizer.Normalize(g.SystemRules);
         return g;
     }
+
+    internal static List<KeyGroup> NormalizeKeyGroups(IEnumerable<KeyGroup>? groups) => KeyGroupRules.Normalize(groups);
 
     internal static DeviceLightingState NormalizeDevice(DeviceLightingState s)
     {
@@ -69,9 +73,7 @@ internal static class LightingStateNormalizer
         s.ControlSource = s.ControlSource is DeviceControlSource.Software or DeviceControlSource.Firmware or DeviceControlSource.Native
             ? s.ControlSource : DeviceControlSource.Software;
         s.SyncMode = HotkeyConfigJson.NormalizeSyncMode(s.SyncMode);
-        var r = s.CoordRect ?? new CoordRect();
-        static float Clamp01(float v) => float.IsFinite(v) ? Math.Clamp(v, 0f, 1f) : 0f;
-        s.CoordRect = new CoordRect(Clamp01(r.X), Clamp01(r.Y), Clamp01(r.W), Clamp01(r.H));
+        s.CoordRect = NormalizeCoordRect(s.CoordRect);
         s.Layers ??= new List<LayerState>();
         s.Layers.RemoveAll(l => l == null);
         s.LayoutId ??= "";
@@ -79,4 +81,19 @@ internal static class LightingStateNormalizer
     }
 
     internal static bool IsValidPort(int port) => port == 0 || (port >= 1024 && port <= 65535);
+
+    private const float MaxCoordExtent = 16f;
+
+    internal static CoordRect NormalizeCoordRect(CoordRect? r)
+    {
+        if (r is null
+            || !float.IsFinite(r.X) || !float.IsFinite(r.Y) || !float.IsFinite(r.W) || !float.IsFinite(r.H)
+            || !(r.W > 1e-4f) || !(r.H > 1e-4f))
+            return new CoordRect();
+        return new CoordRect(
+            Math.Clamp(r.X, 0f, MaxCoordExtent),
+            Math.Clamp(r.Y, 0f, MaxCoordExtent),
+            Math.Clamp(r.W, 0f, MaxCoordExtent),
+            Math.Clamp(r.H, 0f, MaxCoordExtent));
+    }
 }

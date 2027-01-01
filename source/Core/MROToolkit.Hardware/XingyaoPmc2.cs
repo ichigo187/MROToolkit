@@ -1,16 +1,13 @@
 using System;
 using System.Diagnostics;
-using System.IO;
 using System.Text;
 using System.Threading;
-using PawnIO;
 
 namespace MROToolkit.Hardware;
 
 /// <summary>星耀 14（P916F）的 PMC2 电池限充读写。诊断可另从 ACPI-EC 读取阈值。</summary>
 internal static partial class XingyaoPmc2
 {
-	private const string ModuleFileName = "MROToolkit.XingyaoPmc2.bin";
 	private const string MutexName = @"Global\Access_ISABUS.HTP.Method";
 
 	private const short DataPort = 0x68;
@@ -289,27 +286,8 @@ internal static partial class XingyaoPmc2
 			detail = "此通道仅用于星耀 14 P916F";
 			return false;
 		}
-		try
-		{
-			using PawnIOWrapper? pawn = TryOpenPawnIo(out string pawnDetail);
-			if (pawn != null)
-			{
-				bool success = WithPmcLock((out string note) => transaction(
-					(byte subcommand, out byte value, out string readDetail) => ReadPawnCharge(pawn, subcommand, out value, out readDetail),
-					(byte command, byte value, out string writeDetail) => ExecutePawn(pawn, "ioctl_charge_set",
-						new ulong[] { command, value }, null, out writeDetail), out note), out detail);
-				detail = "PawnIO · " + detail;
-				return success;
-			}
-			usedInpOut = true;
-			Logger.WriteLineIfChanged("xingyao-charge-inpout", "[xingyao-pmc2] 回退至 InpOutx64：" + pawnDetail);
-			return RunInpOut(transaction, downloadIfMissing, out detail);
-		}
-		catch (Exception ex)
-		{
-			detail = "星耀限充通道失败：" + ex.GetType().Name + " · " + ex.Message;
-			return false;
-		}
+		usedInpOut = true;
+		return RunInpOut(transaction, downloadIfMissing, out detail);
 	}
 
 	private static bool RunInpOut(Transaction transaction, bool downloadIfMissing, out string detail)
@@ -330,54 +308,6 @@ internal static partial class XingyaoPmc2
 			detail = "InpOutx64 · " + ex.Message;
 			return false;
 		}
-	}
-
-	private static PawnIOWrapper? TryOpenPawnIo(out string detail)
-	{
-		using Stream? module = PawnIOModuleLoader.Open(ModuleFileName);
-		if (module == null)
-		{
-			detail = "缺少 PawnIO 星耀模块";
-			return null;
-		}
-		using var buffer = new MemoryStream();
-		module.CopyTo(buffer);
-		var pawn = new PawnIOWrapper();
-		bool loaded = false;
-		try
-		{
-			PawnIOWrapper.ConnectResult connection = pawn.Connect();
-			loaded = connection == PawnIOWrapper.ConnectResult.OK && pawn.LoadModule(buffer.ToArray());
-			detail = loaded ? "" : $"PawnIO 模块未就绪 · {connection} · Win32={pawn.LastError}";
-			return loaded ? pawn : null;
-		}
-		finally
-		{
-			if (!loaded)
-				pawn.Dispose();
-		}
-	}
-
-	private static bool ReadPawnCharge(PawnIOWrapper pawn, byte subcommand, out byte value, out string detail)
-	{
-		ulong[] response = new ulong[1];
-		value = 0;
-		if (!ExecutePawn(pawn, "ioctl_charge_get", new ulong[] { subcommand }, response, out detail))
-			return false;
-		if (response[0] > byte.MaxValue)
-		{
-			detail = "PawnIO 限充回包超出字节范围";
-			return false;
-		}
-		value = (byte)response[0];
-		return true;
-	}
-
-	private static bool ExecutePawn(PawnIOWrapper pawn, string function, ulong[]? input, ulong[]? output, out string detail)
-	{
-		bool ok = pawn.Execute(function, input, output);
-		detail = ok ? "" : $"{function} 失败 · Win32={pawn.LastError}";
-		return ok;
 	}
 
 	private static bool WithPmcLock(LockedOperation operation, out string detail)

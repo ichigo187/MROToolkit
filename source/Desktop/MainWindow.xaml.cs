@@ -1222,7 +1222,7 @@ public partial class MainWindow : Window
             //    只在“卡片还没建且现在支持”时补建，避免每次重连都重建整张电池卡。
             if (_owner != null
                 && ((_chargeLimitText == null && _owner.WideChargeLimitVisible)
-                    || (_chargeSlider == null && _owner.WideChargeExperimentSupported)
+                    || (_chargeSlider == null && _owner.ChargeSliderSupported)
                     || (_autoRefresh == null && _owner.SupportsAutoRefresh)
                     || !_miniledRowAdded))
             {
@@ -2071,7 +2071,7 @@ public partial class MainWindow : Window
             //  （ · 电池实验行能力位门控）：旧实现放在 `if (_owner.WideChargeLimitVisible)`
             //   之外 ⇒ 不支持的机型（非宝龙达白名单 / 10/16/20/30 系 / 无界非 8040 / Gen30）
             //   也会出现「可点但无下发」的控件 ⇒ 现在按能力位创建：不支持就一个控件都不建。
-            bool experimentSupported = _owner.WideChargeExperimentSupported;
+            bool experimentSupported = _owner.ChargeSliderSupported;
             if (experimentSupported)
             {
                 WrapPanel extraLimitRow = new() { Orientation = Orientation.Horizontal };
@@ -2091,7 +2091,7 @@ public partial class MainWindow : Window
             // 「无极限充」滑块只在该能力支持时创建（旧 WinForms 不支持时 RowCount=3、不建滑块行）。
             if (experimentSupported)
             {
-                (bool sliderOn, int sliderValue) = _owner.WideBatteryLimitSlider();
+                (_, int sliderValue) = _owner.WideBatteryLimitSlider();
                 _chargeSlider = new Slider
                 {
                     Minimum = 40,
@@ -2101,7 +2101,7 @@ public partial class MainWindow : Window
                     VerticalAlignment = VerticalAlignment.Center,
                     Margin = new Thickness(0, 0, 6, 0),
                     Style = (Style)FindResource("RoundSlider"),
-                    Visibility = (sliderOn && WpfBackend.ChargeLimitSliderAllowed) ? Visibility.Visible : Visibility.Collapsed
+                    Visibility = _owner.ChargeSliderVisible ? Visibility.Visible : Visibility.Collapsed
                 };
                 _chargeSlider.ValueChanged += (_, _) =>
                 {
@@ -2118,9 +2118,9 @@ public partial class MainWindow : Window
                     Style = (Style)FindResource("MutedText"),
                     Width = 46,
                     VerticalAlignment = VerticalAlignment.Center,
-                    Visibility = (sliderOn && WpfBackend.ChargeLimitSliderAllowed) ? Visibility.Visible : Visibility.Collapsed
+                    Visibility = _owner.ChargeSliderVisible ? Visibility.Visible : Visibility.Collapsed
                 };
-                Grid sliderRow = new() { Margin = new Thickness(0, 6, 0, 0), Visibility = (sliderOn && WpfBackend.ChargeLimitSliderAllowed) ? Visibility.Visible : Visibility.Collapsed };
+                Grid sliderRow = new() { Margin = new Thickness(0, 6, 0, 0), Visibility = _owner.ChargeSliderVisible ? Visibility.Visible : Visibility.Collapsed };
                 _chargeSliderRow = sliderRow;
                 sliderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 sliderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -2133,7 +2133,7 @@ public partial class MainWindow : Window
         // GCU 没有宝龙达阈值面板，但「无极限充」属于 EC 传输，必须单独显示。
         if (!_owner.WideChargeLimitVisible)
         {
-            bool gcuExperiment = _owner.WideChargeExperimentSupported;
+            bool gcuExperiment = _owner.ChargeSliderSupported;
             if (gcuExperiment)
             {
                 WrapPanel gcuExtraRow = new() { Orientation = Orientation.Horizontal };
@@ -2151,8 +2151,8 @@ public partial class MainWindow : Window
             }
             if (gcuExperiment)
             {
-                (bool gcuSliderOn, int gcuSliderValue) = _owner.WideBatteryLimitSlider();
-                _chargeSlider = new Slider { Minimum = 40, Maximum = 100, Value = gcuSliderValue, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0), Style = (Style)FindResource("RoundSlider"), Visibility = gcuSliderOn ? Visibility.Visible : Visibility.Collapsed };
+                (_, int gcuSliderValue) = _owner.WideBatteryLimitSlider();
+                _chargeSlider = new Slider { Minimum = 40, Maximum = 100, Value = gcuSliderValue, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0), Style = (Style)FindResource("RoundSlider"), Visibility = _owner.ChargeSliderVisible ? Visibility.Visible : Visibility.Collapsed };
                 _chargeSlider.ValueChanged += (_, _) =>
                 {
                     if (_syncingChargeSlider)
@@ -2162,8 +2162,8 @@ public partial class MainWindow : Window
                     _owner.WideSetBatteryLimitSlider((int)Math.Round(_chargeSlider.Value));
                     if (_chargeSliderText != null) _chargeSliderText.Text = (int)Math.Round(_chargeSlider.Value) + "%";
                 };
-                _chargeSliderText = new TextBlock { Text = gcuSliderValue + "%", Style = (Style)FindResource("MutedText"), Width = 46, VerticalAlignment = VerticalAlignment.Center, Visibility = gcuSliderOn ? Visibility.Visible : Visibility.Collapsed };
-                Grid gcuSliderRow = new() { Margin = new Thickness(0, 6, 0, 0), Visibility = gcuSliderOn ? Visibility.Visible : Visibility.Collapsed };
+                _chargeSliderText = new TextBlock { Text = gcuSliderValue + "%", Style = (Style)FindResource("MutedText"), Width = 46, VerticalAlignment = VerticalAlignment.Center, Visibility = _owner.ChargeSliderVisible ? Visibility.Visible : Visibility.Collapsed };
+                Grid gcuSliderRow = new() { Margin = new Thickness(0, 6, 0, 0), Visibility = _owner.ChargeSliderVisible ? Visibility.Visible : Visibility.Collapsed };
                 _chargeSliderRow = gcuSliderRow;
                 gcuSliderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 gcuSliderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -2992,7 +2992,8 @@ public partial class MainWindow : Window
         AppConfig.Set("calib_custom_icc", name);
         AppConfig.Flush();
         _owner?.NotifyCustomCalibrationChanged();
-        if (!IsWideBackendConnected && ScreenCalibrationToggle?.IsChecked == true && _owner != null)
+        if (ScreenCalibrationToggle?.IsChecked == true && _owner != null
+            && AppConfig.Get("calib_mode") == 999)
         {
             if (!await _owner.SetLocalCalibrationEnabledAsync(true))
             {
@@ -3237,13 +3238,14 @@ public partial class MainWindow : Window
 
     private void UpdateChargeSliderVisibility()
     {
+        bool sliderVisible = _owner?.ChargeSliderVisible == true;
         if (_chargeSlider != null && _chargeExperiment != null)
         {
-            _chargeSlider.Visibility = _chargeExperiment.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            _chargeSlider.Visibility = sliderVisible ? Visibility.Visible : Visibility.Collapsed;
         }
         if (_chargeSliderText != null && _chargeExperiment != null)
         {
-            _chargeSliderText.Visibility = _chargeExperiment.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            _chargeSliderText.Visibility = sliderVisible ? Visibility.Visible : Visibility.Collapsed;
         }
         if (_chargeSliderRow != null && _chargeSlider != null)
         {
@@ -3251,7 +3253,7 @@ public partial class MainWindow : Window
         }
         if (_chargeGatePin != null && _chargeExperiment != null)
         {
-            _chargeGatePin.Refresh(_chargeExperiment.IsChecked == true && WpfBackend.ChargeLimitSliderAllowed);
+            _chargeGatePin.Refresh(sliderVisible);
         }
         UpdateBluetoothBatteryGap();
     }
@@ -3322,13 +3324,13 @@ public partial class MainWindow : Window
             _displayToggleRow.Visibility = (miniledSupported || overdriveSupported) ? Visibility.Visible : Visibility.Collapsed;
         }
         // 只在这两项的可用性发生变化时落一行（默认日志级别可见），便于核对开关行为什么出现或消失。
-        Logger.WriteErrorIfChanged("display-toggle-row",
+        Logger.WriteLineIfChanged("display-toggle-row",
             "[display] 分区控光可用=" + (miniledSupported ? "是" : "否")
             + " · Overdrive 可用=" + (overdriveSupported ? "是" : "否")
             + " ⇒ 显示卡片开关行=" + ((miniledSupported || overdriveSupported) ? "显示" : "整行隐藏（标签/开关/提示都不显示）"));
         // 控制模式卡片（TongfangEC / TongfangGCU）的可见性同样只在翻转时落一行：门控在后端求值
         // （宝龙达声明为不支持），界面只读结论，不在前端再判一次硬件。
-        Logger.WriteErrorIfChanged("settings-control-mode",
+        Logger.WriteLineIfChanged("settings-control-mode",
             "[settings] 控制模式卡片=" + (_owner.ShowControlModeCard ? "显示" : "隐藏")
             + " · 依据=" + _owner.ControlModeCardReason);
         if (_miniledLabel != null)
@@ -3450,17 +3452,17 @@ public partial class MainWindow : Window
         if (_chargeHigh != null && !_chargeHigh.IsKeyboardFocusWithin) _chargeHigh.Text = highText2;
         if (_chargeStatus != null) _chargeStatus.Text = limitStatus2;
         if (_chargeExperiment != null) _chargeExperiment.IsChecked = experiment2;
-        (bool sliderOn, int sliderValue) = _owner.WideBatteryLimitSlider();
+        (_, int sliderValue) = _owner.WideBatteryLimitSlider();
         if (_chargeSlider != null)
         {
-            _chargeSlider.Visibility = (sliderOn && WpfBackend.ChargeLimitSliderAllowed) ? Visibility.Visible : Visibility.Collapsed;
+            _chargeSlider.Visibility = _owner.ChargeSliderVisible ? Visibility.Visible : Visibility.Collapsed;
             if (_chargeSliderRow != null)
             {
                 _chargeSliderRow.Visibility = _chargeSlider.Visibility;
             }
             if (_chargeSliderText != null)
             {
-                _chargeSliderText.Visibility = (sliderOn && WpfBackend.ChargeLimitSliderAllowed) ? Visibility.Visible : Visibility.Collapsed;
+                _chargeSliderText.Visibility = _owner.ChargeSliderVisible ? Visibility.Visible : Visibility.Collapsed;
                 _chargeSliderText.Text = sliderValue + "%";
             }
             UpdateBluetoothBatteryGap();
@@ -4397,9 +4399,9 @@ public partial class MainWindow : Window
         if (_owner == null || _lightingView == null) return;
         LightingOffBatteryToggle.IsChecked = _owner.WideLightOffOnBattery;
         bool? alwaysOn = _owner.Ip3BacklightAlwaysState;
-        _lightingView.LightingIdleControls.Visibility = _owner.UsesIp3Lighting || WpfBackend.KeyboardLightHardwareAutonomous
+        _lightingView.LightingIdleControls.Visibility = _lightingView.UsesTlrControl || _owner.UsesIp3Lighting || WpfBackend.KeyboardLightHardwareAutonomous
             ? Visibility.Collapsed : Visibility.Visible;
-        LightingOffBatteryToggle.Visibility = WpfBackend.KeyboardLightHardwareAutonomous ? Visibility.Collapsed : Visibility.Visible;
+        LightingOffBatteryToggle.Visibility = _lightingView.UsesTlrControl || WpfBackend.KeyboardLightHardwareAutonomous ? Visibility.Collapsed : Visibility.Visible;
         _lightingView.Ip3BacklightAlwaysSwitch.Visibility = alwaysOn.HasValue ? Visibility.Visible : Visibility.Collapsed;
         if (_lightingView.Ip3BacklightAlwaysSwitch.IsEnabled)
             _lightingView.Ip3BacklightAlwaysSwitch.IsChecked = alwaysOn == true;
@@ -4545,7 +4547,7 @@ public partial class MainWindow : Window
         };
     }
 
-    private static bool WideIsHidKeyboard()
+    internal static bool WideIsHidKeyboard()
     {
         // 判据只有服务层一处（Services/KeyboardChannelPolicy），窗口只做转发。
         return KeyboardChannelPolicy.IsHidKeyboard(MROToolkit.Desktop.Services.WpfBackend.HwOrProgram);
@@ -4556,7 +4558,7 @@ public partial class MainWindow : Window
     /// 非 HID、非宝龙达；无界 APU 白键盘，或固件效果表为空（<see cref="KeyboardFirmwareEffects.Visible" />）。
     /// 这类键盘只有「电源 + 4 档亮度」，没有 RGB 效果/颜色。
     /// </summary>
-    private static bool WideIsWhiteBacklightKeyboard()
+    internal static bool WideIsWhiteBacklightKeyboard()
     {
         var hw = MROToolkit.Desktop.Services.WpfBackend.HwOrProgram;
         if (hw?.IsIp3Mold == true) return hw.Ip3BacklightAvailable;

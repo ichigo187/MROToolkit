@@ -1477,6 +1477,7 @@ public static class HardwareControl
 			//    只有不是厂商给的（ = LHM/NVML 补的 ）才需要写回门面层
 			//   ⇒ GCU 机型（ 厂商值恒有效 ）走老分支 ⇒ 行为逐位不变
 			bool gpuTempFromVendor = false;
+			bool gpuTempFromCache = false;
 			//  （nvidia-smi 早期来源）：门面层这个值是不是程序自己写的 ——
 			//    必须分清，否则 `MarkExternalGpuTemp`（ 外部来源 ）写的值在下一轮会被
 			//      误判成" 厂商值" ⇒ LHM/NVML 永远不会再被读取（ 温度冻结在第一个外部值上 ）
@@ -1539,13 +1540,14 @@ public static class HardwareControl
 						gpuTempFilled = true;
 					}
 				}
-				if (!gpuTempFilled && nvidia.Awake && facadeIsOurs && hw.GpuTemp > 0
-					&& Environment.TickCount64 - _gpuTempExternalGoodTick <= GpuTempKeepAliveLimitMs)
+				if (!gpuTempFilled && !_preferIntegratedGpu && nvidia.Awake && facadeIsOurs && hw.GpuTemp > 0
+					&& Volatile.Read(ref _gpuTempExternalGoodTick) > 0
+					&& Environment.TickCount64 - Volatile.Read(ref _gpuTempExternalGoodTick) <= GpuTempKeepAliveLimitMs)
 				{
-					//  LHM/NVML 都还没就绪 ⇒ 沿用 nvidia-smi 早期来源写的那个值
-					//   ⇒ 冷启动那 31 秒不再显示「—」（ 值是真的、来源已在日志里记明 ）
+					// 短暂采样间隙沿用最近有效温度，缓存复用不延长有效期。
 					gpuTemp = hw.GpuTemp;
 					gpuTempFilled = true;
+					gpuTempFromCache = true;
 				}
 			}
 			//  （0.291.9 · 修"宝龙达机型 GPU 温度显示为「—」"）：
@@ -1558,7 +1560,11 @@ public static class HardwareControl
 			//       只在 `gpuTempFilled` 为真时打 ⇒ 没拿到就不打 ⇒ 界面照旧显示「—」（ 不谎报 ）
 			if (gpuTempFilled)
 			{
-				if (gpuTempFromVendor)
+				if (gpuTempFromCache)
+				{
+					hw.MarkGpuInfoReceived();
+				}
+				else if (gpuTempFromVendor)
 				{
 					//  老路：厂商值已经在 `hw` 里 ⇒ 只需要时间戳（ 与改动前逐字一致 ）
 					hw.MarkGpuInfoReceived();
@@ -1588,47 +1594,20 @@ public static class HardwareControl
 					//      （ 不刷屏：必须真的恢复过一次才会重记 ）
 					Interlocked.Exchange(ref _gpuTempExternalGoodTick, Environment.TickCount64);
 					Interlocked.Exchange(ref _gpuTempKeepAliveState, 0);
-					Logger.WriteTelemetry("bd-gpu-temp-ext",
-						$"GPU 温度（⭐ 非 GCU 来源）：⭐ 厂商未提供 ⇒ ⭐ 由 LHM/NVML 取到 {gpuTemp}℃"
-						+ " ⇒ ⭐ 已写回 hw.GpuTemp ＋ ⭐ 打时间戳 ✅（⭐ 主界面那行读的就是它 ✅）");
+					Logger.WriteTelemetry("gpu-temp-external", $"[gpu-temp] 外部采样温度 {gpuTemp}℃");
 					//  状态翻转（ 之前三个来源都没给 ⇒ 现在有了 ）⇒ 默认级别可见地记一行
 					if (Interlocked.Exchange(ref _gpuTempNoneLogged, 0) == 1)
 					{
-						Logger.WriteError($"GPU 温度：⭐ 已恢复 ✅ —— 现在能取到 {gpuTemp}℃"
-							+ "（⭐ 由 LHM/NVML 提供 ✅；⭐ 之前有一段三个来源都没给 ⚠️）");
+						Logger.WriteInfo($"[gpu-temp] 温度采样已恢复，当前 {gpuTemp}℃");
 					}
 				}
 			}
-			else
+
+			else if (!_preferIntegratedGpu && nvidia.Awake)
 			{
-				//  （0.291.9.1 · 定性日志）：三个来源全没给 ⇒ 界面会显示「—」
-				//    用 `WriteError` ⇒ 默认「仅错误」级别下也会落盘
-				//     （ 当前设备不用特意开 All 级；而 `WriteLine` 要看消息里有没有错误关键词
-				//       才判级别 ⇒ 不能保证可见 ）
-				//    用" 状态翻转" 只记一次 ⇒ 不会每 3 秒刷屏
 				if (Interlocked.Exchange(ref _gpuTempNoneLogged, 1) == 0)
-				{
-					//  （修「待机时 GPU 温度只显示 —」）：这里的关键是把两种完全不同的
-					//   状态分开 —— 用户已经指出原因：「 显卡没读数是因为占用低待机了」，
-					//   但" 待机"与" 真故障"在界面上长得一模一样（ 都是「—」）⇒ 观感像故障。
-					//    判据见 `NvmlHelper.TempUnavailableWhileDeviceAlive`：
-					//     ① 句柄拿得到（ 卡还在 ）＋ 温度查询没给有效值 ⇒ 低功耗/待机态
-					//     ② 连句柄都拿不到、或 NVML 已隔离 ⇒ 真故障 ⇒ 维持「—」
-					//    同时把温度专属返回码打出来 —— 这是"待机时 NVML 到底返回什么"的唯一证据
-					//     （ 既有 `_lastError` 只在四个查询全失败时更新 ⇒ 这个组合它记不到 ）
-					bool nvmlAliveNoTemp = NvmlHelper.TempUnavailableWhileDeviceAlive;
-					string verdict = nvmlAliveNoTemp
-						? "⇒ ⭐ 判定为**待机/低功耗态** ✅（⭐ 设备句柄有效、⭐ 只是温度这个查询没给值 ✅）"
-						: "⇒ ⭐ 未能判定为待机 ⚠️（⭐ 句柄也拿不到、⭐ 或 NVML 已隔离）⇒ ⭐ 维持「—」✅";
-					Logger.WriteError($"GPU 温度：⚠️ 厂商/LHM/NVML **三个来源都没给值** ⇒ 界面会显示「—」"
-						+ $"（⭐ 厂商值={hw.GpuTemp} · ⭐ LHM={(lhmMonitor.GpuTemperature.HasValue ? lhmMonitor.GpuTemperature.Value.ToString("F0") : "无")}"
-						+ $" · ⭐ NVML已隔离={NvmlHelper.Unavailable}"
-						+ $" · ⭐ 句柄有效={nvmlAliveNoTemp}"
-						+ $" · ⭐ 温度专属返回码={NvmlHelper.LastTempError}"
-						+ $"（⭐ -1=没查过 · ⭐ -2=返回成功但值无效/常见于低功耗 · ⭐ 0=成功 · ⭐ 其他=NVML 原始码））"
-						+ verdict
-						+ "；⭐ 本条只在开始取不到的那一刻记一次 ✅");
-				}
+					Logger.WriteLineThrottled("gpu-temp-unavailable",
+						$"[gpu-temp] 温度采样失败 · LHM={lhmMonitor.GpuTemperature} · nvidia-smi={nvidia.Temperature} · 查询状态={NvmlHelper.LastTempError}", 60000);
 			}
 		}
 		catch
@@ -1682,11 +1661,11 @@ public static class HardwareControl
 					// 占空比也要回写，否则宽屏/原版界面都恒显示 0%。
 					cpuFan = hw.CpuFanDuty;
 					gpuFan = hw.GpuFanDuty;
-					// 默认日志级别是「仅错误」⇒ 占空比这条证据必须用错误级、只在 0 与有值之间翻转时落一行。
+					// 占空比状态变化作为普通信息记录。
 					string dutyState = (hw.CpuFanDuty > 0 || hw.GpuFanDuty > 0) ? "有值" : "为 0";
 					if (Logger.TryMarkChanged("tongfang-ec-duty-state", dutyState))
 					{
-						Logger.WriteError("[fan] 主界面占空比状态=" + dutyState + " · CPU=" + hw.CpuFanDuty + "%/GPU=" + hw.GpuFanDuty + "%（来源=EC 0x75B/0x75C）");
+						Logger.WriteInfo("[fan] 主界面占空比状态=" + dutyState + " · CPU=" + hw.CpuFanDuty + "%/GPU=" + hw.GpuFanDuty + "%（来源=EC 0x75B/0x75C）");
 					}
 					Logger.WriteTelemetry("tongfang-ec-fan",
 						"[fan] GCU FanInfo 缺失 ⇒ EC 只读兜底：CPU=" + gcuCpuFanRpm + "rpm/" + hw.CpuFanDuty + "% · GPU=" + gcuGpuFanRpm + "rpm/" + hw.GpuFanDuty + "%");
@@ -1979,9 +1958,7 @@ public static class HardwareControl
 				//  超过上限 ⇒ 停止续命 ⇒ 界面照旧显示「—」⇒ 只记一次（状态翻转）
 				if (Interlocked.Exchange(ref _gpuTempKeepAliveState, 0) == 1)
 				{
-					Logger.WriteError($"GPU 温度：⚠️ **续命已到期**（⭐ 最近一次【外部来源】的有效读数是 {ageMs / 1000} 秒前 ⚠️）"
-						+ $" ⇒ ⭐ **不再沿用旧值**（⛔ 不再无限期显示它 ⚠️，⭐ 上限 {GpuTempKeepAliveLimitMs / 1000} 秒）；"
-						+ "⭐ 若此刻没有别的来源，界面就显示「—」✅（⭐ 下次一取到新的有效值就恢复 ✅）");
+					Logger.WriteLineThrottled("gpu-temp-cache-expired", "[gpu-temp] 温度采样失败，最近有效温度已超过 30 秒", 60000);
 				}
 				return;
 			}
@@ -1989,10 +1966,7 @@ public static class HardwareControl
 			hw.MarkGpuInfoReceived();
 			if (Interlocked.Exchange(ref _gpuTempKeepAliveState, 1) == 0)
 			{
-				Logger.WriteError($"GPU 温度：⭐ 本次采样失败（⭐ lhm-read 闸门 ⚠️）⇒ **暂用上一次的好值"
-					+ $" {hw.GpuTemp}℃ 继续显示** ✅（⭐ 已续命 {ageMs / 1000} 秒，"
-					+ $"⭐ 上限 {GpuTempKeepAliveLimitMs / 1000} 秒 ⚠️；"
-					+ "⛔ 未进入 LHM/NVML/EC/WMI 等原生层 ✅）；⭐ 本条只记一次 ✅");
+				Logger.WriteInfo($"[gpu-temp] 采样暂不可用，沿用最近温度 {hw.GpuTemp}℃（{ageMs / 1000} 秒前）");
 			}
 		}
 		catch
@@ -2797,7 +2771,7 @@ public static class HardwareControl
 			{
 				if (!_cpuPowerUseEnergyMeter)
 				{
-					Logger.WriteError("[cpu-power] LHM CPU 功耗固定 " + lhmPower + "W ⇒ 改用 Energy Meter " + energyMeterPower + "W");
+					Logger.WriteInfo("[cpu-power] LHM CPU 功耗固定 " + lhmPower + "W ⇒ 改用 Energy Meter " + energyMeterPower + "W");
 					_cpuPowerUseEnergyMeter = true;
 				}
 				_cpuPowerEnergyMissing = 0;

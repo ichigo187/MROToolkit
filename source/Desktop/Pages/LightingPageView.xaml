@@ -16,8 +16,14 @@
                     <Button x:Name="DeviceControlButton" Style="{StaticResource FlatButton}" Height="30"
                             Margin="0,0,8,0" VerticalAlignment="Center" DockPanel.Dock="Left" Visibility="Collapsed" />
                 <WrapPanel DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button x:Name="LightingConfigButton" Width="30" Height="30"
+                            Padding="0" Margin="0,0,8,0" Style="{StaticResource FlatButton}"
+                            ToolTip="灯光配置" Visibility="Collapsed" Click="LightingConfigButton_Click">
+                        <Path Width="17" Height="17" Stretch="Fill" Fill="{DynamicResource TextBrush}"
+                              Data="M2,4 L8,4 L8,2 L10,2 L10,4 L22,4 L22,6 L10,6 L10,8 L8,8 L8,6 L2,6 Z M2,11 L14,11 L14,9 L16,9 L16,11 L22,11 L22,13 L16,13 L16,15 L14,15 L14,13 L2,13 Z M2,18 L8,18 L8,16 L10,16 L10,18 L22,18 L22,20 L10,20 L10,22 L8,22 L8,20 L2,20 Z" />
+                    </Button>
                     <StackPanel x:Name="LightingIdleControls" Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="{x:Static loc:WpfStrings.LightingPageView_Text}" FontSize="12" VerticalAlignment="Center" />
+                        <TextBlock Text="灯效自动关闭时间" FontSize="12" VerticalAlignment="Center" />
                         <WrapPanel x:Name="LightingIdlePanel" Margin="6,0,0,0" VerticalAlignment="Center" />
                     </StackPanel>
                     <CheckBox x:Name="Ip3BacklightAlwaysSwitch" Content="{x:Static loc:WpfStrings.QuickBacklightAlways}"

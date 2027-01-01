@@ -9,4 +9,8 @@
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
   </PropertyGroup>
   <ItemGroup><ProjectReference Include="../Core/MROToolkit.Core.csproj" /></ItemGroup>
+  <Target Name="CreateRoleAppHosts" AfterTargets="Build">
+    <Copy SourceFiles="$(TargetDir)MROToolkit.GpuWorker.exe" DestinationFiles="$(TargetDir)MROToolkit.GpuSensorControl.exe" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(TargetDir)MROToolkit.GpuWorker.exe" DestinationFiles="$(TargetDir)MROToolkit.GpuSmiQuery.exe" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

@@ -19,6 +19,8 @@ internal static class EcGpuPower
     private static readonly int[] GpuPowerRegisters = { AddrDbCtrl, AddrTgpOffset, AddrDbFlag, AddrDbWatts };
     private static Capabilities? _smartApcCaps;
 
+    internal static bool SkipsCtgp(MechrevoHw? hw) => hw?.DgpuGeneration == DgpuGenerationKind.Gen40;
+
     internal static bool UsesSmartApcPower(MechrevoHw? hw) => hw is { IsTongfangFamily: true,
         IsGcuConnected: false, UsesBaolongda: false, IsIp3Mold: false,
         DgpuGeneration: DgpuGenerationKind.Gen30 or DgpuGenerationKind.Gen40 or DgpuGenerationKind.Gen50 }
@@ -184,12 +186,22 @@ internal static class EcGpuPower
             return false;
         }
         if (UsesSmartApcPower(hw))
-            return TryApplySmartApcPower(caps, baseTgp, dbWatts, dbOn, out detail);
+            return TryApplySmartApcPower(caps, baseTgp, dbWatts, dbOn, out detail, applyCtgp: !SkipsCtgp(hw));
 
         int targetBase = Math.Clamp(baseTgp, caps.FloorWatts, caps.BaseMaxWatts);
         int offset = caps.FullPower ? 0 : Math.Clamp(targetBase - caps.FloorWatts, 0, 100);
         int targetDb = dbOn ? Math.Clamp(dbWatts, 5, caps.DbMaxWatts) : 0;
         byte ctrl = dbOn && targetDb > 0 ? (byte)0x07 : (byte)0x05;
+        bool applyCtgp = !SkipsCtgp(hw);
+        if (!applyCtgp)
+        {
+            if (!AcpiDriverEc.TryReadByte(AddrDbCtrl, out byte currentCtrl))
+            {
+                detail = "无法读取当前动态加速控制状态";
+                return false;
+            }
+            ctrl = (byte)((currentCtrl & ~0x03) | (targetDb > 0 ? 0x03 : 0x01));
+        }
 
         if (!AcpiDriverEc.TryWriteByte(AddrDbFlag, 0xFF))
         {
@@ -197,14 +209,16 @@ internal static class EcGpuPower
             return false;
         }
         bool c = AcpiDriverEc.TryWriteByte(AddrDbCtrl, ctrl);
-        bool o = AcpiDriverEc.TryWriteByte(AddrTgpOffset, offset);
+        bool o = !applyCtgp || AcpiDriverEc.TryWriteByte(AddrTgpOffset, offset);
         bool w = AcpiDriverEc.TryWriteByte(AddrDbWatts, targetDb);
         bool cRead = AcpiDriverEc.TryReadByte(AddrDbCtrl, out byte ctrlBack);
-        bool oRead = AcpiDriverEc.TryReadByte(AddrTgpOffset, out byte offsetBack);
+        byte offsetBack = 0;
+        bool oRead = !applyCtgp || AcpiDriverEc.TryReadByte(AddrTgpOffset, out offsetBack);
         bool wRead = AcpiDriverEc.TryReadByte(AddrDbWatts, out byte wattsBack);
-        bool ok = c && o && w && cRead && oRead && wRead && ctrlBack == ctrl && offsetBack == offset && wattsBack == targetDb;
-        detail = "GPU " + (caps.FullPower ? "固定基频" : "可调基频")
+        bool ok = c && o && w && cRead && oRead && wRead && ctrlBack == ctrl && (!applyCtgp || offsetBack == offset) && wattsBack == targetDb;
+        detail = (applyCtgp ? "GPU " + (caps.FullPower ? "固定基频" : "可调基频")
             + " 基础=" + targetBase + "W（floor=" + caps.FloorWatts + " offset=" + offset + "）"
+            : "cTGP 调节已跳过")
             + " DB=" + targetDb + "W（max=" + caps.DbMaxWatts + " on=" + dbOn + "）"
             + " ctrl=0x" + ctrl.ToString("X2") + "/0x" + ctrlBack.ToString("X2")
             + " read=" + offsetBack + "/" + wattsBack
@@ -213,7 +227,7 @@ internal static class EcGpuPower
         return ok;
     }
 
-    private static bool TryApplySmartApcPower(Capabilities caps, int baseTgp, int dbWatts, bool dbOn, out string detail)
+    private static bool TryApplySmartApcPower(Capabilities caps, int baseTgp, int dbWatts, bool dbOn, out string detail, bool applyCtgp = true)
     {
         lock (GpuPowerGate)
         {
@@ -225,19 +239,9 @@ internal static class EcGpuPower
 
             int targetBase = Math.Clamp(baseTgp, caps.FloorWatts, caps.BaseMaxWatts);
             int targetDb = dbOn ? Math.Clamp(dbWatts, 0, caps.DbMaxWatts) : 0;
-            byte[] next = (byte[])old.Clone();
-            if (!caps.FullPower && targetBase > 0)
-            {
-                next[0] |= 0x04;
-                next[1] = (byte)(targetBase - caps.FloorWatts);
-            }
-            if (caps.DbMaxWatts > 0)
-            {
-                next[0] = (byte)((next[0] & ~0x03) | (targetDb > 0 ? 0x03 : 0x01));
-                next[2] = targetDb > 0 ? (old[2] == 0 ? byte.MaxValue : old[2]) : (byte)0;
-                next[3] = (byte)targetDb;
-            }
-            detail = $"GPU 功耗 {targetBase} W，动态加速 {targetDb} W";
+            byte[] next = CreateSmartApcTarget(caps, targetBase, targetDb, old, applyCtgp);
+            detail = applyCtgp ? $"GPU 功耗 {targetBase} W，动态加速 {targetDb} W"
+                : $"cTGP 调节已跳过，动态加速 {targetDb} W";
 
             // 先写参数，再写使能位。失败时按相同顺序恢复原值。
             int[] order = { 1, 2, 3, 0 };
@@ -251,7 +255,8 @@ internal static class EcGpuPower
                 if (!sent) break;
             }
             if (sent && AcpiDriverEc.TryReadMany(GpuPowerRegisters, out byte[] actual)
-                && (actual[0] & 7) == (next[0] & 7) && actual[1] == next[1]
+                && (actual[0] & (applyCtgp ? 7 : 3)) == (next[0] & (applyCtgp ? 7 : 3))
+                && (!applyCtgp || actual[1] == next[1])
                 && (caps.DbMaxWatts == 0 || (targetDb > 0 ? actual[2] != 0 : actual[2] == 0))
                 && actual[3] == next[3])
             {
@@ -276,6 +281,24 @@ internal static class EcGpuPower
             Logger.WriteError("[gpu-ctgp] " + detail + " · 恢复原值=" + restored);
             return false;
         }
+    }
+
+    internal static byte[] CreateSmartApcTarget(Capabilities caps, int targetBase, int targetDb, byte[] old, bool applyCtgp)
+    {
+        byte[] next = (byte[])old.Clone();
+        // 40 系只更新 DB 字段，保留 cTGP 偏移及其使能位。
+        if (applyCtgp && !caps.FullPower && targetBase > 0)
+        {
+            next[0] |= 0x04;
+            next[1] = (byte)(targetBase - caps.FloorWatts);
+        }
+        if (caps.DbMaxWatts > 0)
+        {
+            next[0] = (byte)((next[0] & ~0x03) | (targetDb > 0 ? 0x03 : 0x01));
+            next[2] = targetDb > 0 ? (old[2] == 0 ? byte.MaxValue : old[2]) : (byte)0;
+            next[3] = (byte)targetDb;
+        }
+        return next;
     }
 
     private const int AddrCtgpShadow = 0x788;
@@ -360,6 +383,11 @@ internal static class EcGpuPower
     internal static bool TryApplyMaxCtgp(MechrevoHw? hw, out string detail)
     {
         detail = "";
+        if (SkipsCtgp(hw))
+        {
+            detail = "40 系跳过 cTGP 调节";
+            return true;
+        }
         if (UsesSmartApcPower(hw))
         {
             if (!TryGetSmartApcPower(out Capabilities caps))

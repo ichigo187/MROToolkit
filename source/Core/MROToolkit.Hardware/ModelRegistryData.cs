@@ -87,7 +87,7 @@ public sealed class ModelRegistryData
 		ModelRegistryData modelRegistryData = Parse(streamReader.ReadToEnd());
 		try
 		{
-			Logger.WriteLine("[model-manifest] " + modelRegistryData.DescribeManifests());
+			Logger.WriteInfo("[model-manifest] " + modelRegistryData.DescribeManifests());
 		}
 		catch (Exception ex)
 		{

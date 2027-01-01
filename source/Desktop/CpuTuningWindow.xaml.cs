@@ -180,11 +180,10 @@ public partial class CpuTuningWindow : Window
         };
         Activated += (_, _) => RefreshModeBindCombos();
         InitializeTuningTabs();
-        if (!intelPreview && !embedded && CpuTuningService.ConflictDetail != null)
-            ContentRendered += async (_, _) => await HandleConflictAsync();
         if (intelPreview || CpuTuningService.IsIntel)
         {
             InitializeIntelVoltage(intelPreview);
+            RefreshCpuConflictState();
             return;
         }
         AutoApplyCheck.IsChecked = CpuTuningService.PerCoreAutoApplyEnabled;
@@ -326,11 +325,6 @@ public partial class CpuTuningWindow : Window
             return;
         }
         RefreshModeBindCombos();
-        if (CpuTuningService.ConflictDetail != null)
-        {
-            await HandleConflictAsync();
-            if (CpuTuningService.ConflictDetail != null) return;
-        }
         if (!_embeddedEntryConfirmed)
         {
             if (!CpuTuningService.SkipConflictNotice && !ConfirmTuningEntry(DialogOwner, null)) return;
@@ -382,17 +376,7 @@ public partial class CpuTuningWindow : Window
     {
         try
         {
-            string? conflict = CpuTuningService.ManualTuningBlockReason();
-            if (!CpuTuningService.SkipConflictNotice && !ConfirmTuningEntry(owner, conflict))
-            {
-                return;
-            }
-            conflict = CpuTuningService.ManualTuningBlockReason();
-            if (conflict != null)
-            {
-                reportError?.Invoke(conflict);
-                return;
-            }
+            if (!CpuTuningService.SkipConflictNotice && !ConfirmTuningEntry(owner, null)) return;
             CpuTuningWindow tuningWindow = new();
             if (owner != null)
             {
@@ -441,6 +425,25 @@ public partial class CpuTuningWindow : Window
         };
     }
 
+    private void RefreshCpuConflictState()
+    {
+        string? reason = _intelPreviewOffsets != null ? null
+            : CpuTuningService.ManualTuningBlockReason() ?? CpuTuningService.ConflictDetail;
+        CpuPage.IsEnabled = reason == null;
+        AutoApplyPanel.IsEnabled = reason == null;
+        CpuConflictText.Text = reason ?? "";
+        CpuConflictText.Visibility = reason != null && _activeTab == TuningTab.Cpu
+            ? Visibility.Visible : Visibility.Collapsed;
+        if (reason != null)
+        {
+            SaveSnapshotButton.IsEnabled = LoadSnapshotButton.IsEnabled = ResetButton.IsEnabled = false;
+        }
+        else if (!CpuTuningService.IsIntel)
+        {
+            SaveSnapshotButton.IsEnabled = LoadSnapshotButton.IsEnabled = ResetButton.IsEnabled = true;
+        }
+    }
+
     private bool _showingConflict;
 
     private async Task<bool> HandleConflictAsync()
@@ -467,6 +470,7 @@ public partial class CpuTuningWindow : Window
     {
         try
         {
+            RefreshCpuConflictState();
             CpuTuningProbe probe = refreshed ?? CpuTuningService.Probe();
             // 只显示一句摘要；完整探针细节放进 ToolTip，不再铺满窗口。
             CpuText.Text = probe.Cpu;
@@ -1468,7 +1472,7 @@ public partial class CpuTuningWindow : Window
     {
         if (IntelVoltagePanel.Visibility == Visibility.Visible)
         {
-            if (Confirm(WpfStrings.L("恢复本次修改前的电压偏移，并清除已保存的电压配置？", "Restore the original voltage offsets and clear the saved voltage settings?"),
+            if (Confirm(WpfStrings.L("恢复 Intel 调节参数，并清除已保存的电压、倍频和电流配置？", "Restore Intel tuning parameters and clear the saved voltage, ratio and current settings?"),
                     Title, MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
             {
                 await UpdateIntelVoltageAsync(restore: true);
@@ -1838,12 +1842,14 @@ public partial class CpuTuningWindow : Window
 
     private void SelectTab(TuningTab tab)
     {
+        RefreshCpuConflictState();
         TuningTab previousTab = _activeTab;
         if (_activeTab != tab)
         {
             ClearTransientStatus(StatusText);
         }
         _activeTab = tab;
+        CpuConflictText.Visibility = !CpuPage.IsEnabled && tab == TuningTab.Cpu ? Visibility.Visible : Visibility.Collapsed;
         CpuTabButton.IsChecked = tab == TuningTab.Cpu;
         GpuTabButton.IsChecked = tab == TuningTab.Gpu;
         PowerPlanTabButton.IsChecked = tab == TuningTab.PowerPlan;

@@ -157,9 +157,11 @@ internal sealed class BackendProbe : IDisposable
                 : null;
         }
         bool? ecPower = services?.Lighting.ResolveKeyboardSwitchState();
-        bool? hardwarePower = hw.UsesIp3Wmi && !hw.KeyboardStatusSeen
-            ? null
-            : ecPower ?? (Services.KeyboardChannelPolicy.IsHidKeyboard(hw) ? Services.WpfBackend.rgb?.KbPowerOn ?? hw.KeyboardPower : hw.KeyboardPower);
+        bool? hardwarePower = TopLapLightingService.OwnsKeyboard && TopLapLightingService.TryGetKeyboardState(out bool tlrKeyboardOn, out _)
+            ? tlrKeyboardOn
+            : hw.UsesIp3Wmi && !hw.KeyboardStatusSeen
+                ? null
+                : ecPower ?? (Services.KeyboardChannelPolicy.IsHidKeyboard(hw) ? Services.WpfBackend.rgb?.KbPowerOn ?? hw.KeyboardPower : hw.KeyboardPower);
         var quick = hw.QuickSwitches;
         bool? Channel(string key) => quick.TryGetValue(key, out bool on) ? on : null;
         bool? logoPower = Channel("logolight");
@@ -237,8 +239,6 @@ internal sealed class BackendProbe : IDisposable
                 }
                 MachineIdentity identity = BackendRouter.CurrentIdentity;
                 return identity.TongfangFamily
-                    && !identity.IsIntelNuc
-                    && !identity.IsUmi
                     && identity.ProcessorVendor != CpuVendorKind.Amd
                     && _hw.SupportsQuickSwitch(key);
             }

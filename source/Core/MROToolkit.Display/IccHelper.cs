@@ -293,7 +293,7 @@ public static class IccHelper
 		return list;
 	}
 
-	/// <summary>导入 ICC 到 customICC 目录，返回落地后的文件名；同名自动加序号。</summary>
+	/// <summary>导入 ICC 到 customICC 目录，覆盖同名文件并返回文件名。</summary>
 	public static string? ImportIcc(string sourcePath)
 	{
 		EnsureCustomIccDir();
@@ -305,27 +305,7 @@ public static class IccHelper
 			{
 				return fileName;
 			}
-			if (File.Exists(dest))
-			{
-				string stem = Path.GetFileNameWithoutExtension(fileName);
-				string ext = Path.GetExtension(fileName);
-				bool placed = false;
-				for (int i = 1; i < 1000; i++)
-				{
-					string candidate = Path.Combine(CustomIccDir, stem + " (" + i + ")" + ext);
-					if (!File.Exists(candidate))
-					{
-						dest = candidate;
-						placed = true;
-						break;
-					}
-				}
-				if (!placed)
-				{
-					return null;
-				}
-			}
-			File.Copy(sourcePath, dest, overwrite: false);
+			File.Copy(sourcePath, dest, overwrite: true);
 			return Path.GetFileName(dest);
 		}
 		catch (Exception ex)
@@ -592,8 +572,21 @@ public static class IccHelper
             string installed = Path.Combine(SpoolColorDir, name);
             if (File.Exists(installed) && !File.ReadAllBytes(installed).SequenceEqual(File.ReadAllBytes(profilePath)))
             {
-                Logger.WriteLine("ICC 同名配置内容冲突，请重命名后导入：" + name);
-                return false;
+                try
+                {
+                    File.Copy(profilePath, installed, overwrite: true);
+                    if (!File.ReadAllBytes(installed).SequenceEqual(File.ReadAllBytes(profilePath)))
+                    {
+                        Logger.WriteError("ICC 应用失败：同名配置替换校验失败 " + name);
+                        return false;
+                    }
+                    Logger.WriteLine("ICC 同名配置已替换：" + name);
+                }
+                catch (Exception ex)
+                {
+                    Logger.WriteError("ICC 应用失败：同名配置替换失败 " + name + " " + ex.Message);
+                    return false;
+                }
             }
             if (!File.Exists(installed) && !InstallColorProfileW(null, profilePath))
             {

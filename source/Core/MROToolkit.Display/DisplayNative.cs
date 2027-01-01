@@ -46,6 +46,18 @@ internal static class DisplayNative
 		&& technology != DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY.DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INDIRECT_VIRTUAL;
 
 	internal static bool TryHasActiveExternalDisplay(out bool hasExternal, out string reason)
+		=> TryHasActiveDisplay(false, out hasExternal, out reason);
+
+	internal static bool TryHasActiveInternalDisplay(out bool hasInternal, out string reason)
+		=> TryHasActiveDisplay(true, out hasInternal, out reason);
+
+	internal static bool IsInternalOutput(DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY technology) => technology is
+		DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY.DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL
+		or DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY.DISPLAYCONFIG_OUTPUT_TECHNOLOGY_LVDS
+		or DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY.DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED
+		or DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY.DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED;
+
+	private static bool TryHasActiveDisplay(bool internalDisplay, out bool hasExternal, out string reason)
 	{
 		hasExternal = false;
 		reason = "";
@@ -77,7 +89,8 @@ internal static class DisplayNative
 			for (int index = 0; index < pathsLength; index++)
 			{
 				if (!paths[index].targetInfo.targetAvailable) continue;
-				if (IsActiveExternalOutput(paths[index].targetInfo.outputTechnology))
+				var technology = paths[index].targetInfo.outputTechnology;
+				if (internalDisplay ? IsInternalOutput(technology) : IsActiveExternalOutput(technology))
 				{
 					hasExternal = true;
 					return true;

@@ -37,7 +37,7 @@ MROToolkit 以 **GPL-3.0-only** 分发。本文件列出随包或源码中使用
 | irusanov/ZenStates-Core                        | <https://github.com/irusanov/ZenStates-Core>                      | GPL-3.0                               | SMU 命令表 id/打包/顺序参考                                                                    |
 | leogx9r/ryzen_smu                              | <https://github.com/leogx9r/ryzen_smu>                            | GPL-2.0                               | 仅协议参考，未复制表达                                                                           |
 | kitsunyan/intel-undervolt                      | <https://github.com/kitsunyan/intel-undervolt>                    | GPL-3.0                               | Intel OC 邮箱（MSR 0x150）协议参考，代码为自行实现                                                    |
-| JamesCJ60/Universal-x86-Tuning-Utility         | <https://github.com/JamesCJ60/Universal-x86-Tuning-Utility>       | GPL-3.0                               | SMU 路由参考                                                                              |
+| JamesCJ60/Universal-x86-Tuning-Utility         | <https://github.com/JamesCJ60/Universal-x86-Tuning-Utility>       | GPL-3.0                               | SMU 路由、Intel MSR 倍频与旧式 VR 电流控制参考                                                |
 | FlyGoat/RyzenAdj                               | <https://github.com/FlyGoat/RyzenAdj>                             | LGPL-3.0                              | AMD SMU 数值与命令参考                                                                       |
 | coreboot / torvalds-linux `bitland-mifs-wmi.c` | <https://github.com/torvalds/linux>                               | GPL-2.0                               | 旧版 MICommonInterface 协议参考                                                             |
 | tomups/watercooler-manager                     | <https://github.com/tomups/watercooler-manager>                   | GPL-3.0                               | BLE 水冷 GATT 布局参考                                                                      |
@@ -87,3 +87,9 @@ MROToolkit 以 **GPL-3.0-only** 分发。本文件列出随包或源码中使用
 - LGPL-2.1 的嵌入模块属于静态包含，处理方式见 §3 第 3 条。
 - Zentwik 的 Apache-2.0 许可全文随软件分发，归属与许可文本见 `source\LICENSES\APACHE-2.0.txt`。
 - TopLapRGB 的键盘布局与灯效控制样式参考使用 Apache-2.0，许可全文见 `source\LICENSES\APACHE-2.0.txt`；Lucide 图标使用 ISC，许可全文见 `source\LICENSES\ISC-Lucide.txt`。
+
+## PresentMon 2.6.0
+
+- 用于悬浮窗的帧事件采集，以独立进程运行。
+- 项目地址 https://github.com/GameTechDev/PresentMon
+- MIT 许可，版权归 Intel Corporation，全文见 `source/LICENSES/MIT-PresentMon.txt`。

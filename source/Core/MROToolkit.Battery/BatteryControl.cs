@@ -78,7 +78,7 @@ public static class BatteryControl
 	{
 		if (XingyaoPmc2.IsXingyaoPlatform()) return;
 		// 本方法是所有自动路径
-		// 的唯一出口 —— 开机 Program.SetAutoModes(init:true)、会话结束 SystemEvents_SessionEnding，
+		// 的唯一出口 —— 开机 Program.SetAutoModes(init:true)，
 		// 以及 SettingsForm.HandlePowerBroadcast 的挂起恢复/合盖/显示器点亮三处。
 		// 改动前它们无条件下发 EC：按 config.charge_limit 直写 0x7B9（甚至写 0=不限制），即使用户两个
 		// 开关都关（EC 直写方式并未生效、充电上限由 GCU 官方路径负责）也会把 GCU 侧刚确立的值覆写掉。
