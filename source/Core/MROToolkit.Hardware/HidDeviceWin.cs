@@ -330,6 +330,7 @@ public class HidDeviceWin : IDisposable
 
 	public virtual bool SetFeature(byte[] report)
 	{
+		if (ExternalLightingControl.Blocks(VendorID, ProductID, UsagePage)) return false;
 		if (MROToolkit.Helpers.OfficialConsoleIsolation.EcReadOnly) return false;
 		if (_handle != null)
 		{
@@ -349,6 +350,7 @@ public class HidDeviceWin : IDisposable
 
 	public virtual bool Write(byte[] report)
 	{
+		if (ExternalLightingControl.Blocks(VendorID, ProductID, UsagePage)) return false;
 		if (MROToolkit.Helpers.OfficialConsoleIsolation.EcReadOnly) return false;
 		if (_handle == null)
 		{

@@ -15,10 +15,14 @@ public partial class CpuTuningWindow
     private static readonly CpuTuningOption[] IntelVoltageFields =
     [
         new("intel-core", "CpuTuneCore", CpuTuningService.IntelVoltageMinMv, CpuTuningService.IntelVoltageMaxMv, "mV", null, false),
-        new("intel-cache", "CpuTuneCache", CpuTuningService.IntelVoltageMinMv, CpuTuningService.IntelVoltageMaxMv, "mV", null, false)
+        new("intel-cache", "CpuTuneCache", CpuTuningService.IntelVoltageMinMv, CpuTuningService.IntelVoltageMaxMv, "mV", null, false),
+        new("intel-p-ratio", "intel-p-ratio", 8, 58, "×", null, false),
+        new("intel-e-ratio", "intel-e-ratio", 8, 41, "×", null, false),
+        new("intel-ring-ratio", "intel-ring-ratio", 4, 45, "×", null, false),
+        new("intel-vr-current", "intel-vr-current", 1, 300, "A", null, false)
     ];
 
-    private static readonly decimal[] PreviewOriginalOffsets = [-40m, -25m];
+    private static readonly decimal[] PreviewOriginalOffsets = [-40m, -25m, 58m, 41m, 45m, 0m];
     private decimal[]? _intelPreviewOffsets;
     private readonly Dictionary<string, int> _intelPreviewSaved = new();
     private bool _intelPreviewAutoApply;
@@ -32,12 +36,12 @@ public partial class CpuTuningWindow
 
     private void InitializeIntelVoltage(bool preview)
     {
-        Width = 600;
-        Height = 545;
+        Width = 680;
+        Height = 900;
         MinWidth = 535;
         MinHeight = 380;
         OptionsPanel.Visibility = Visibility.Collapsed;
-        Grid.SetRow(TuningActions, 1);
+        Grid.SetRow(TuningActions, 2);
         TuningActions.Margin = new Thickness(0, 8, 0, 0);
         SaveSnapshotButton.Content = WpfStrings.L("保存", "Save");
         LoadSnapshotButton.Content = WpfStrings.L("应用存档", "Apply saved");
@@ -50,9 +54,13 @@ public partial class CpuTuningWindow
         ResetButton.Content = WpfStrings.L("恢复原值", "Restore original");
         ResetButton.IsEnabled = false;
         IntelVoltageHeading.Text = WpfStrings.L("Intel 电压偏移", "Intel voltage offsets");
+        IntelVoltageHeading.Visibility = Visibility.Visible;
+        CpuTuningHeading.Text = WpfStrings.L("Intel 处理器调节", "Intel processor tuning");
+        IntelClockHeading.Text = WpfStrings.L("频率上限", "Frequency limits");
+        IntelCurrentHeading.Text = WpfStrings.L("电流限制", "Current limit");
         IntelVoltageHint.Text = WpfStrings.L(
-            "负值降低电压，0 mV 表示无偏移。应用后生效，保存后可用于开机自动应用。",
-            "Negative offsets lower voltage. 0 mV leaves voltage unchanged. Save offsets to use them at startup.");
+            "仅应用已修改的项目。倍率上限保留原有低频档位，保存后可用于开机自动应用。",
+            "Only edited controls are applied. Ratio limits retain lower original ratios. Save settings to apply them at startup.");
         if (preview)
         {
             Title += WpfStrings.L(" · Intel 界面预览", " · Intel UI preview");
@@ -62,7 +70,10 @@ public partial class CpuTuningWindow
             RenderIntelPreview();
             return;
         }
-        Loaded += async (_, _) => await UpdateIntelVoltageAsync();
+        if (!_embedded)
+        {
+            Loaded += async (_, _) => await UpdateIntelVoltageAsync();
+        }
     }
 
     private async void IntelVoltageApply_Click(object sender, RoutedEventArgs e)
@@ -84,16 +95,18 @@ public partial class CpuTuningWindow
         {
             return;
         }
-        IntelVoltageRow? otherRow = row == null ? null : _intelRows.FirstOrDefault(candidate => candidate.Id != row.Id);
+        string? appliedId = row?.Id;
         if (_intelPreviewOffsets is { } preview)
         {
             if (restore)
             {
                 PreviewOriginalOffsets.CopyTo(preview, 0);
                 _intelPreviewSaved.Clear();
+                foreach (IntelVoltageRow previousRow in _intelRows) previousRow.Edited = false;
             }
             else if (applySaved)
             {
+                foreach (IntelVoltageRow previousRow in _intelRows) previousRow.Edited = false;
                 for (int i = 0; i < IntelVoltageFields.Length; i++)
                 {
                     if (_intelPreviewSaved.TryGetValue(IntelVoltageFields[i].Id, out int offset))
@@ -104,14 +117,27 @@ public partial class CpuTuningWindow
             }
             else if (row is { CanApply: true })
             {
-                int index = row.Id == "intel-core" ? 0 : 1;
+                int index = Array.FindIndex(IntelVoltageFields, field => field.Id == row.Id);
                 preview[index] = row.SliderValue;
                 _intelPreviewSaved[row.Id] = row.SliderValue;
             }
-            RenderIntelPreview(otherRow);
-            StatusText.Text = restore ? WpfStrings.L("已模拟恢复原值并清除存档", "Original offsets restored and settings cleared (preview)")
-                : applySaved ? WpfStrings.L("已模拟应用存档", "Saved offsets applied (preview)")
-                : row != null ? WpfStrings.L("已模拟应用并保存电压偏移", "Offset applied and saved (preview)") : string.Empty;
+            RenderIntelPreview(appliedId);
+            if (restore)
+            {
+                ShowLiveStatus(WpfStrings.L("已恢复原值并清除存档（预览）。", "Original offsets restored and settings cleared (preview)."));
+            }
+            else if (applySaved)
+            {
+                ShowLiveStatus(WpfStrings.L("已应用存档（预览）。", "Saved offsets applied (preview)."));
+            }
+            else if (row != null)
+            {
+                ShowLiveStatus(WpfStrings.L("已应用并保存（预览）。", "Applied and saved (preview)."));
+            }
+            else
+            {
+                ClearTransientStatus(StatusText);
+            }
             return;
         }
 
@@ -122,8 +148,7 @@ public partial class CpuTuningWindow
         SaveSnapshotButton.IsEnabled = false;
         LoadSnapshotButton.IsEnabled = false;
         AutoApplyCheck.IsEnabled = false;
-        StatusText.Text = WpfStrings.L("正在读取 Intel 电压偏移…", "Reading Intel voltage offsets…");
-        StatusText.ToolTip = null;
+        ShowLiveStatus(WpfStrings.L("正在读取 Intel 调节参数…", "Reading Intel tuning settings…"));
         try
         {
             string? id = row?.Id;
@@ -135,17 +160,22 @@ public partial class CpuTuningWindow
                     : id != null ? CpuTuningService.ApplyAndSaveIntelVoltage(id, offset) : null;
                 return (CpuTuningService.ProbeIntelVoltage(), CpuTuningService.HasChanges, change);
             });
-            RenderIntelVoltage(probe, changed, otherRow);
+            RenderIntelVoltage(probe, changed,
+                result is { Success: true, Verified: true } ? appliedId : null,
+                useCurrent: result is { Success: true, Verified: true } && (restore || applySaved));
             if (result != null && await HandleConflictAsync()) return;
             if (result is not null && !IsIntelXtuBlocked(probe.StatusKey))
             {
-                StatusText.Text = !result.Verified
-                    ? WpfStrings.L("操作未完成。将鼠标移到此处查看原因。", "Voltage operation did not complete. Hover here for details.")
-                    : !result.Success ? WpfStrings.L("已确认电压回读，存档更新失败。", "Voltage readback verified. Could not update saved settings.")
-                    : restore ? WpfStrings.L("已恢复原值并清除存档", "Original offsets restored and saved settings cleared")
-                    : applySaved ? WpfStrings.L("已应用存档并回读确认", "Saved offsets applied and verified")
-                    : WpfStrings.L("已应用并保存电压偏移", "Voltage offset applied and saved");
-                StatusText.ToolTip = result.Detail;
+                string summary = !result.Verified
+                    ? WpfStrings.L("调节未完成。", "The operation did not complete.")
+                    : !result.Success
+                        ? WpfStrings.L("参数已写入，存档更新失败。", "Settings applied, but saving failed.")
+                        : restore
+                            ? WpfStrings.L("已恢复原值并清除存档。", "Original offsets restored and saved settings cleared.")
+                            : applySaved
+                                ? WpfStrings.L("已应用存档并确认。", "Saved offsets applied and verified.")
+                                : WpfStrings.L("已应用并保存。", "Applied and saved.");
+                ShowLiveStatus(summary, result.Detail);
             }
         }
         catch (Exception ex)
@@ -167,11 +197,11 @@ public partial class CpuTuningWindow
             return;
         }
         var offsets = new Dictionary<string, int>();
-        foreach (IntelVoltageRow row in _intelRows.Where(row => row.CanWrite))
+        foreach (IntelVoltageRow row in _intelRows.Where(row => row.CanWrite && row.Edited))
         {
             if (!row.TryGetOffset(out int mv))
             {
-                StatusText.Text = WpfStrings.L("请填写 −150 至 0 mV 的整数。", "Enter an integer between −150 and 0 mV.");
+                ShowLiveStatus(WpfStrings.L("请输入项目范围内的整数。", "Enter an integer within the control range."));
                 return;
             }
             offsets.Add(row.Id, mv);
@@ -189,22 +219,22 @@ public partial class CpuTuningWindow
         }
         else if (!CpuTuningService.SaveIntelVoltage(offsets))
         {
-            StatusText.Text = WpfStrings.L("无法保存电压配置。", "Could not save voltage settings.");
+            ShowLiveStatus(WpfStrings.L("调节配置保存失败。", "Failed to save tuning settings."));
             return;
         }
         UpdateIntelSettingsControls(IntelSavedOffsets);
-        StatusText.ToolTip = null;
-        StatusText.Text = _intelPreviewOffsets != null
-            ? WpfStrings.L("已模拟保存电压配置", "Voltage settings saved (preview)")
-            : WpfStrings.L("已保存电压配置", "Voltage settings saved");
+        foreach (IntelVoltageRow row in _intelRows) row.Edited = false;
+        ShowLiveStatus(_intelPreviewOffsets != null
+            ? WpfStrings.L("已保存修改项（预览）。", "Edited settings saved (preview).")
+            : WpfStrings.L("已保存修改项。", "Edited settings saved."));
     }
 
     private void SetIntelVoltageAutoApply()
     {
         bool enabled = AutoApplyCheck.IsChecked == true;
-        if (enabled && _intelPreviewOffsets == null && MessageBox.Show(this, WpfStrings.L(
-                "开启后，MRT 将在启动时应用已保存的电压偏移。请确认这些设置已通过稳定性测试。是否继续？",
-                "MRT will apply the saved voltage offsets at startup. Confirm that these settings are stable before continuing."),
+        if (enabled && _intelPreviewOffsets == null && Confirm(WpfStrings.L(
+                "开启后，MRT 将在启动时应用已保存的 Intel 调节参数。请确认设置稳定。是否继续？",
+                "MRT will apply saved Intel tuning settings at startup. Confirm that these settings are stable before continuing."),
                 Title, MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
         {
             AutoApplyCheck.IsChecked = false;
@@ -216,14 +246,15 @@ public partial class CpuTuningWindow
         }
         else if (!CpuTuningService.SetIntelVoltageAutoApply(enabled))
         {
-            StatusText.Text = WpfStrings.L("无法保存开机自动应用设置。", "Could not save the startup auto-apply setting.");
+            ShowLiveStatus(WpfStrings.L("开机自动应用设置保存失败。", "Failed to save the startup auto-apply setting."));
             return;
         }
         UpdateIntelSettingsControls(IntelSavedOffsets);
         if (!_intelXtuBlocked)
         {
-            StatusText.ToolTip = null;
-            StatusText.Text = enabled ? WpfStrings.CpuAutoApplyOn : WpfStrings.CpuAutoApplyOff;
+            ShowLiveStatus(enabled
+                ? WpfStrings.L("已开启开机自动应用。", "Startup auto-apply enabled.")
+                : WpfStrings.L("已关闭开机自动应用。", "Startup auto-apply disabled."));
         }
     }
 
@@ -238,56 +269,79 @@ public partial class CpuTuningWindow
         ResetButton.IsEnabled = !_intelXtuBlocked && (_intelHasChanges || saved.Count > 0);
     }
 
-    private void RenderIntelPreview(IntelVoltageRow? otherRow = null)
+    private void RenderIntelPreview(string? appliedId = null)
     {
         decimal[] offsets = _intelPreviewOffsets!;
-        CpuTuningOption[] options = IntelVoltageFields.Select((option, i) => option with { Current = offsets[i], CanWrite = true }).ToArray();
+        CpuTuningOption[] options = IntelVoltageFields.Select((option, index) => option with
+        {
+            Current = option.Id == "intel-vr-current" ? null : offsets[index],
+            CanWrite = option.Id != "intel-vr-current"
+        }).ToArray();
         RenderIntelVoltage(new CpuTuningProbe("Intel® Core™ i9-14900HX", "CpuTuneIntelReady", string.Empty, options),
-            !offsets.SequenceEqual(PreviewOriginalOffsets), otherRow);
+            !offsets.SequenceEqual(PreviewOriginalOffsets), appliedId);
     }
 
     private static bool IsIntelXtuBlocked(string statusKey) =>
         statusKey is "CpuTuneIntelInUse" or "CpuTuneIntelXtuUnknown" or "CpuTuneThrottleStopInUse";
 
-    private void RenderIntelVoltage(CpuTuningProbe probe, bool changed, IntelVoltageRow? otherRow = null, bool useCurrent = false)
+    private void RenderIntelVoltage(CpuTuningProbe probe, bool changed, string? appliedId = null, bool useCurrent = false)
     {
-        _intelXtuBlocked = IsIntelXtuBlocked(probe.StatusKey);
+        RefreshCpuConflictState();
+        _intelXtuBlocked = !CpuPage.IsEnabled || IsIntelXtuBlocked(probe.StatusKey);
         _intelHasChanges = changed;
         var saved = IntelSavedOffsets;
         CpuText.Text = probe.Cpu;
         CpuText.ToolTip = string.IsNullOrEmpty(probe.Detail) ? null : probe.Detail;
+        var drafts = !useCurrent ? _intelRows.Where(row => row.Edited && row.Id != appliedId)
+            .ToDictionary(row => row.Id, row => row.Entry) : new Dictionary<string, string>();
         _intelRows = IntelVoltageFields.Select(field =>
         {
             var option = _intelXtuBlocked ? field : probe.Options.FirstOrDefault(option => option.Id == field.Id) ?? field;
             var voltageRow = new IntelVoltageRow(option);
             if (voltageRow.CanWrite)
             {
-                if (otherRow?.Id == voltageRow.Id)
+                if (drafts.TryGetValue(voltageRow.Id, out string? draft))
                 {
-                    voltageRow.Entry = otherRow.Entry;
+                    voltageRow.Entry = draft;
                 }
                 else if (!useCurrent && saved.TryGetValue(field.Id, out int offset))
                 {
-                    voltageRow.SliderValue = offset;
+                    voltageRow.Entry = offset.ToString(CultureInfo.CurrentCulture);
+                    voltageRow.Edited = false;
                 }
             }
             return voltageRow;
         }).ToArray();
-        IntelVoltageRows.ItemsSource = _intelRows;
+        IntelVoltageRows.ItemsSource = _intelRows.Where(row => row.Unit == "mV");
+        IntelClockRows.ItemsSource = _intelRows.Where(row => row.Unit == "×");
+        IntelVoltageRow[] currentRows = _intelRows.Where(row => row.Unit == "A" && row.CanWrite).ToArray();
+        IntelCurrentRows.ItemsSource = currentRows;
+        IntelCurrentPanel.Visibility = currentRows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        IntelCurrentHint.Text = WpfStrings.L("此平台使用旧式 VR 电流限制，单位为安培。", "This platform uses the legacy VR current limit in amperes.");
+        IntelVoltageRows.Margin = _intelRows.Length > 0
+            ? new Thickness(0, 0, 0, -8)
+            : new Thickness(0);
         UpdateIntelSettingsControls(saved);
-        StatusText.ToolTip = CpuText.ToolTip;
-        StatusText.Text = probe.StatusKey switch
+        string summary = probe.StatusKey switch
         {
-            "CpuTuneIntelReady" => string.Empty,
-            "CpuTuneIntelPartial" => WpfStrings.L("部分电压域不可调。", "Some voltage domains cannot be adjusted."),
+            "CpuTuneIntelReady" => "",
+            "CpuTuneIntelPartial" => "",
             "CpuTuneDriverMissing" => WpfStrings.L("需要 PawnIO 驱动。安装后点击刷新。", "PawnIO is required. Select Refresh after installing it."),
             "CpuTuneAdminRequired" => WpfStrings.L("需要以管理员身份运行。", "Run MROToolkit as administrator."),
-            "CpuTuneIntelInUse" => WpfStrings.L("XTU 正在运行，MRT 电压调节不可用。", "XTU is running. MRT voltage tuning is unavailable."),
+            "CpuTuneIntelInUse" => WpfStrings.L("XTU 正在运行，Intel 调节不可用。", "XTU is running. Intel tuning is unavailable."),
             "CpuTuneThrottleStopInUse" => WpfStrings.L("请确认 ThrottleStop 已完全退出。", "Make sure ThrottleStop has exited."),
             "CpuTuneIntelXtuUnknown" => WpfStrings.L("无法确认 XTU 运行状态，MRT 电压调节暂不可用。", "MRT voltage tuning is unavailable because the XTU status could not be verified."),
-            "CpuTuneUnsupported" => WpfStrings.L("当前处理器或固件限制了电压调节。", "Voltage control is restricted by this processor or its firmware."),
-            _ => WpfStrings.L("读取电压偏移失败。将鼠标移到此处查看原因。", "Could not read voltage offsets. Hover here for details.")
+            "CpuTuneUnsupported" => WpfStrings.L("当前处理器或固件限制了参数调节。", "Tuning is restricted by this processor or its firmware."),
+            _ => WpfStrings.L("读取调节参数失败。", "Failed to read tuning settings.")
         };
+        if (summary.Length == 0)
+        {
+            ClearTransientStatus(StatusText);
+        }
+        else
+        {
+            ShowLiveStatus(summary, probe.Detail);
+        }
     }
 
     private sealed class IntelVoltageRow : INotifyPropertyChanged
@@ -305,14 +359,26 @@ public partial class CpuTuningWindow
 
         public event PropertyChangedEventHandler? PropertyChanged;
         public string Id => _option.Id;
-        public string Name => Localized(_option.LabelKey);
+        public string Name => Id switch
+        {
+            "intel-p-ratio" => WpfStrings.L("P 核睿频上限", "P-core turbo limit"),
+            "intel-e-ratio" => WpfStrings.L("E 核睿频上限", "E-core turbo limit"),
+            "intel-ring-ratio" => WpfStrings.L("Ring / 缓存倍频上限", "Ring / cache ratio limit"),
+            "intel-vr-current" => WpfStrings.L("VR 电流上限", "VR current limit"),
+            _ => Localized(_option.LabelKey)
+        };
+        public string Unit => _option.Unit;
+        public bool Edited { get; set; }
         public bool CanWrite => _option.CanWrite;
         public decimal Minimum => _option.Minimum;
         public decimal Maximum => _option.Maximum;
-        public string MinimumLabel => Minimum + " mV";
-        public string MaximumLabel => Maximum + " mV";
+        public string MinimumLabel => Minimum + " " + Unit;
+        public string MaximumLabel => Maximum + " " + Unit;
         public string CurrentLabel => WpfStrings.L("当前 ", "Current ") +
-            (_option.Current is decimal offset ? offset.ToString("0.##", CultureInfo.CurrentCulture) + " mV" : "—");
+            (_option.Current is decimal offset
+                ? offset.ToString("0.##", CultureInfo.CurrentCulture) + " " + Unit
+                    + (CanWrite ? "" : WpfStrings.L(" · 只读", " · Read only"))
+                : WpfStrings.L("此平台不可用", "Unavailable"));
         public bool CanApply => CanWrite && TryParseEntry(_entry, out int offset)
             && (_option.Current is not decimal current || offset != decimal.Round(current));
 
@@ -332,6 +398,7 @@ public partial class CpuTuningWindow
                     return;
                 }
                 _entry = value;
+                Edited = true;
                 if (TryParseEntry(value, out int offset) && offset != _sliderValue)
                 {
                     _sliderValue = offset;

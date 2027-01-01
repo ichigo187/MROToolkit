@@ -9,27 +9,27 @@ using MROToolkit.Desktop.Services;
 using MROToolkit.Desktop.Resources;
 namespace MROToolkit.Desktop.Services;
 
-/// <summary>⭐ 灯光通道 topic 常量（与生产代码 <c>MqttTopics</c> 同源；铰链/同步目前只有字面量）。</summary>
+/// <summary> 灯光通道 topic 常量（与生产代码 <c>MqttTopics</c> 同源；铰链/同步目前只有字面量）。</summary>
 internal static class LightingTopics
 {
     internal const string Keyboard = MqttTopics.KeyboardCtrl;
     internal const string Lightbar = MqttTopics.LightbarCtrl;
     internal const string Logo = MqttTopics.LogoLightCtrl;
 
-    /// <summary>⚠️ 生产侧尚无 <c>MqttTopics</c> 常量（BackendProbe 里也是字面量）⇒ 先在此集中。</summary>
+    /// <summary> 生产侧尚无 <c>MqttTopics</c> 常量（BackendProbe 里也是字面量）⇒ 先在此集中。</summary>
     internal const string Hinge = "HidLightbar_Hinge/Ctrl";
 
-    /// <summary>⚠️ 同 <see cref="Hinge" />。</summary>
+    /// <summary> 同 <see cref="Hinge" />。</summary>
     internal const string Sync = "HidLightbar_Sync/Ctrl";
 }
 
 /// <summary>
-/// ⭐ 灯光域（通道设置持久化 + 自动关灯 + 灯效下发；两窗共享）✅
-/// <para>⭐ 解决的原问题：<c>WideLightIdleOptions()/WideLightIdleSeconds()/WideSetLightIdleSeconds()</c>
-/// /<c>WideLightOffOnBattery()</c> 与 <c>WideMoreSwitches()</c> 混在宽屏窗口里；迷你窗无法独立取用。</para>
-/// <para>⭐ 通道设置仍复用生产 <see cref="LightingSettingsStore" />（⛔ 不复制解析/写盘逻辑）；
+///  灯光域（通道设置持久化 + 自动关灯 + 灯效下发；两窗共享）
+/// <para> 解决的原问题：<c>WideLightIdleOptions/WideLightIdleSeconds/WideSetLightIdleSeconds</c>
+/// /<c>WideLightOffOnBattery</c> 与 <c>WideMoreSwitches</c> 混在宽屏窗口里；迷你窗无法独立取用。</para>
+/// <para> 通道设置仍复用生产 <see cref="LightingSettingsStore" />（ 不复制解析/写盘逻辑）；
 /// 灯效下发复用 <see cref="BackendProbe" /> 的既有封装（它内部已处理 ARGB/单色判定）。</para>
-/// <para>⚠️ 迁移点：<c>ReconcileLightingPowerAsync()</c>（离电/空闲熄灭的实际下发与定时器）仍在窗口；
+/// <para> 迁移点：<c>ReconcileLightingPowerAsync</c>（离电/空闲熄灭的实际下发与定时器）仍在窗口；
 /// 本服务只负责配置落盘，避免把灯效电源状态机搬进共享层。</para>
 /// </summary>
 internal interface ILightingService
@@ -40,7 +40,7 @@ internal interface ILightingService
     /// <summary>尝试读通道设置（不存在/读失败 ⇒ false）。</summary>
     bool TryLoadChannel(string topic, out LightChannelSettings settings);
 
-    /// <summary>保存通道设置（用户操作路径；会记“用户明确设置过灯光”标记）。</summary>
+    /// <summary>保存通道设置（用户操作路径；会记“显式设置过灯光”标记）。</summary>
     void SaveChannel(string topic, LightChannelSettings settings);
 
     /// <summary>保存通道电源开关（会写 powerexplicit=1，仅用户点击时调用）。</summary>
@@ -107,22 +107,25 @@ internal interface ILightingService
     Task<ServiceResult> ApplyLightPowerIntentAsync(SetLightPowerIntent intent);
 
     /// <summary>
-    /// 键盘灯开关的**界面状态**（只读）：<c>null</c> = 该后端没有可用的读数来源。
+    /// 键盘灯开关的界面状态（只读）：<c>null</c> = 该后端没有可用的读数来源。
     /// <para>EC 单区/白光回读寄存器；EC 模式的 HID 单键没有回读通道 ⇒ 用 HID 电源镜像，
-    /// 镜像也没有时按"用户是否显式关过"决定（⛔ 不把"读不到"显示成关）。</para>
+    /// 镜像也没有时按"用户是否显式关过"决定（ 不把"读不到"显示成关）。</para>
     /// </summary>
     bool? ResolveKeyboardSwitchState();
 
     /// <summary>按 Logo 灯的控制通道回读电源。EC 读不到时保留未知状态。</summary>
     bool? ResolveLogoSwitchState(bool? reportedPower);
 
+    /// <summary>按灯带控制通道回读电源。NUC X15 与 EC 直连走本地 HDRAM 回读，其它通道保留上报值。</summary>
+    bool? ResolveLightbarSwitchState(bool? reportedPower);
+
     /// <summary>
-    /// 键盘灯**真实回读**（只读）：只有 EC 单区/白光有回读通道。
-    /// <para>EC 模式的 HID 单键没有回读，返回 false（调用方据此跳过"保活"，⛔ 不拿镜像当硬件真值）。</para>
+    /// 键盘灯真实回读（只读）：只有 EC 单区/白光有回读通道。
+    /// <para>EC 模式的 HID 单键没有回读，返回 false（调用方据此跳过"保活"，不拿镜像当硬件真值）。</para>
     /// </summary>
     bool TryReadKeyboardPowerReadback(out bool on);
 
-    // ── 灯光设置读写：界面层只通过这里取/存，⛔ 不直接摸硬件侧的设置存储 ──
+    //  灯光设置读写：界面层只通过这里取/存，不直接摸硬件侧的设置存储
 
     /// <summary>读取通道保存的效果名（无配置 ⇒ 返回 <paramref name="defaultEffect"/>）。</summary>
     string LoadChannelEffect(string topic, string defaultEffect);
@@ -140,7 +143,7 @@ internal interface ILightingService
 
     /// <summary>
     /// 灯光通道能力（门控：声明 → 探针 → 旧判据），并同步打一次门控影子日志。
-    /// <para>⭐ 界面层只问这一句，⛔ 不直接引用门控/能力位类型。</para>
+    /// <para> 界面层只问这一句，不直接引用门控/能力位类型。</para>
     /// </summary>
     /// <param name="topic">灯光通道（见 <see cref="LightingTopics"/>）。</param>
     /// <param name="legacySupport">旧判据的结果（门控 Unknown 时回退用）。</param>
@@ -151,7 +154,7 @@ internal interface ILightingService
     void LogChannelShadow(string topic, bool legacySupport, string callSite, string kind = "visibility");
     bool ChannelEffectIs(string topic, string effect);
 
-    // ── EC 模式的键盘通道（只读事实 + 下发入口）：界面层只问这里，⛔ 不直接引用 EC 键盘驱动类型 ──
+    //  EC 模式的键盘通道（只读事实 + 下发入口）：界面层只问这里，不直接引用 EC 键盘驱动类型
 
     /// <summary>EC 模式（无 GCU）是否接管键盘灯。</summary>
     bool EcKeyboardActive { get; }
@@ -183,7 +186,7 @@ internal interface ILightingService
     /// <summary>EC 键盘 Fn 亮度键（0~4 档）。</summary>
     bool ApplyEcHotkeyBrightness(int level);
 
-    // ── 本地（无 GCU）灯光通道与固件键盘面板：能力与下发都从这里走 ──
+    //  本地（无 GCU）灯光通道与固件键盘面板：能力与下发都从这里走
 
     /// <summary>本地模式是否支持灯带（无 GCU 也能下发）。</summary>
     bool LocalLightbarSupported { get; }
@@ -213,6 +216,7 @@ internal sealed class LightingService : ILightingService
     private readonly BackendAccessor _backend;
     private readonly object _sharedIdleTimerLock = new();
     private (MechrevoHw Hw, int Generation)? _sharedIdleTimerDisableAttempt;
+    private long _sharedIdleTimerRetryAfter;
 
     internal LightingService(BackendAccessor backend)
     {
@@ -354,6 +358,11 @@ internal sealed class LightingService : ILightingService
         }
     }
 
+    private static bool PreviewMode => MROToolkit.Program.LightingUiPreviewMode;
+
+    private static ServiceResult PreviewSent() =>
+        ServiceResult.Success(WpfStrings.L("预览模式：未下发硬件", "Preview only: nothing sent"));
+
     public void ApplyHardwareLightIdleTimer()
     {
         // 启动/唤醒重放：自动关灯档位是用户设置过的（配置键存在）就以本地记忆为准下发，
@@ -366,7 +375,9 @@ internal sealed class LightingService : ILightingService
     {
         var probe = _backend.Probe;
         var hw = probe?.Hw;
-        if (hw is not { IsTongfangFamily: true } || !KeyboardChannelPolicy.UsesLmIdleTimer(hw))
+        // TLR 接管后关闭共享硬件计时器，空闲策略由灯效运行时处理。
+        if (hw is not { IsTongfangFamily: true }
+            || !TopLapLightingService.OwnsKeyboard && (hw.IsNucUmiFamily || !KeyboardChannelPolicy.UsesLmIdleTimer(hw)))
         {
             return false;
         }
@@ -387,6 +398,7 @@ internal sealed class LightingService : ILightingService
             {
                 return true;
             }
+            if (Environment.TickCount64 < _sharedIdleTimerRetryAfter) return true;
             _sharedIdleTimerDisableAttempt = (hw, generation);
         }
 
@@ -394,10 +406,23 @@ internal sealed class LightingService : ILightingService
         return true;
     }
 
-    private static async Task DisableSharedGcuIdleTimerAsync(MechrevoService service, MechrevoHw hw, int generation, int backendSeconds)
+    private async Task DisableSharedGcuIdleTimerAsync(MechrevoService service, MechrevoHw hw, int generation, int backendSeconds)
     {
-        Logger.WriteError($"[light-idle] HID 键盘使用 MRT 计时，关闭 GCU 共享计时器（原值={backendSeconds} 秒，-1=未知 · 会话={generation}）");
-        bool confirmed = await service.SwitchCloseTimer(0).ConfigureAwait(false);
+        Logger.WriteError($"[light-idle] 键盘使用软件计时，关闭 GCU 共享计时器（原值={backendSeconds} 秒，-1=未知 · 会话={generation}）");
+        bool confirmed = false;
+        try { confirmed = await service.SwitchCloseTimer(0).ConfigureAwait(false); }
+        catch (Exception ex) { Logger.WriteErrorIfChanged("gcu-idle-disable", "[light-idle] 关闭共享计时器失败：" + ex.Message); }
+        if (!confirmed)
+        {
+            lock (_sharedIdleTimerLock)
+            {
+                if (_sharedIdleTimerDisableAttempt == (hw, generation))
+                {
+                    _sharedIdleTimerDisableAttempt = null;
+                    _sharedIdleTimerRetryAfter = Environment.TickCount64 + 30000;
+                }
+            }
+        }
         if (hw.ConnectionGeneration == generation && hw.IsGcuConnected)
         {
             Logger.WriteError($"[light-idle] GCU 共享计时器关闭{(confirmed ? "已确认" : "未确认")}（回读={hw.CloseTimerMinutes} 秒）");
@@ -406,11 +431,12 @@ internal sealed class LightingService : ILightingService
 
     /// <summary>
     /// 把空闲关灯时间同步到后端（GCU 的该字段按秒计数）。
-    /// <para>⭐ 只有用户显式改设置才无条件推送；启动/刷新时若后端值更长，采用后端值，
+    /// <para> 只有用户显式改设置才无条件推送；启动/刷新时若后端值更长，采用后端值，
     /// 避免把"10 分钟"悄悄改成"10 秒"导致灯效很快停掉。</para>
     /// </summary>
     private void SyncHardwareLightIdleTimer(bool userChanged)
     {
+        if (PreviewMode) return;
         try
         {
             if (_backend.Probe?.IsIp3Mold == true || _backend.IsBaolongda || UseSoftwareLightIdleTimer())
@@ -502,23 +528,41 @@ internal sealed class LightingService : ILightingService
         FeatureId.Lightbar, _backend.Probe?.SupportsLightbar == true,
         static (probe, effect) => probe.SetLightbarEffectAsync(effect), effectId, WpfStrings.LightChannelLightbar);
 
-    public Task<ServiceResult> SetLogoEffectAsync(string effectId)
+    public async Task<ServiceResult> SetLogoEffectAsync(string effectId)
     {
+        if (PreviewMode) return PreviewSent();
         BackendProbe? probe = _backend.Probe;
         if (probe == null)
         {
-            return Task.FromResult(ServiceResult.Fail(WpfStrings.OriginalStyleWindow_xaml_Text_51));
+            return ServiceResult.Fail(WpfStrings.OriginalStyleWindow_xaml_Text_51);
         }
-        FeatureDecision route = FeatureGate.Get(FeatureId.LogoLight, probe.Hw);
-        if (HasDeclaredLocalLightRoute(route, LightingTopics.Logo, probe.Hw))
+        if (!FeatureGate.ResolveSupportOrLegacy(
+            FeatureId.LogoLight, _backend.Hw, probe.Hw?.SupportsLogoLight == true))
         {
-            LightChannelSettings saved = LightingSettingsStore.Load(LightingTopics.Logo, effectId);
-            return ApplyDeclaredLocalLightAsync(route, LightingTopics.Logo, effectId, true,
-                Math.Max(1, saved.Light), saved.Speed, saved.ColorArgb, powerOnly: false);
+            return ServiceResult.Fail(WpfStrings.LightChannelLogo + WpfStrings.ApplyFailedSuffix);
         }
-        return RunProbeGatedAsync(
-            FeatureId.LogoLight, probe.Hw?.SupportsLogoLight == true,
-            static (backend, effect) => backend.SetLogoEffectAsync(effect), effectId, WpfStrings.LightChannelLogo);
+        if (string.IsNullOrWhiteSpace(effectId))
+        {
+            return ServiceResult.Fail(WpfStrings.LightChannelLogo + WpfStrings.IsEmptySuffix);
+        }
+
+        LightChannelSettings saved = LightingSettingsStore.Load(LightingTopics.Logo, effectId);
+        FeatureDecision route = FeatureGate.Get(FeatureId.LogoLight, _backend.Hw);
+        bool local = LogoLightControl.IsLocalRoute(route, _backend.Hw);
+        LogoApplyResult result = await LogoLightControl.ApplyEffectAsync(
+            _backend.Hw,
+            probe.Service,
+            effectId,
+            Math.Max(1, saved.Light),
+            saved.Speed,
+            saved.ColorArgb).ConfigureAwait(false);
+        if (!result.Ok)
+        {
+            return ServiceResult.Fail(WpfStrings.LightChannelLogo + WpfStrings.ApplyFailedSuffix);
+        }
+        return ServiceResult.Success(local
+            ? WpfStrings.LightSavedApplied
+            : WpfStrings.LightChannelLogo + WpfStrings.SentSuffix);
     }
 
     public Task<ServiceResult> SetHingeEffectAsync(string effectId) => RunProbeGatedAsync(
@@ -531,6 +575,7 @@ internal sealed class LightingService : ILightingService
 
     public async Task<ServiceResult> SetKeyboardPowerAsync(bool on)
     {
+        if (PreviewMode) return PreviewSent();
         BackendProbe? probe = _backend.Probe;
         if (probe == null)
         {
@@ -554,6 +599,11 @@ internal sealed class LightingService : ILightingService
 
     public async Task<ServiceResult> SetLightPowerAsync(string topic, bool on)
     {
+        if (PreviewMode) return PreviewSent();
+        if (ExternalLightingControl.OwnsChannel(topic))
+            return ExternalLightingControl.ApplyChannel?.Invoke(new(topic, Power: on)) == true
+                ? ServiceResult.Success(on ? WpfStrings.LightPowerOn : WpfStrings.LightPowerOff)
+                : ServiceResult.Fail(WpfStrings.LightPowerFailed);
         BackendProbe? probe = _backend.Probe;
         if (probe == null)
         {
@@ -584,6 +634,21 @@ internal sealed class LightingService : ILightingService
         }
         if (localFeature.HasValue)
         {
+            if (localFeature == FeatureId.LogoLight)
+            {
+                LightChannelSettings saved = LightingSettingsStore.Load(topic, "Single");
+                LogoApplyResult result = await LogoLightControl.ApplyPowerAsync(
+                    _backend.Hw,
+                    probe.Service,
+                    on,
+                    saved.Effect,
+                    saved.Light,
+                    saved.Speed,
+                    saved.ColorArgb).ConfigureAwait(false);
+                return result.Ok
+                    ? ServiceResult.Success(on ? WpfStrings.LightPowerOn : WpfStrings.LightPowerOff)
+                    : ServiceResult.Fail(WpfStrings.LightPowerFailed);
+            }
             FeatureDecision route = FeatureGate.Get(localFeature.Value, probe.Hw);
             if (HasDeclaredLocalLightRoute(route, topic, probe.Hw))
             {
@@ -605,6 +670,8 @@ internal sealed class LightingService : ILightingService
 
     public async Task<ServiceResult> ApplyLightPowerIntentAsync(SetLightPowerIntent intent)
     {
+        if (PreviewMode) return PreviewSent();
+        if (ExternalLightingControl.OwnsChannel(intent.Topic)) return await SetLightPowerAsync(intent.Topic, intent.On);
         BackendProbe? probe = _backend.Probe;
         if (probe == null)
         {
@@ -623,7 +690,7 @@ internal sealed class LightingService : ILightingService
         {
             LightingTopics.Lightbar => probe.SupportsLightbar,
             LightingTopics.Logo => probe.Hw?.SupportsLogoLight == true
-                || (GcuEcExperimental.LocalLogoLight),
+                || (TongfangEcControl.LocalLogoLight),
             LightingTopics.Hinge => probe.SupportsHingeLight,
             LightingTopics.Sync => probe.SupportsSyncLight,
             _ => false
@@ -639,6 +706,10 @@ internal sealed class LightingService : ILightingService
 
     public async Task<ServiceResult> ApplyLightIntentAsync(SetLightIntent intent)
     {
+        if (PreviewMode) return PreviewSent();
+        if (ExternalLightingControl.OwnsChannel(intent.Topic))
+            return ExternalLightingControl.ApplyChannel?.Invoke(new(intent.Topic, intent.Effect, intent.On, intent.Light, intent.Speed, intent.ColorArgb)) == true
+                ? ServiceResult.Success(WpfStrings.LightSavedApplied) : ServiceResult.Fail(WpfStrings.LightSavedUnconfirmed);
         BackendProbe? probe = _backend.Probe;
         if (probe == null)
         {
@@ -659,7 +730,7 @@ internal sealed class LightingService : ILightingService
             {
                 LightingTopics.Lightbar => probe.SupportsLightbar,
                 LightingTopics.Logo => probe.Hw?.SupportsLogoLight == true
-                    || (GcuEcExperimental.LocalLogoLight),
+                    || (TongfangEcControl.LocalLogoLight),
                 LightingTopics.Hinge => probe.SupportsHingeLight,
                 LightingTopics.Sync => probe.SupportsSyncLight,
                 _ => false
@@ -677,7 +748,21 @@ internal sealed class LightingService : ILightingService
                 return ServiceResult.Fail(WpfStrings.LightPowerFailed + UnsupportedReason(feature.Value, probe.Hw));
             }
             FeatureDecision route = FeatureGate.Get(feature.Value, probe.Hw);
-            if (intent.Topic == LightingTopics.Lightbar && probe.Hw?.IsNucUmiFamily == true)
+            if (intent.Topic == LightingTopics.Logo)
+            {
+                LogoApplyResult logoResult = await LogoLightControl.ApplyFullAsync(
+                    _backend.Hw,
+                    probe.Service,
+                    intent.Effect,
+                    intent.On,
+                    intent.Light,
+                    intent.Speed,
+                    intent.ColorArgb).ConfigureAwait(false);
+                return logoResult.Ok
+                    ? ServiceResult.Success(WpfStrings.LightSavedApplied)
+                    : ServiceResult.Fail(WpfStrings.LightSavedUnconfirmed);
+            }
+            if (intent.Topic == LightingTopics.Lightbar && probe.Hw?.UsesUmiLightbar == true)
             {
                 return await ApplyDeclaredLocalLightAsync(route, intent.Topic, intent.Effect, intent.On,
                     intent.Light, intent.Speed, intent.ColorArgb, powerOnly: false);
@@ -700,10 +785,10 @@ internal sealed class LightingService : ILightingService
                 || string.Equals(intent.Topic, LightingTopics.Hinge, StringComparison.Ordinal);
             bool localSupported = intent.Topic switch
             {
-                // Intel NUC/UMI 的灯带走本地 UmiLightbar，⛔ 不能进 ITE 通道。
-                LightingTopics.Lightbar => LocalLightbarSupported && probe.Hw?.IsIntelNucMachine != true,
+                // NUC X15 的灯带走专用 HDRAM 通道，不能进 ITE 通道；其它 NUC/UMI 灯带走同方通用通道。
+                LightingTopics.Lightbar => LocalLightbarSupported && probe.Hw?.UsesUmiLightbar != true,
                 LightingTopics.Logo => LocalLogoSupported,
-                LightingTopics.Hinge => GcuEcExperimental.LocalHingeLight,
+                LightingTopics.Hinge => TongfangEcControl.LocalHingeLight,
                 _ => false
             };
             LightingChannelPlan plan = LightingChannelRouting.Decide(service != null, topicKnown, localSupported);
@@ -715,7 +800,7 @@ internal sealed class LightingService : ILightingService
             }
             if (plan == LightingChannelPlan.LocalChannel)
             {
-                // ⭐ EC/本地模式（没有 GCU 服务）：灯带/Logo/铰链的灯效走本地 HID 通道。
+                //  EC/本地模式（没有 GCU 服务）：灯带/Logo/铰链的灯效走本地 HID 通道。
                 // 以前这里直接判失败 ⇒ 界面显示"已保存，但设备未确认"，而灯带其实完全没下发。
                 bool localOk = TryApplyLocalLightChannel(intent.Topic, intent.Effect, true, intent.Light,
                     intent.Speed, intent.ColorArgb, out string localDetail);
@@ -729,7 +814,7 @@ internal sealed class LightingService : ILightingService
                 ? Color.FromArgb(intent.ColorArgb)
                 : null;
             bool ok = await service.SetLightEffect(intent.Topic, intent.Effect, intent.Light,
-                intent.Speed, "None", color, true).ConfigureAwait(false);
+                intent.Speed, LightingSettingsStore.Load(intent.Topic, intent.Effect).Direction, color, true).ConfigureAwait(false);
             return ok ? ServiceResult.Success(WpfStrings.SentSuffix) : ServiceResult.Fail(WpfStrings.ApplyFailedSuffix);
         }
         catch (Exception ex)
@@ -741,44 +826,44 @@ internal sealed class LightingService : ILightingService
     /// <inheritdoc />
     public bool? ResolveKeyboardSwitchState()
     {
-        if (!GcuEcKeyboard.Active)
+        if (!TongfangEcKeyboard.Active)
         {
             return null;
         }
-        if (GcuEcKeyboard.IsHid)
+        if (TongfangEcKeyboard.IsHid)
         {
             // HID 单键没有回读通道：先用 HID 侧电源镜像，取不到就按"是否显式关过"决定。
             KeyboardRgb? rgb = MROToolkit.Desktop.Services.WpfBackend.rgb;
             if (rgb != null)
             {
                 Logger.WriteLineIfChanged("ec-kbd-switch",
-                    "[gcu-ec-kbd] 键盘灯开关：HID 单键无回读 ⇒ 按电源镜像显示=" + rgb.KbPowerOn);
+                    "[tongfang-ec-kbd] 键盘灯开关：HID 单键无回读 ⇒ 按电源镜像显示=" + rgb.KbPowerOn);
                 return rgb.KbPowerOn;
             }
             LightChannelSettings saved = LightingSettingsStore.Load(LightingTopics.Keyboard, "Single");
             bool fallback = LightingState.ResolveSwitchWithoutReadback(saved.PowerExplicit, saved.PowerOn);
-            Logger.WriteLineIfChanged("ec-kbd-switch", "[gcu-ec-kbd] 键盘灯开关：HID 单键未连接 ⇒ 按保存设置显示=" + fallback
+            Logger.WriteLineIfChanged("ec-kbd-switch", "[tongfang-ec-kbd] 键盘灯开关：HID 单键未连接 ⇒ 按保存设置显示=" + fallback
                 + "（显式=" + saved.PowerExplicit + " · 保存值=" + saved.PowerOn + "）");
             return fallback;
         }
-        return GcuEcKeyboard.TryReadPower(out bool on) ? on : (bool?)null;
+        return TongfangEcKeyboard.TryReadPower(out bool on) ? on : (bool?)null;
     }
 
     /// <inheritdoc />
     public bool TryReadKeyboardPowerReadback(out bool on)
     {
         on = false;
-        if (!GcuEcKeyboard.Active)
+        if (!TongfangEcKeyboard.Active)
         {
             return false;
         }
-        if (GcuEcKeyboard.IsHid)
+        if (TongfangEcKeyboard.IsHid)
         {
             Logger.WriteLineIfChanged("kbd-keepalive-hid",
                 "[light] 保活：HID 单键键盘没有回读通道 ⇒ 不做自动补点（灯灭需 Fn 或界面重新开）。");
             return false;
         }
-        return GcuEcKeyboard.TryReadPower(out on);
+        return TongfangEcKeyboard.TryReadPower(out on);
     }
 
     /// <inheritdoc />
@@ -794,6 +879,21 @@ internal sealed class LightingService : ILightingService
         return route.IsSupported && route.Channel == BackendChannel.Ec
             ? EcLogoLight.ReadPower()
             : reportedPower;
+    }
+
+    /// <inheritdoc />
+    public bool? ResolveLightbarSwitchState(bool? reportedPower)
+    {
+        if (reportedPower.HasValue) return reportedPower;
+        MechrevoHw? hw = _backend.Hw;
+        if (hw == null) return null;
+        if (hw.UsesUmiLightbar || IteLightingLocal.EcDirectLightbarSupported)
+        {
+            return UmiLightbar.TryReadStatus(out bool on, out _, out _, out _)
+                ? on
+                : (bool?)null;
+        }
+        return null;
     }
 
     /// <inheritdoc />
@@ -831,11 +931,25 @@ internal sealed class LightingService : ILightingService
         if (topic == LightingTopics.Keyboard && _backend.Hw is { IsIp3Mold: true } ip3)
             return ip3.Ip3BacklightAvailable;
 
-        if (LightPreviewMode.Enabled)
+        if (_backend.Hw?.IsTongfangFamily == true)
         {
-            // 预览版：所有灯光通道都按可用显示，便于在没有灯带/LOGO 的机器上截图。
-            return true;
+            if (topic == LightingTopics.Keyboard && EcKeyboardLight.ForcedKindName != "auto")
+                return true;
+            string? visibilityKey = topic switch
+            {
+                LightingTopics.Lightbar => "light_strip_ui",
+                LightingTopics.Logo => "light_logo_ui",
+                LightingTopics.Hinge => "light_hinge_ui",
+                LightingTopics.Sync => "light_sync_ui",
+                _ => null
+            };
+            string? visibility = visibilityKey == null ? null : AppConfig.GetString(visibilityKey);
+            if (string.Equals(visibility, "hide", StringComparison.OrdinalIgnoreCase)) return false;
+            if (string.Equals(visibility, "show", StringComparison.OrdinalIgnoreCase)) return true;
+            if (topic == LightingTopics.Logo && IteLightingLocal.LogoChannelOverride is 1 or 2)
+                return true;
         }
+
         FeatureId? feature = FeatureForLightTopic(topic);
         if (feature == null)
         {
@@ -878,35 +992,36 @@ internal sealed class LightingService : ILightingService
     /// <inheritdoc />
     public void EnsureEcKeyboardReady()
     {
-        GcuEcKeyboard.MarkActive();
+        TongfangEcKeyboard.MarkActive();
     }
 
     /// <inheritdoc />
     public bool ApplyEcKeyboard(string effect, bool on, int? light = null)
     {
-        return GcuEcKeyboard.ApplyFromSettings(effect, on, light);
+        if (PreviewMode) return true;
+        return TongfangEcKeyboard.ApplyFromSettings(effect, on, light);
     }
 
     /// <inheritdoc />
     public bool ApplyEcWhiteKeyboard(int level)
     {
+        if (PreviewMode) return true;
         int clamped = Math.Clamp(level, 0, 2);
-        return GcuEcKeyboard.ApplyWhite(clamped > 0, clamped);
+        return TongfangEcKeyboard.ApplyWhite(clamped > 0, clamped);
     }
 
     /// <inheritdoc />
     public bool ApplyEcHotkeyBrightness(int level)
     {
-        return GcuEcKeyboard.ApplyHotkeyBrightness(level);
+        if (PreviewMode) return true;
+        return TongfangEcKeyboard.ApplyHotkeyBrightness(level);
     }
 
     private static bool HasDeclaredLocalLightRoute(FeatureDecision route, string topic, MechrevoHw? hw) =>
         route.IsSupported && topic switch
         {
-            LightingTopics.Logo => route.Channel == BackendChannel.Ec
-                || route.Channel == BackendChannel.LocalHid
-                    && (hw?.IsNucUmiFamily != true || IteLightingLocal.LogoChannelOverride == 1 || IteLightingLocal.HasLogoChannel),
-            LightingTopics.Lightbar => hw is { IsNucUmiFamily: false } && route.Channel == BackendChannel.LocalHid,
+            LightingTopics.Logo => LogoLightControl.IsLocalRoute(route, hw),
+            LightingTopics.Lightbar => route.Channel == BackendChannel.LocalHid,
             LightingTopics.Hinge => route.Channel == BackendChannel.LocalHid,
             _ => false
         };
@@ -929,8 +1044,6 @@ internal sealed class LightingService : ILightingService
     {
         try
         {
-            if (LightPreviewMode.Enabled)
-                return ServiceResult.Success(on ? WpfStrings.LightSavedApplied : WpfStrings.LightPowerOff);
             string detail;
             bool ok = topic == LightingTopics.Logo
                 ? TryApplyLocalLogo(route, effect, on, light, speed, colorArgb, out detail)
@@ -962,10 +1075,10 @@ internal sealed class LightingService : ILightingService
     }
 
     /// <inheritdoc />
-    public bool LocalLightbarSupported => GcuEcExperimental.LocalLightbar;
+    public bool LocalLightbarSupported => TongfangEcControl.LocalLightbar;
 
     /// <inheritdoc />
-    public bool LocalLogoSupported => GcuEcExperimental.LocalLogoLight;
+    public bool LocalLogoSupported => TongfangEcControl.LocalLogoLight;
 
     /// <inheritdoc />
     public void RefreshLocalLightEvidence()
@@ -976,14 +1089,19 @@ internal sealed class LightingService : ILightingService
     /// <inheritdoc />
     public bool TryApplyLocalLightChannel(string topic, string effect, bool on, int light, int speed, int colorArgb, out string detail)
     {
+        if (PreviewMode)
+        {
+            detail = WpfStrings.L("预览模式：未下发硬件", "Preview only: nothing sent");
+            return true;
+        }
         if (string.Equals(topic, LightingTopics.Lightbar, StringComparison.Ordinal))
         {
-            if (_backend.Hw?.IsNucUmiFamily == true)
+            if (_backend.Hw?.UsesUmiLightbar == true)
             {
                 bool applied = on
                     ? UmiLightbar.SetEffect(effect, Color.FromArgb(colorArgb), light)
                     : UmiLightbar.SetPower(false);
-                detail = "NUC/UMI 本地灯带";
+                detail = "NUC X15 专用灯带";
                 return applied;
             }
             return IteLightingLocal.TryApplyLightbar(effect, on, light, speed, colorArgb, out detail);
@@ -1007,38 +1125,8 @@ internal sealed class LightingService : ILightingService
     }
 
     private static bool TryApplyLocalLogo(FeatureDecision route, string effect, bool on, int light, int speed,
-        int colorArgb, out string detail)
-    {
-        string channel = route.Channel switch
-        {
-            BackendChannel.Ec => "EC",
-            BackendChannel.LocalHid => "HID",
-            _ => route.Channel.ToString()
-        };
-        Logger.WriteLineIfChanged("light-logo-route",
-            "[light-local] Logo 通道 = " + channel + "（" + route.State + " · " + route.Reason + "）");
-
-        if (route.IsSupported)
-        {
-            switch (route.Channel)
-            {
-                case BackendChannel.Ec:
-                    if (IteLightingLocal.LogoChannelOverride != 2 && !EcLogoCapability.Supported)
-                    {
-                        detail = "EC Logo 能力校验未通过（" + EcLogoCapability.Detail + "）";
-                        Logger.WriteLineIfChanged("light-logo-blocked", "[ec-logo] " + detail);
-                        return false;
-                    }
-                    return EcLogoLight.TryApply(effect, on, light, speed, colorArgb, out detail,
-                        dryRun: IteLightingLocal.LogoChannelOverride == 3);
-                case BackendChannel.LocalHid:
-                    return IteLightingLocal.TryApplyLogo(effect, on, light, speed, colorArgb, out detail);
-            }
-        }
-
-        detail = "无可用的本地 Logo 通道（" + route.Reason + "）";
-        return false;
-    }
+        int colorArgb, out string detail) =>
+        LogoLightControl.TryApplyLocal(route, effect, on, light, speed, colorArgb, out detail);
 
     /// <inheritdoc />
     public IReadOnlyList<(string Id, string Label)> VisibleFirmwareKeyboardEffects(int keyboardType)
@@ -1051,6 +1139,14 @@ internal sealed class LightingService : ILightingService
 
     public async Task<ServiceResult> ApplyKeyboardIntentAsync(SetKeyboardIntent intent)
     {
+        if (PreviewMode) return PreviewSent();
+        if (TopLapLightingService.OwnsKeyboard)
+        {
+            bool tlrOk = TopLapLightingService.ApplyKeyboardIntent(intent);
+            return tlrOk
+                ? ServiceResult.Success(WpfStrings.LightSavedApplied)
+                : ServiceResult.Fail(WpfStrings.LightSavedUnconfirmed);
+        }
         BackendProbe? probe = _backend.Probe;
         if (probe == null)
         {
@@ -1069,9 +1165,11 @@ internal sealed class LightingService : ILightingService
                 bool ok = await ip3.SetIp3BacklightAsync(intent.On ? Math.Max(1, Ip3Wmi.UiBacklightLevel(intent.Light)) : 0).ConfigureAwait(false);
                 return ok ? ServiceResult.Success(WpfStrings.LightSavedApplied) : ServiceResult.Fail(WpfStrings.LightSavedUnconfirmed);
             }
-            if (GcuEcKeyboard.Active)
+            if (TongfangEcKeyboard.Active)
             {
-                bool ecOk = GcuEcKeyboard.ApplyFromSettings(intent.Effect, intent.On, intent.Light);
+                bool ecOk = TongfangEcKeyboard.IsFourZone
+                    ? await Task.Run(() => TongfangEcKeyboard.ApplyFromSettings(intent.Effect, intent.On, intent.Light)).ConfigureAwait(false)
+                    : TongfangEcKeyboard.ApplyFromSettings(intent.Effect, intent.On, intent.Light);
                 return ecOk ? ServiceResult.Success(WpfStrings.LightSavedApplied) : ServiceResult.Fail(WpfStrings.LightSavedUnconfirmed);
             }
             if (!intent.On)
@@ -1105,6 +1203,7 @@ internal sealed class LightingService : ILightingService
 
     public async Task<ServiceResult> SetIp3BacklightAsync(int level, bool on)
     {
+        if (PreviewMode) return PreviewSent();
         MechrevoHw? hw = _backend.Hw;
         if (hw is not { UsesIp3Wmi: true, Ip3BacklightAvailable: true })
         {
@@ -1139,6 +1238,7 @@ internal sealed class LightingService : ILightingService
     private Task<ServiceResult> RunProbeGatedAsync(FeatureId feature, bool legacySupport,
         Func<BackendProbe, string, Task<bool>> apply, string effectId, string displayName)
     {
+        if (PreviewMode) return Task.FromResult(PreviewSent());
         if (!FeatureGate.ResolveSupportOrLegacy(feature, _backend.Hw, legacySupport))
         {
             return Task.FromResult(ServiceResult.Fail(displayName + WpfStrings.ApplyFailedSuffix));
@@ -1151,6 +1251,7 @@ internal sealed class LightingService : ILightingService
         string effectId,
         string displayName)
     {
+        if (PreviewMode) return PreviewSent();
         BackendProbe? probe = _backend.Probe;
         if (probe == null)
         {

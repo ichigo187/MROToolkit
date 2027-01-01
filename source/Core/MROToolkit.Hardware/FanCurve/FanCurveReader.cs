@@ -24,7 +24,7 @@ namespace MROToolkit.Hardware
 			FanCurveBackendKind kind, MechrevoHw? hw)
 		{
 			bool connected = hw?.IsGcuConnected == true;
-			return (kind == FanCurveBackendKind.Gcu && connected, hw?.FanRespective == true,
+			return (FanIndependentOutput.Available(hw), FanIndependentOutput.Enabled(hw),
 				connected, hw?.SupportsFanRespective == true);
 		}
 
@@ -68,7 +68,10 @@ namespace MROToolkit.Hardware
 			bool preferSaved = false, bool allowLiveRead = true)
 		{
 			FanCurveLoadResult result = ReadCore(kind, hw, modeId, preferSaved, allowLiveRead);
-			if (kind != FanCurveBackendKind.Ec || EcFanFivePoint.InUse)
+			// NUC/UMI 与同方 EC 用同一套 16 槽表（GPU 13 槽）：固件只填前面几段、其余槽位写 0xFF 结束，
+			// 直接照抄回读值界面就只画得出有效的那几个点 ⇒ 按默认温度轴补满，界面固定 16 点。
+			bool sixteenSlotTable = kind is FanCurveBackendKind.Ec or FanCurveBackendKind.NucUmi;
+			if (!sixteenSlotTable || EcFanFivePoint.InUse)
 				return result;
 
 			var cpu = ExpandEcCurve(result.CpuTemps, result.CpuDuties, FanCurveDefaults.CpuTemperatures, 16);
@@ -154,7 +157,7 @@ namespace MROToolkit.Hardware
 						savedGpu.Select(v => (byte)Math.Clamp(v, 0, 100)).ToArray(),
 						null, null, false, null, null);
 				}
-				// 无界的曲线由本程序保存并下发，EC 里不放我们的曲线，所以没有存档时用默认曲线。
+				// 无界的曲线由本程序保存并下发，EC 里不放程序的曲线，所以没有存档时用默认曲线。
 				return new FanCurveLoadResult(wujieAxis, FanCurveDefaults.WujieCpuDutyBytes,
 					wujieGpuAxis, FanCurveDefaults.WujieGpuDutyBytes, null, null, false, null, null);
 			}

@@ -1,9 +1,11 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Threading;
 
 using MROToolkit;
@@ -16,7 +18,6 @@ namespace MROToolkit.Desktop;
 public partial class CustomModeWindow : Window
 {
     private readonly List<MROToolkit.Mode.PerfModeDefinition> _modes = new();
-    private bool _suppressPlanApply;
     private bool _firmwareMode;
     private int _modeComboSyncDepth;
     private long _modeSwitchSeq;
@@ -25,7 +26,6 @@ public partial class CustomModeWindow : Window
     private bool _dirty;
     private bool _syncingPowerWalls;
     private bool _syncingPl4Unit;
-    private bool _pl4DefaultRestoring;
     private int _gpuPowerLimitReadSequence;
     private int _pl4Unit = 1;
     private readonly DispatcherTimer _powerWallTimer = new() { Interval = TimeSpan.FromSeconds(2) };
@@ -64,10 +64,12 @@ public partial class CustomModeWindow : Window
             _boundSharedProfileId = initialModeId;
         }
         InitializeComponent();
+        SourceInitialized += (_, _) => HideMinMaxButtons();
         MROToolkit.Desktop.Services.EcTakeoverInteraction.Attach(this);
         WireNumericBoxes();
         // 后端判定这台机没有可写风扇曲线时不显示入口。
-        if (!WpfBackend.Tongfang30Preview && !WpfBackend.FanCurveSupported())
+        if (WpfBackend.MachineIsEmdoorEwmi
+            || (!WpfBackend.Tongfang30Preview && !WpfBackend.FanCurveSupported()))
         {
             FanCurveButton.Visibility = Visibility.Collapsed;
         }
@@ -89,12 +91,34 @@ public partial class CustomModeWindow : Window
                 }
                 MarkDirty();
             }), true);
-        _powerWallTimer.Tick += async (_, _) => await UpdatePowerWallStatusAsync();
-        Loaded += (_, _) => _powerWallTimer.Start();
-        Closed += (_, _) => _powerWallTimer.Stop();
+        if (WpfBackend.MachineIsEmdoorEwmi)
+        {
+            PowerWallStatusText.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            _powerWallTimer.Tick += async (_, _) => await UpdatePowerWallStatusAsync();
+            Loaded += (_, _) => _powerWallTimer.Start();
+            Closed += (_, _) => _powerWallTimer.Stop();
+        }
         ApplyDeviceRanges();
         ApplyCpuPowerLabels();
         LoadModes(initialModeId);
+        Loaded += (_, _) =>
+        {
+            WpfBackend.GpuTuningStateChanged += OnGpuTuningStateChanged;
+            UpdateGpuOcAvailability();
+        };
+        Unloaded += (_, _) => WpfBackend.GpuTuningStateChanged -= OnGpuTuningStateChanged;
+    }
+
+    private void OnGpuTuningStateChanged(object? sender, EventArgs e)
+    {
+        if (Dispatcher.HasShutdownStarted) return;
+        _ = Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (IsLoaded) UpdateGpuOcAvailability();
+        }));
     }
 
     private void WireNumericBoxes()
@@ -202,7 +226,7 @@ public partial class CustomModeWindow : Window
         if (amd)
         {
             // SMU 自定义功耗判据下：PL1 写 stapm，PL2 实际写 fast（fPPT），慢速另有独立一行（sPPT 慢速限制）
-            // ⇒ 名字必须分开，否则同一页会出现两行都像"慢速"（无界14Pro 实测反馈）。
+            // 标签必须区分清楚，避免同一页面出现两个表示慢速上限的字段。
             bool smu = WpfBackend.CustomPowerUsesSmu();
             Pl1Label.Text = "SPL";
             Pl2Label.Text = smu ? "fPPT" : "sPPT";
@@ -231,7 +255,7 @@ public partial class CustomModeWindow : Window
         }
         if (MROToolkit.Desktop.Services.WpfBackend.LocalPowerConfig())
         {
-            GpuOcSwitch.IsEnabled = true;
+            UpdateGpuOcAvailability(true);
             if (!WpfBackend.UsesSmartApcGpuPower)
             {
                 DbSwitch.IsEnabled = true;
@@ -251,7 +275,7 @@ public partial class CustomModeWindow : Window
         SetRange(Pl1Slider, MROToolkit.Desktop.Services.WpfBackend.Pl1Minimum, MROToolkit.Desktop.Services.WpfBackend.Pl1Maximum);
         SetRange(Pl2Slider, MROToolkit.Desktop.Services.WpfBackend.Pl2Minimum, MROToolkit.Desktop.Services.WpfBackend.Pl2Maximum);
         SetRange(Pl4Slider, MROToolkit.Desktop.Services.WpfBackend.Pl4Minimum, MROToolkit.Desktop.Services.WpfBackend.Pl4Maximum);
-            Logger.WriteErrorIfChanged("pl4-range", "[pl4] 自定义窗口范围核对 → " + hw.Pl4Diagnostic() + " · 滑块=" + Pl4Slider.Minimum + "…" + Pl4Slider.Maximum);
+            Logger.WriteLineIfChanged("pl4-range", "[pl4] 自定义窗口范围核对 → " + hw.Pl4Diagnostic() + " · 滑块=" + Pl4Slider.Minimum + "…" + Pl4Slider.Maximum);
         SetRange(TccSlider, MROToolkit.Desktop.Services.WpfBackend.TccMinimum, MROToolkit.Desktop.Services.WpfBackend.TccMaximum);
         SetRange(GpuTgpSlider, MROToolkit.Desktop.Services.WpfBackend.GpuTgpMinimum, MROToolkit.Desktop.Services.WpfBackend.GpuTgpMaximum);
         SetRange(DbSlider, MROToolkit.Desktop.Services.WpfBackend.GpuDbMinimum, MROToolkit.Desktop.Services.WpfBackend.GpuDbMaximum);
@@ -265,8 +289,7 @@ public partial class CustomModeWindow : Window
         {
             return;
         }
-        slider.Minimum = minimum;
-        slider.Maximum = maximum;
+        SetSliderRange(slider, minimum, maximum);
         slider.Value = Math.Clamp(slider.Value, minimum, maximum);
     }
 
@@ -304,16 +327,35 @@ public partial class CustomModeWindow : Window
         DeleteButton.IsEnabled = true;
         ApplyButton.IsEnabled = true;
         _modes.Clear();
+        bool emdoorTwoMode = WpfBackend.MachineIsEmdoorEwmi;
+        bool nucBuiltInFamily = WpfBackend.MachineIsNucUmiFamily;
+        bool filterBuiltIns = emdoorTwoMode || nucBuiltInFamily;
         _modes.AddRange(MROToolkit.Mode.ModeSettings.Modes.Where(mode =>
-            !EditingSharedProfile || mode.IsCustom || mode.Id == _sharedBuiltInId));
+            (!EditingSharedProfile || mode.IsCustom || mode.Id == _sharedBuiltInId)
+            && (mode.IsCustom || !filterBuiltIns || Services.PerfModeCapabilities.IsOffered(mode, WpfBackend.HwOrProgram))));
         string? target = selectedId
             ?? MROToolkit.AppConfig.GetString("customwin_last_mode")
             ?? MROToolkit.Mode.PerfModeService.Instance?.DisplayedModeId
             ?? MROToolkit.Mode.ModeSettings.ActiveModeId;
+        bool silentTurboTarget = string.Equals(target,
+            MROToolkit.Mode.PerfModeDefinition.BuiltInId(MROToolkit.Mode.PerfModeKind.SilentTurbo),
+            StringComparison.Ordinal);
+        if (emdoorTwoMode
+            && (string.Equals(target, MROToolkit.Mode.PerfModeDefinition.BuiltInId(MROToolkit.Mode.PerfModeKind.Silent), StringComparison.Ordinal)
+                || silentTurboTarget))
+        {
+            target = MROToolkit.Mode.PerfModeDefinition.BuiltInId(MROToolkit.Mode.PerfModeKind.Balanced);
+        }
+        else if (nucBuiltInFamily && silentTurboTarget)
+        {
+            // NUC 没有静音狂暴档：旧配置记到该档时按狂暴显示。
+            target = MROToolkit.Mode.PerfModeDefinition.BuiltInId(MROToolkit.Mode.PerfModeKind.Turbo);
+        }
         MROToolkit.Mode.PerfModeDefinition? targetMode = _modes.FirstOrDefault(m => string.Equals(m.Id, target, StringComparison.Ordinal));
         if (targetMode == null)
         {
-            targetMode = _modes.FirstOrDefault(m => m.Id == _sharedBuiltInId)
+            targetMode = (emdoorTwoMode ? _modes.FirstOrDefault(m => m.Kind == MROToolkit.Mode.PerfModeKind.Balanced) : null)
+                ?? _modes.FirstOrDefault(m => m.Id == _sharedBuiltInId)
                 ?? _modes.FirstOrDefault(m => m.IsCustom) ?? _modes.FirstOrDefault();
         }
         if (targetMode == null)
@@ -370,15 +412,12 @@ public partial class CustomModeWindow : Window
     private string BuildUiSignature()
     {
         static int S(Slider slider) => (int)Math.Round(slider.Value);
-        static string C(ComboBox combo) => combo.SelectedItem is ComboBoxItem item ? item.Tag as string ?? "" : "";
         return string.Join("|",
             S(Pl1Slider), S(Pl2Slider), S(Pl4Slider), S(TccSlider), S(DbSlider), S(GpuTgpSlider),
             S(FanDelaySlider), S(CoreOffsetSlider), S(MemoryOffsetSlider), S(StapmTimeSlider),
             S(SmuSlowLimitSlider), S(SmuSlowTimeSlider), S(SmuFastTimeSlider), S(GpuPowerLimitSlider),
             TccSwitch.IsChecked == true, DbSwitch.IsChecked == true,
-            FanSensitivitySwitch.IsChecked == true, GpuOcSwitch.IsChecked == true,
-            C(PowerModeCombo), C(PowerPlanCombo), C(CpuBoostCombo),
-            ProcFreqAcBox?.Text.Trim() ?? "", ProcFreqDcBox?.Text.Trim() ?? "");
+            FanSensitivitySwitch.IsChecked == true, GpuOcSwitch.IsChecked == true);
     }
 
     private void MarkDirty()
@@ -406,8 +445,7 @@ public partial class CustomModeWindow : Window
         "CPU 功耗 SPL", "CPU 功耗 sPPT", "CPU 功耗 fPPT", "CPU 温度墙", "GPU 动态加速",
         "GPU 功耗上限", "风扇灵敏度", "GPU 核心偏移", "GPU 显存偏移", "STAPM 时间",
         "SMU 慢速功率", "SMU 慢速时间", "SMU 快速时间", "GPU 功耗限制", "CPU 温度墙开关",
-        "GPU 动态加速开关", "风扇灵敏度开关", "GPU 超频开关", "Windows 电源模式", "电源计划",
-        "CPU 睿频模式", "处理器最大频率（插电）", "处理器最大频率（离电）"
+        "GPU 动态加速开关", "风扇灵敏度开关", "GPU 超频开关"
     };
 
     /// <summary>列出与"已应用配置"不一致的项；没有可比的快照时退回通用文案。</summary>
@@ -474,7 +512,14 @@ public partial class CustomModeWindow : Window
         try
         {
             var hw = MROToolkit.Desktop.Services.WpfBackend.HwOrProgram;
-            if (MROToolkit.Desktop.Services.WpfBackend.MachineIsBaolongda == true || MROToolkit.Desktop.Services.WpfBackend.MachineIsSmuCustomApu == true)
+            if (MROToolkit.Desktop.Services.WpfBackend.MachineIsEmdoorEwmi)
+            {
+                RouteHintText.Text = WpfStrings.L("自定义档仅应用 Windows 电源设置", "Custom mode applies Windows power settings only");
+                return;
+            }
+            if (WpfBackend.MachineIsWujie16Pro
+                || MROToolkit.Desktop.Services.WpfBackend.MachineIsBaolongda == true
+                || MROToolkit.Desktop.Services.WpfBackend.MachineIsSmuCustomApu == true)
             {
                 RouteHintText.Text = MROToolkit.Properties.Strings.PerfModeHintLocalApply;
                 return;
@@ -531,7 +576,7 @@ public partial class CustomModeWindow : Window
     private void UpdateInlineFanButton()
     {
         if (!_wideInline) return;
-        FanCurveButton.Visibility = EditingSharedProfile
+        FanCurveButton.Visibility = !WpfBackend.MachineIsEmdoorEwmi && EditingSharedProfile
             && (WpfBackend.Tongfang30Preview || WpfBackend.FanCurveSupported())
             ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -610,11 +655,12 @@ public partial class CustomModeWindow : Window
             if (MROToolkit.Desktop.Services.WpfBackend.MachineIsNucUmiFamily == true)
             {
                 // 本地 ACPI/EC 自定义档：不走 GCU 固件槽，交给 PerfModeService 单点写活动档并广播。
-                perf.NotifyExternalSwitch(id);
+                // 同时记住电源来源与开机意图，避免插拔电源按旧内置档重放把自定义顶掉。
+                perf.ActivateLocalProfile(id);
                 return true;
             }
             MROToolkit.Mode.PerfApplyOutcome? outcome = await perf.ActivateAsync(id, "wpf-editor", forceParameters: true);
-            // 固件档位没切成功但本机已把该配置标为活动 ⇒ 也算切换完成（参数已下发）。
+            // 固件档位没切成功但当前设备已把该配置标为活动 ⇒ 也算切换完成（参数已下发）。
             if (outcome?.ModeSwitched == true)
             {
                 return true;
@@ -652,6 +698,8 @@ public partial class CustomModeWindow : Window
     {
         if (_firmwareMode || !_modes.Any(mode => string.Equals(mode.Id, id, StringComparison.Ordinal))) return false;
         if (string.Equals(SelectedModeId, id, StringComparison.Ordinal)) return true;
+        MROToolkit.Mode.PerfModeDefinition? targetMode = _modes.FirstOrDefault(mode => string.Equals(mode.Id, id, StringComparison.Ordinal));
+        if (targetMode?.IsCustom == true && !ConfirmIntelMsrApplyConflict()) return false;
         if (!ConfirmDiscardUnsavedForModeSwitch()) return false;
 
         long seq = ++_modeSwitchSeq;
@@ -918,6 +966,9 @@ public partial class CustomModeWindow : Window
         _loadingUi = true;
         try
         {
+        bool emdoorSoftware = WpfBackend.MachineIsEmdoorEwmi;
+        // 先确定本次量程，再填入配置，避免切换配置时被上一配置的量程截断。
+        if (WpfBackend.HwOrProgram != null) ApplyHardwareControlLimits();
         SetSlider(Pl1Slider, Pl1Text, s.Pl1 ?? 65);
         SetSlider(Pl2Slider, Pl2Text, s.Pl2 ?? 65);
         SetSlider(Pl4Slider, Pl4Text, s.Pl4 ?? 100);
@@ -926,10 +977,17 @@ public partial class CustomModeWindow : Window
         TccSwitch.IsChecked = s.TccOn == true;
         SetSlider(TccSlider, TccText, s.TccTarget ?? 95);
         _linkedGpuPower = null;
-        DbSwitch.IsChecked = s.GpuDynamicBoostOn == true;
-        SetSlider(DbSlider, DbText, s.GpuDynamicBoost ?? 25);
+        (int? nucDefaultTgp, int? nucDefaultDb, bool? nucDefaultDbOn) = WpfBackend.HwOrProgram?.IsNucX15Family == true
+            ? WpfBackend.NewProfileGpuPower()
+            : (null, null, null);
+        DbSwitch.IsChecked = s.GpuDynamicBoostOn ?? (nucDefaultDbOn == true);
+        SetSlider(DbSlider, DbText, s.GpuDynamicBoost ?? nucDefaultDb ?? 25);
         int defaultTgp = 100;
-        if (WpfBackend.DgpuGeneration == MROToolkit.Gpu.DgpuGenerationKind.Gen50)
+        if (nucDefaultTgp.HasValue)
+        {
+            defaultTgp = nucDefaultTgp.Value;
+        }
+        else if (WpfBackend.DgpuGeneration == MROToolkit.Gpu.DgpuGenerationKind.Gen50)
         {
             int reported = WpfBackend.GpuTgp;
             defaultTgp = reported > 0 ? reported : Math.Max(0, WpfBackend.GpuTgpMinimum);
@@ -945,31 +1003,18 @@ public partial class CustomModeWindow : Window
         DbSlider.IsEnabled = DbSwitch.IsChecked == true;
         ApplyTccEnabledState();
         FanSensitivitySwitch_Changed(FanSensitivitySwitch, new RoutedEventArgs());
-        CoreOffsetSlider.IsEnabled = GpuOcSwitch.IsChecked == true;
-        MemoryOffsetSlider.IsEnabled = GpuOcSwitch.IsChecked == true;
-        SelectComboInt(PowerModeCombo, s.WindowsPowerMode);
-        if (ProcFreqAcBox != null)
-        {
-            ProcFreqAcBox.Text = s.ProcessorMaxFreqAc?.ToString() ?? "";
-        }
-        if (ProcFreqDcBox != null)
-        {
-            ProcFreqDcBox.Text = s.ProcessorMaxFreqDc?.ToString() ?? "";
-        }
-        SelectComboInt(CpuBoostCombo, s.CpuBoost);
-        LoadPowerPlans(s.PowerPlanGuid);
+        UpdateGpuOcAvailability();
         SetSlider(StapmTimeSlider, StapmTimeText, s.StapmTimeSeconds ?? 28);
         SetSlider(SmuSlowLimitSlider, SmuSlowLimitText, s.SmuSlowLimit ?? 65);
         SetSlider(SmuSlowTimeSlider, SmuSlowTimeText, s.SmuSlowTimeSeconds ?? 28);
         SetSlider(SmuFastTimeSlider, SmuFastTimeText, s.SmuFastTimeSeconds ?? 5);
-        if (!_firmwareMode && _current?.IsCustom != true && MROToolkit.Desktop.Services.WpfBackend.HwOrProgram is { } liveHw)
+        if (!emdoorSoftware && !_firmwareMode && _current?.IsCustom != true && MROToolkit.Desktop.Services.WpfBackend.HwOrProgram is { } liveHw)
         {
             LoadLiveHardware();
         }
         _ = RefreshGpuPowerLimitAsync(s.GpuPowerLimitW);
         if (MROToolkit.Desktop.Services.WpfBackend.HwOrProgram != null)
         {
-            ApplyHardwareControlLimits();
             if (_smartApcGpuPower is { } gpuRange)
             {
                 // 按本次读到的范围加载，避免旧范围先钳掉已保存的值。
@@ -997,10 +1042,7 @@ public partial class CustomModeWindow : Window
         CpuPowerCard.IsEnabled = parameterEditable;
         TempGpuCard.IsEnabled = parameterEditable;
         FanCard.IsEnabled = parameterEditable;
-        // ⭐ 2026-11-19（本机）：系统分类（电源模式 / 电源计划 / CPU Boost / 处理器最大频率）走 Windows 侧、
-        //   不走固件 ⇒ 非自定义档也保持可编辑，⛔ 不再跟着参数区一起置灰。
         bool sharedDefault = EditingSharedProfile && _current?.IsCustom != true;
-        SystemCard.IsEnabled = !sharedDefault;
         RenameButton.IsEnabled = !sharedDefault;
         DeleteButton.IsEnabled = !sharedDefault;
         RestoreButton.IsEnabled = !sharedDefault;
@@ -1008,8 +1050,9 @@ public partial class CustomModeWindow : Window
         CpuPowerCard.Opacity = locked ? 0.45 : 1.0;
         TempGpuCard.Opacity = locked ? 0.45 : 1.0;
         FanCard.Opacity = locked ? 0.45 : 1.0;
-        SystemCard.Opacity = 1.0;
-        // 参数区锁定时仍允许「应用」：Apply_Click 只提交系统项（见那里的 parameterEditable 分段）。
+        CpuPowerCard.Visibility = emdoorSoftware ? Visibility.Collapsed : Visibility.Visible;
+        if (emdoorSoftware) FanCurveButton.Visibility = Visibility.Collapsed;
+        // 参数区锁定时仍允许点击「应用」：非自定义档按原设置提交，不写回界面值。
         ApplyButton.IsEnabled = !WpfBackend.Tongfang30Preview;
         if (WpfBackend.Tongfang30Preview)
         {
@@ -1029,96 +1072,51 @@ public partial class CustomModeWindow : Window
         bool smuPowerRows = WpfBackend.CustomPowerUsesSmu();
         bool gcuTongfangMachine = IsGcuTongfangMachine();
         bool gcuTongfangIntel = IsGcuTongfangIntel();
-        // fPPT（PL4）行同样由后端判：只看本机有没有可写的 PL4 通道，不看有没有独显。
+        // fPPT（PL4）行同样由后端判：只看当前设备有没有可写的 PL4 通道，不看有没有独显。
         Pl4Row.Visibility = WpfBackend.ShowPl4Row
             ? Visibility.Visible : Visibility.Collapsed;
-        DbRow.Visibility = (apuOrNoDgpu || intelXingyaoMsr) ? Visibility.Collapsed : Visibility.Visible;
+        DbRow.Visibility = (emdoorSoftware || apuOrNoDgpu || intelXingyaoMsr) ? Visibility.Collapsed : Visibility.Visible;
         // 没有独显（无界办公本等）不显示 GPU 超频/动态加速卡片。
-        TempGpuCard.Visibility = (apuOrNoDgpu || intelXingyaoMsr)
+        TempGpuCard.Visibility = (emdoorSoftware || apuOrNoDgpu || intelXingyaoMsr)
             ? Visibility.Collapsed : Visibility.Visible;
-        // PL4 判据属于同方模具的 EC 通道，EC 模式也要能显示；不再要求 GCU 服务在位。
-        bool tongfangMoldIntel = hwForRows != null
-            && !hwForRows.UsesBaolongda
-            && !hwForRows.IsNucUmiFamily
-            && MROToolkit.Desktop.Services.WpfBackend.IsIntelCpu()
-            && (hwForRows.IsTongfangFamily
-                || MROToolkit.Desktop.Services.WpfBackend.TongfangFamily());
-        // PL4 判据只属于同方模具 Intel 机型：星耀 / 无界不显示。
-        bool pl4UnitAvailable = !EditingSharedProfile && tongfangMoldIntel
-            && !MROToolkit.Desktop.Services.WpfBackend.IsXingyaoPlatform
-            && hwForRows?.WujieSmuApu != true;
+        bool pl4UnitAvailable = !EditingSharedProfile && WpfBackend.EcPl4Supported();
         Pl4UnitRow.Visibility = pl4UnitAvailable ? Visibility.Visible : Visibility.Collapsed;
         _syncingPl4Unit = true;
         try
         {
-            bool open = MROToolkit.AppConfig.Exists("pl4_edit_open")
-                && MROToolkit.AppConfig.Is("pl4_edit_open");
-            Pl4EditSwitch.IsChecked = open;
-            Pl4UnitControls.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-            if (EditingSharedProfile)
+            Pl4UnitSwitch.IsEnabled = pl4UnitAvailable;
+            if (pl4UnitAvailable && WpfBackend.EcPl4TryRead(out bool doubleUnit, out byte raw))
             {
-                Pl4UnitSwitch.IsEnabled = false;
-            }
-            else if (MROToolkit.Desktop.Services.WpfBackend.EcPl4TryRead(out bool pl4Double, out byte pl4Raw))
-            {
-                _pl4Unit = pl4Double ? 2 : 1;
-                // 内层开关始终按 EC 实际读取值显示（外层未打开时只读显示，不允许拨动）。
-                Pl4UnitSwitch.IsChecked = pl4Double;
-                Pl4UnitSwitch.IsEnabled = open;
-                // 记录来源，便于排障时不猜：EC 读到什么就显示什么。
-                Logger.WriteErrorIfChanged("pl4-unit-init", "[pl4-unit] 初始 EC 读数=0x" + pl4Raw.ToString("X2") + " ⇒ 双倍EC值=" + pl4Double + " · 外层开关=" + open);
-                Pl4UnitStatus.Text = Pl4StatusText(pl4Double, pl4Raw);
-                if (open)
-                {
-                    // 实验开关打开才按 EC 判据覆盖；关闭时不动判据门控。
-                    WpfBackend.SetPl4UnitDouble(pl4Double);
-                    RecordPl4Default(pl4Double);
-                    UpdatePl4SavedHint();
-                    // 记录过的判据与 EC 不一致时对齐一次（一致则不写）。
-                    if (Pl4UnitAutoApply.ApplyIfNeeded("打开自定义"))
-                    {
-                        if (MROToolkit.Desktop.Services.WpfBackend.EcPl4TryRead(out bool nowDouble, out byte nowRaw))
-                        {
-                            _pl4Unit = nowDouble ? 2 : 1;
-                            Pl4UnitSwitch.IsChecked = nowDouble;
-                            Pl4UnitStatus.Text = Pl4StatusText(nowDouble, nowRaw);
-                        }
-                    }
-                    RefreshPl4Readback("");
-                }
-            }
-            else
-            {
-                Pl4UnitSwitch.IsChecked = false;
-                Pl4UnitSwitch.IsEnabled = false;
-                Pl4UnitStatus.Text = "本机 EC 地址 0x0727 读取失败（判据按后端回报显示）";
-                if (open)
-                {
-                    // 读不到就回落后端判据，不要沿用旧判据。
-                    MROToolkit.Desktop.Services.WpfBackend.ClearPl4UnitOverride();
-                }
+                _pl4Unit = doubleUnit ? 2 : 1;
+                Pl4UnitSwitch.IsChecked = doubleUnit;
+                Pl4UnitStatus.Text = Pl4StatusText(doubleUnit, raw);
             }
         }
-        finally
-        {
-            _syncingPl4Unit = false;
-        }
-        UpdatePl4SavedHint();
-        // 30 系 NUC/UMI 是固定基础 TGP，只能调 Dynamic Boost；基础 TGP 行直接隐藏。
-        bool fixedBaseTgp = hwForRows != null
-            && (hwForRows.IsNucUmiFamily)
-            && hwForRows.DgpuGeneration == MROToolkit.Gpu.DgpuGenerationKind.Gen30;
+        finally { _syncingPl4Unit = false; }
         bool tgpAdjustable = WpfBackend.UsesSmartApcGpuPower
             ? _smartApcGpuPower is { } range && range.BaseMaxWatts > range.FloorWatts
             : WpfBackend.GpuTgpAdjustable || WpfBackend.MachineIsNucUmiFamily;
-        GpuTgpRow.Visibility = (apuOrNoDgpu || fixedBaseTgp || intelXingyaoMsr || !tgpAdjustable)
+        bool gen40FixedCtgp = hwForRows?.DgpuGeneration == MROToolkit.Gpu.DgpuGenerationKind.Gen40;
+        GpuTgpRow.Visibility = (apuOrNoDgpu || gen40FixedCtgp || intelXingyaoMsr || !tgpAdjustable)
             ? Visibility.Collapsed : Visibility.Visible;
-        FanCard.Visibility = WpfBackend.ShowFanCard
+        FanCard.Visibility = !emdoorSoftware && WpfBackend.ShowFanCard
+            && FanSensitivityRow.Visibility == Visibility.Visible
             ? Visibility.Visible : Visibility.Collapsed;
         StapmTimeRow.Visibility = (smuPowerRows && !wujieApu && PawnIO.CpuInfo.IsAMD) ? Visibility.Visible : Visibility.Collapsed;
         SmuSlowLimitRow.Visibility = (smuPowerRows && !wujieApu && PawnIO.CpuInfo.IsAMD) ? Visibility.Visible : Visibility.Collapsed;
         SmuSlowTimeRow.Visibility = smuPowerRows && !wujieApu ? Visibility.Visible : Visibility.Collapsed;
         SmuFastTimeRow.Visibility = Visibility.Collapsed;
+        if (hwForRows?.UsesWujie16ProWmi == true)
+        {
+            CpuPowerCard.Visibility = Visibility.Visible;
+            TccRow.Visibility = Visibility.Visible;
+            Pl4Row.Visibility = Visibility.Collapsed;
+            DbRow.Visibility = Visibility.Collapsed;
+            TempGpuCard.Visibility = Visibility.Collapsed;
+            GpuTgpRow.Visibility = Visibility.Collapsed;
+            FanCard.Visibility = Visibility.Collapsed;
+            FanCurveButton.Visibility = Visibility.Collapsed;
+        }
         LoadLinkedGpuPower(s);
         UpdateDbSliderState();
         _cleanUiSignature = BuildUiSignature();
@@ -1153,54 +1151,7 @@ public partial class CustomModeWindow : Window
         DbSlider.IsEnabled = DbSwitch.IsChecked == true;
         ApplyTccEnabledState();
         FanSensitivitySwitch_Changed(FanSensitivitySwitch, new RoutedEventArgs());
-        CoreOffsetSlider.IsEnabled = GpuOcSwitch.IsChecked == true;
-        MemoryOffsetSlider.IsEnabled = GpuOcSwitch.IsChecked == true;
-    }
-
-    private void LoadPowerPlans(string? selectedGuid)
-    {
-        _suppressPlanApply = true;
-        try
-        {
-            PowerPlanCombo.Items.Clear();
-            PowerPlanCombo.Items.Add(new ComboBoxItem { Content = WpfStrings.CustomModeWindow_Content_4, Tag = "" });
-            foreach ((string guid, string name) in MROToolkit.Desktop.Services.WpfBackend.WinPowerPlanPlans())
-            {
-                PowerPlanCombo.Items.Add(new ComboBoxItem { Content = name, Tag = guid });
-            }
-            int index = 0;
-            if (!string.IsNullOrWhiteSpace(selectedGuid))
-            {
-                for (int i = 1; i < PowerPlanCombo.Items.Count; i++)
-                {
-                    if (PowerPlanCombo.Items[i] is ComboBoxItem item && string.Equals(item.Tag as string, selectedGuid, StringComparison.OrdinalIgnoreCase))
-                    {
-                        index = i;
-                        break;
-                    }
-                }
-            }
-            PowerPlanCombo.SelectedIndex = index;
-        }
-        finally
-        {
-            _suppressPlanApply = false;
-        }
-    }
-
-    private void PowerPlan_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (EditingSharedProfile || WpfBackend.Tongfang30Preview || _suppressPlanApply || _current == null)
-        {
-            return;
-        }
-        MarkDirty();
-        if (_firmwareMode)
-        {
-            _dirty = true;
-            ApplyButton.Content = WpfStrings.CustomModeWindow_xaml_Content;
-            StatusText.Text = WpfStrings.L("系统参数已修改，点击应用后生效", "System settings changed. Click Apply to commit them.");
-        }
+        UpdateGpuOcAvailability();
     }
 
     private void ApplyPowerWallVisuals()
@@ -1283,6 +1234,8 @@ public partial class CustomModeWindow : Window
     {
         if (min >= 0 && max > min)
         {
+            // 先扩展可容纳区间，再收窄边界，避免中间状态强制改写当前值。
+            if (max > slider.Maximum) slider.Maximum = max;
             slider.Minimum = min;
             slider.Maximum = max;
         }
@@ -1311,6 +1264,10 @@ public partial class CustomModeWindow : Window
     {
         var hw = MROToolkit.Desktop.Services.WpfBackend.HwOrProgram;
         if (hw == null)
+        {
+            return;
+        }
+        if (WpfBackend.MachineIsEmdoorEwmi)
         {
             return;
         }
@@ -1344,7 +1301,7 @@ public partial class CustomModeWindow : Window
             }
         }
         SetSliderRange(Pl4Slider, MROToolkit.Desktop.Services.WpfBackend.Pl4Minimum, MROToolkit.Desktop.Services.WpfBackend.Pl4Maximum);
-            Logger.WriteErrorIfChanged("pl4-range", "[pl4] 自定义窗口范围核对 → " + hw.Pl4Diagnostic() + " · 滑块=" + Pl4Slider.Minimum + "…" + Pl4Slider.Maximum);
+            Logger.WriteLineIfChanged("pl4-range", "[pl4] 自定义窗口范围核对 → " + hw.Pl4Diagnostic() + " · 滑块=" + Pl4Slider.Minimum + "…" + Pl4Slider.Maximum);
         // GCU Intel 的 PL4/fPPT 可能只回当前值、不回范围；给可调范围，避免 fPPT 被整行隐藏。
         if (IsGcuTongfangMachine() && (MROToolkit.Desktop.Services.WpfBackend.Pl4Minimum < 0 || MROToolkit.Desktop.Services.WpfBackend.Pl4Maximum <= MROToolkit.Desktop.Services.WpfBackend.Pl4Minimum))
         {
@@ -1381,7 +1338,17 @@ public partial class CustomModeWindow : Window
             SetSliderRange(DbSlider, 0, gpuCaps.DbMaxWatts);
             DbSlider.Value = Math.Clamp(DbSlider.Value, 0, gpuCaps.DbMaxWatts);
         }
-        SetSliderRange(FanDelaySlider, MROToolkit.Desktop.Services.WpfBackend.FanSwitchSpeedMinimum, Math.Min(MROToolkit.Desktop.Services.WpfBackend.FanSwitchSpeedMaximum, 12700));
+        SetSliderRange(FanDelaySlider, MROToolkit.Desktop.Services.WpfBackend.FanSwitchSpeedMinimum, Math.Min(MROToolkit.Desktop.Services.WpfBackend.FanSwitchSpeedMaximum, 127000));
+        if (WpfBackend.MachineIsWujie16Pro)
+        {
+            SetSliderRange(Pl1Slider, 5, 100);
+            SetSliderRange(Pl2Slider, 5, 100);
+            if (MROToolkit.Desktop.Services.WpfBackend.TccMinimum < 0
+                || MROToolkit.Desktop.Services.WpfBackend.TccMaximum <= MROToolkit.Desktop.Services.WpfBackend.TccMinimum)
+            {
+                SetSliderRange(TccSlider, 60, 100);
+            }
+        }
         bool nucDirectUi = (MROToolkit.Desktop.Services.WpfBackend.MachineIsNucUmiFamily)
             && !MROToolkit.Desktop.Services.WpfBackend.LocalPowerConfig();
         bool intelXingyaoMsr = MROToolkit.Desktop.Services.WpfBackend.IsIntelCpu()
@@ -1400,11 +1367,11 @@ public partial class CustomModeWindow : Window
             SetSliderRange(Pl1Slider, MROToolkit.Desktop.Services.WpfBackend.Pl1Minimum, MROToolkit.Desktop.Services.WpfBackend.Pl1Maximum);
             SetSliderRange(Pl2Slider, MROToolkit.Desktop.Services.WpfBackend.Pl2Minimum, MROToolkit.Desktop.Services.WpfBackend.Pl2Maximum);
             SetSliderRange(Pl4Slider, MROToolkit.Desktop.Services.WpfBackend.Pl4Minimum, MROToolkit.Desktop.Services.WpfBackend.Pl4Maximum);
-            Logger.WriteErrorIfChanged("pl4-range", "[pl4] 自定义窗口范围核对 → " + hw.Pl4Diagnostic() + " · 滑块=" + Pl4Slider.Minimum + "…" + Pl4Slider.Maximum);
+            Logger.WriteLineIfChanged("pl4-range", "[pl4] 自定义窗口范围核对 → " + hw.Pl4Diagnostic() + " · 滑块=" + Pl4Slider.Minimum + "…" + Pl4Slider.Maximum);
             SetSliderRange(TccSlider, MROToolkit.Desktop.Services.WpfBackend.TccMinimum, MROToolkit.Desktop.Services.WpfBackend.TccMaximum);
             SetSliderRange(GpuTgpSlider, MROToolkit.Desktop.Services.WpfBackend.GpuTgpMinimum, MROToolkit.Desktop.Services.WpfBackend.GpuTgpMaximum);
             SetSliderRange(DbSlider, MROToolkit.Desktop.Services.WpfBackend.GpuDbMinimum, MROToolkit.Desktop.Services.WpfBackend.GpuDbMaximum);
-            SetSliderRange(FanDelaySlider, MROToolkit.Desktop.Services.WpfBackend.FanSwitchSpeedMinimum, Math.Min(MROToolkit.Desktop.Services.WpfBackend.FanSwitchSpeedMaximum, 12700));
+            SetSliderRange(FanDelaySlider, MROToolkit.Desktop.Services.WpfBackend.FanSwitchSpeedMinimum, Math.Min(MROToolkit.Desktop.Services.WpfBackend.FanSwitchSpeedMaximum, 127000));
             if (MROToolkit.Desktop.Services.WpfBackend.TryGetGpuTgpRange(hw, out var nucGpuCaps))
             {
                 SetSliderRange(GpuTgpSlider, nucGpuCaps.FloorWatts, nucGpuCaps.BaseMaxWatts);
@@ -1413,10 +1380,10 @@ public partial class CustomModeWindow : Window
             if (Pl1Slider.Maximum <= Pl1Slider.Minimum) SetSliderRange(Pl1Slider, 5, 200);
             if (Pl2Slider.Maximum <= Pl2Slider.Minimum) SetSliderRange(Pl2Slider, 5, 250);
             if (Pl4Slider.Maximum <= Pl4Slider.Minimum) SetSliderRange(Pl4Slider, 5, 250);
-            if (TccSlider.Maximum <= TccSlider.Minimum) SetSliderRange(TccSlider, 75, 100);
+            if (TccSlider.Maximum <= TccSlider.Minimum) SetSliderRange(TccSlider, 60, 100);
             if (GpuTgpSlider.Maximum <= GpuTgpSlider.Minimum) SetSliderRange(GpuTgpSlider, 60, 175);
             if (DbSlider.Maximum <= DbSlider.Minimum) SetSliderRange(DbSlider, 0, 30);
-            if (FanDelaySlider.Maximum <= FanDelaySlider.Minimum) SetSliderRange(FanDelaySlider, 100, 10000);
+            if (FanDelaySlider.Maximum <= FanDelaySlider.Minimum) SetSliderRange(FanDelaySlider, 100, 127000);
         }
         // 30 系固件配置编辑器是完整参数页；能力位滞后时不能把整页做成只读。
         bool vendorProfile = _firmwareMode;
@@ -1424,8 +1391,9 @@ public partial class CustomModeWindow : Window
         TccSwitch.IsEnabled = nucDirectUi || MROToolkit.Desktop.Services.WpfBackend.TccAdjustable || vendorProfile || ecPowerUi;
         DbSwitch.IsEnabled = nucDirectUi || MROToolkit.Desktop.Services.WpfBackend.GpuDynamicBoostAdjustable || vendorProfile || ecPowerUi;
         GpuTgpSlider.IsEnabled = nucDirectUi || MROToolkit.Desktop.Services.WpfBackend.GpuTgpAdjustable || vendorProfile || ecPowerUi;
-        // 风扇转换灵敏度（EC 1927）只对同方 EC 那套 16 点曲线表成立：其它通道没有这一位，整行不显示。
+        // 风扇转换灵敏度（EC 1927）只对同方 EC 那套 16 点曲线表成立：其它通道（含 NUC/UMI 风扇表）没有这一位，整行不显示。
         bool fanSensitivityVisible = MROToolkit.Desktop.Services.WpfBackend.IsTongfangFamily
+            && !MROToolkit.Desktop.Services.WpfBackend.MachineIsNucUmiFamily
             && MROToolkit.Desktop.Services.WpfBackend.FanCurve16Supported();
         if (FanSensitivityRow != null)
         {
@@ -1433,7 +1401,7 @@ public partial class CustomModeWindow : Window
         }
         FanSensitivitySwitch.IsEnabled = fanSensitivityVisible
             && (nucDirectUi || MROToolkit.Desktop.Services.WpfBackend.SupportsFanSwitchSpeed || vendorProfile || ecPowerUi);
-        GpuOcSwitch.IsEnabled = nucDirectUi || MROToolkit.Desktop.Services.WpfBackend.SupportsGpuOverclock || vendorProfile || ecPowerUi;
+        UpdateGpuOcAvailability(nucDirectUi || MROToolkit.Desktop.Services.WpfBackend.SupportsGpuOverclock || vendorProfile || ecPowerUi);
         if (smartApc)
         {
             GpuTgpSlider.IsEnabled = _smartApcGpuPower is { } range && range.BaseMaxWatts > range.FloorWatts;
@@ -1453,31 +1421,8 @@ public partial class CustomModeWindow : Window
             DbSwitch.Opacity = 1.0;
             if (DbSwitch.IsChecked == true) DbSlider.Opacity = 1.0;
         }
-        FanDelaySlider.Maximum = Math.Min(FanDelaySlider.Maximum, 1000);
+        FanDelaySlider.Maximum = Math.Min(FanDelaySlider.Maximum, 127000);
         FanDelaySlider.Value = Math.Clamp(FanDelaySlider.Value, FanDelaySlider.Minimum, FanDelaySlider.Maximum);
-    }
-
-    /// <summary>读"处理器最大频率"输入框：空 = 不改变；0 或 400~6000 之间才算有效。</summary>
-    private static int? ParseProcFreq(TextBox? box)
-    {
-        if (box == null)
-        {
-            return null;
-        }
-        string text = box.Text.Trim();
-        if (text.Length == 0)
-        {
-            return null;
-        }
-        if (!int.TryParse(text, out int value))
-        {
-            return null;
-        }
-        if (value == 0)
-        {
-            return 0;
-        }
-        return (value >= 400 && value <= 6000) ? value : (int?)null;
     }
 
     private static void SetSlider(Slider slider, TextBox text, int value)
@@ -1485,23 +1430,6 @@ public partial class CustomModeWindow : Window
         value = (int)Math.Clamp(value, slider.Minimum, slider.Maximum);
         slider.Value = value;
         text.Text = value.ToString();
-    }
-
-    private static void SelectComboInt(ComboBox combo, int? value)
-    {
-        combo.SelectedIndex = 0;
-        if (value.HasValue)
-        {
-            for (int i = 0; i < combo.Items.Count; i++)
-            {
-                if (combo.Items[i] is ComboBoxItem item && item.Tag is string text
-                    && int.TryParse(text, out int parsed) && parsed == value.Value)
-                {
-                    combo.SelectedIndex = i;
-                    return;
-                }
-            }
-        }
     }
 
     private static void SelectComboBool(ComboBox combo, bool? value)
@@ -1596,133 +1524,8 @@ public partial class CustomModeWindow : Window
         }
     }
 
-    private static string Pl4DefaultKey()
-    {
-        string board = MROToolkit.Desktop.Services.WpfBackend.BoardProduct();
-        foreach (char ch in System.IO.Path.GetInvalidFileNameChars())
-        {
-            board = board.Replace(ch, '_');
-        }
-        return "pl4_unit_default_" + (string.IsNullOrWhiteSpace(board) ? "unknown" : board.Trim());
-    }
-
-    /// <summary>开关右侧的绿色状态：显示用户已设置的判据（没设置则不显示）。</summary>
-    private void UpdatePl4SavedHint()
-    {
-        if (Pl4UnitSavedHint == null)
-        {
-            return;
-        }
-        if (Pl4UnitAutoApply.TryGetDesired(out bool desired))
-        {
-            Pl4UnitSavedHint.Text = desired ? "已设置双倍" : "已设置单倍";
-            Pl4UnitSavedHint.Visibility = Visibility.Visible;
-        }
-        else
-        {
-            Pl4UnitSavedHint.Text = "";
-            Pl4UnitSavedHint.Visibility = Visibility.Collapsed;
-        }
-    }
-
-    /// <summary>本机 PL4 判据说明（不带裸 EC 术语，便于用户理解）。</summary>
-    private static string Pl4StatusText(bool doubleUnit, byte raw)
-    {
-        return "本机默认为" + (doubleUnit ? "双倍" : "单倍") + " PL4 上限 · 开关开解锁双倍上限 PL4 · 开关关关闭双倍 PL4 · EC地址 0x" + raw.ToString("X2");
-    }
-
-    private void RecordPl4Default(bool defaultDouble)
-    {
-        string key = Pl4DefaultKey();
-        if (MROToolkit.AppConfig.Exists(key))
-        {
-            return;
-        }
-        MROToolkit.AppConfig.Set(key, defaultDouble ? 1 : 0);
-        MROToolkit.AppConfig.Flush();
-        Pl4UnitStatus.Text += " · 已记录默认=" + (defaultDouble ? "2W/LSB" : "1W/LSB");
-    }
-
-    private bool ReadPl4Default()
-    {
-        string key = Pl4DefaultKey();
-        if (MROToolkit.AppConfig.Exists(key))
-        {
-            return MROToolkit.AppConfig.Get(key, 0) != 0;
-        }
-        return MROToolkit.Desktop.Services.WpfBackend.EcPl4TryRead(out bool actual) && actual;
-    }
-
-    private void Pl4EditSwitch_Changed(object sender, RoutedEventArgs e)
-    {
-        if (_loadingUi || _syncingPl4Unit || Pl4UnitControls == null)
-        {
-            return;
-        }
-        bool open = Pl4EditSwitch.IsChecked == true;
-        Pl4UnitControls.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-        MROToolkit.AppConfig.Set("pl4_edit_open", open ? 1 : 0);
-        MROToolkit.AppConfig.Flush();
-        if (!open)
-        {
-            // 实验开关关闭：撤掉本次覆盖，判据交回后端/EC 自身。
-            // 关闭外层 = 复位：清掉记录，之后不再自动下发。
-            Pl4UnitAutoApply.Reset();
-            UpdatePl4SavedHint();
-            MROToolkit.Desktop.Services.WpfBackend.ClearPl4UnitOverride();
-            return;
-        }
-        // 首次打开：先按 EC 实际读取值显示，未拨动前不写 EC。
-        if (MROToolkit.Desktop.Services.WpfBackend.EcPl4TryRead(out bool ecDouble, out byte ecRaw))
-        {
-            _syncingPl4Unit = true;
-            try
-            {
-                Pl4UnitSwitch.IsChecked = ecDouble;
-                Pl4UnitSwitch.IsEnabled = true;
-            }
-            finally
-            {
-                _syncingPl4Unit = false;
-            }
-            _pl4Unit = ecDouble ? 2 : 1;
-            WpfBackend.SetPl4UnitDouble(ecDouble);
-            RecordPl4Default(ecDouble);
-            Pl4UnitStatus.Text = Pl4StatusText(ecDouble, ecRaw);
-            RefreshPl4Readback("");
-        }
-        else
-        {
-            Pl4UnitStatus.Text = "本机 EC 地址 0x0727 读取失败（判据按后端回报显示）";
-        }
-    }
-
-    private void Pl4UnitDefault_Click(object sender, RoutedEventArgs e)
-    {
-        bool target = ReadPl4Default();
-        _pl4DefaultRestoring = true;
-        try
-        {
-            _syncingPl4Unit = true;
-            try
-            {
-                Pl4UnitSwitch.IsChecked = target;
-            }
-            finally
-            {
-                _syncingPl4Unit = false;
-            }
-            Pl4UnitSwitch_Changed(Pl4UnitSwitch, new RoutedEventArgs());
-        }
-        finally
-        {
-            _pl4DefaultRestoring = false;
-        }
-        // 复位：清掉用户记录，之后 LM 不再自动下发。
-        Pl4UnitAutoApply.Reset();
-        UpdatePl4SavedHint();
-        Pl4UnitStatus.Text = "已恢复本机默认（" + (target ? "双倍" : "单倍") + " PL4 上限） · 之后不再自动下发";
-    }
+    private static string Pl4StatusText(bool doubleUnit, byte raw) =>
+        string.Format(WpfStrings.Get("DoublePl4Status"), doubleUnit ? 2 : 1, raw.ToString("X2"));
 
     private void Pl4UnitSwitch_Changed(object sender, RoutedEventArgs e)
     {
@@ -1787,12 +1590,7 @@ public partial class CustomModeWindow : Window
         }
         WpfBackend.SetPl4UnitDouble(target);
         RefreshPl4Readback(detail + " · ");
-        if (!_pl4DefaultRestoring)
-        {
-            Pl4UnitAutoApply.Record(target);
-        }
-        MROToolkit.AppConfig.Flush();
-        UpdatePl4SavedHint();
+        Pl4UnitAutoApply.Record(target);
     }
 
     /// <summary>PL4 下限由当前 PL2 和平台要求的功耗差值决定。</summary>
@@ -1879,8 +1677,13 @@ public partial class CustomModeWindow : Window
             SyncLinkedGpuPower((int)Math.Round(e.NewValue));
     }
 
-    private int? ReadGpuTgpSetting() => WpfBackend.UsesSmartApcGpuPower && !GpuTgpSlider.IsEnabled
-        ? _settings.GpuTgp : (int)Math.Round(GpuTgpSlider.Value);
+    private int? ReadGpuTgpSetting()
+    {
+        if (WpfBackend.HwOrProgram?.DgpuGeneration == MROToolkit.Gpu.DgpuGenerationKind.Gen40)
+            return null;
+        return WpfBackend.UsesSmartApcGpuPower && !GpuTgpSlider.IsEnabled
+            ? _settings.GpuTgp : (int)Math.Round(GpuTgpSlider.Value);
+    }
 
     private bool PreserveDbSetting => WpfBackend.UsesSmartApcGpuPower && !DbSwitch.IsEnabled;
     private void StapmTime_Changed(object sender, RoutedPropertyChangedEventArgs<double> e) { if (StapmTimeText != null) StapmTimeText.Text = ((int)e.NewValue).ToString(); }
@@ -1960,8 +1763,28 @@ public partial class CustomModeWindow : Window
         }
         else
         {
-            GpuTgpText.Text = DbText.Text = "—";
+            (int? defaultTgp, int? defaultDb, bool? defaultDbOn) = WpfBackend.HwOrProgram?.IsNucX15Family == true
+                ? WpfBackend.NewProfileGpuPower() : (null, null, null);
+            int? shownTgp = settings.GpuTgp ?? defaultTgp;
+            int? shownDb = settings.GpuDynamicBoost ?? defaultDb;
+            // 功耗范围未知时，禁用的控件仍完整显示已保存值，不按占位量程截断配置。
+            ShowUnavailableGpuPower(GpuTgpSlider, GpuTgpText, shownTgp);
+            ShowUnavailableGpuPower(DbSlider, DbText, shownDb);
+            DbSwitch.IsChecked = settings.GpuDynamicBoostOn ?? defaultDbOn;
         }
+    }
+
+    private static void ShowUnavailableGpuPower(Slider slider, TextBox text, int? savedWatts)
+    {
+        if (!savedWatts.HasValue)
+        {
+            text.Text = "—";
+            return;
+        }
+        // 这里只扩展禁用控件的显示范围，不作为硬件可写范围。
+        SetSliderRange(slider, Math.Min((int)slider.Minimum, savedWatts.Value),
+            Math.Max((int)slider.Maximum, savedWatts.Value));
+        SetSlider(slider, text, savedWatts.Value);
     }
 
     private void SyncLinkedGpuPower(int gpuWatts)
@@ -1991,10 +1814,48 @@ public partial class CustomModeWindow : Window
 
     private void GpuOcSwitch_Changed(object sender, RoutedEventArgs e)
     {
-        bool on = GpuOcSwitch?.IsChecked == true;
-        if (CoreOffsetSlider != null) CoreOffsetSlider.IsEnabled = on;
-        if (MemoryOffsetSlider != null) MemoryOffsetSlider.IsEnabled = on;
+        UpdateGpuOcAvailability();
         MarkDirty();
+    }
+
+    private bool _gpuOcCapabilityEnabled = true;
+
+    /// <summary>极客显卡调节启用时自定义显卡超频整组置灰；自定义样式滑块关闭后需同时降低透明度才看得出置灰。</summary>
+    private void UpdateGpuOcAvailability(bool? capabilityEnabled = null)
+    {
+        if (GpuOcSwitch == null || CoreOffsetSlider == null || MemoryOffsetSlider == null) return;
+        if (capabilityEnabled.HasValue) _gpuOcCapabilityEnabled = capabilityEnabled.Value;
+        bool tuningActive = MROToolkit.Desktop.Services.WpfBackend.GpuTuningActive;
+        bool vfCurveActive = MROToolkit.Desktop.Services.WpfBackend.GpuVfCurveActive;
+        bool switchEnabled = _gpuOcCapabilityEnabled && !tuningActive;
+        GpuOcSwitch.IsEnabled = switchEnabled;
+        bool ocOn = GpuOcSwitch.IsChecked == true;
+        bool coreEnabled = switchEnabled && ocOn && !vfCurveActive;
+        bool memoryEnabled = switchEnabled && ocOn;
+        CoreOffsetSlider.IsEnabled = coreEnabled;
+        CoreOffsetText.IsEnabled = coreEnabled;
+        MemoryOffsetSlider.IsEnabled = memoryEnabled;
+        MemoryOffsetText.IsEnabled = memoryEnabled;
+        GpuOcLabel.Opacity = switchEnabled ? 1.0 : 0.45;
+        double coreOpacity = coreEnabled ? 1.0 : 0.45;
+        CoreOffsetLabel.Opacity = coreOpacity;
+        CoreOffsetSlider.Opacity = coreOpacity;
+        CoreOffsetText.Opacity = coreOpacity;
+        double memoryOpacity = memoryEnabled ? 1.0 : 0.45;
+        MemoryOffsetLabel.Opacity = memoryOpacity;
+        MemoryOffsetSlider.Opacity = memoryOpacity;
+        MemoryOffsetText.Opacity = memoryOpacity;
+        string? tip = tuningActive
+            ? WpfStrings.L("极客显卡调节启用时自定义显卡超频不可用", "Custom GPU overclocking is unavailable while GPU tuning is active")
+            : null;
+        GpuOcLabel.ToolTip = tip;
+        GpuOcSwitch.ToolTip = tip;
+        CoreOffsetLabel.ToolTip = tip;
+        CoreOffsetSlider.ToolTip = tip;
+        CoreOffsetText.ToolTip = tip;
+        MemoryOffsetLabel.ToolTip = tip;
+        MemoryOffsetSlider.ToolTip = tip;
+        MemoryOffsetText.ToolTip = tip;
     }
     private void GpuPowerLimit_Changed(object sender, RoutedPropertyChangedEventArgs<double> e) { if (GpuPowerLimitText != null) GpuPowerLimitText.Text = ((int)e.NewValue).ToString(); }
     private void FanDelay_Changed(object sender, RoutedPropertyChangedEventArgs<double> e) { if (FanDelayText != null) FanDelayText.Text = ((int)e.NewValue).ToString(); }
@@ -2062,6 +1923,7 @@ public partial class CustomModeWindow : Window
             int pl2 = (int)Math.Round(Pl2Slider.Value);
             int pl4 = (int)Math.Round(Pl4Slider.Value);
             int? tcc = TccSwitch.IsChecked == true ? (int)TccSlider.Value : null;
+            bool preserveGpuOc = WpfBackend.GpuTuningActive;
             MROToolkit.Mode.PerfModeSettings edited = _settings with
             {
                 Pl1 = pl1,
@@ -2072,25 +1934,24 @@ public partial class CustomModeWindow : Window
                 GpuDynamicBoostOn = PreserveDbSetting ? _settings.GpuDynamicBoostOn : DbSwitch.IsChecked == true,
                 GpuDynamicBoost = PreserveDbSetting ? _settings.GpuDynamicBoost : (int)DbSlider.Value,
                 GpuTgp = ReadGpuTgpSetting(),
-                GpuOverclockOn = GpuOcSwitch.IsChecked == true,
-                GpuCoreOffset = (int)CoreOffsetSlider.Value,
-                GpuMemoryOffset = (int)MemoryOffsetSlider.Value,
+                GpuOverclockOn = preserveGpuOc ? _settings.GpuOverclockOn : GpuOcSwitch.IsChecked == true,
+                GpuCoreOffset = preserveGpuOc ? _settings.GpuCoreOffset : (int)CoreOffsetSlider.Value,
+                GpuMemoryOffset = preserveGpuOc ? _settings.GpuMemoryOffset : (int)MemoryOffsetSlider.Value,
                 StapmTimeSeconds = StapmTimeRow.Visibility == Visibility.Visible ? (int)StapmTimeSlider.Value : (int?)null,
                 SmuSlowLimit = SmuSlowLimitRow.Visibility == Visibility.Visible ? (int)SmuSlowLimitSlider.Value : (int?)null,
                 SmuSlowTimeSeconds = SmuSlowTimeRow.Visibility == Visibility.Visible ? (int)SmuSlowTimeSlider.Value : (int?)null,
                 SmuFastTimeSeconds = SmuFastTimeRow.Visibility == Visibility.Visible ? (int)SmuFastTimeSlider.Value : (int?)null,
                 FanSwitchSpeedOn = FanSensitivitySwitch.IsChecked == true,
                 FanSwitchSpeedMs = (int)FanDelaySlider.Value,
-                WindowsPowerMode = PowerModeCombo.SelectedItem is ComboBoxItem pm && pm.Tag is string pmText && int.TryParse(pmText, out int pmValue) ? pmValue : (int?)null,
-                PowerPlanGuid = PowerPlanCombo.SelectedItem is ComboBoxItem plan && plan.Tag is string planTag && !string.IsNullOrWhiteSpace(planTag) ? planTag : null,
-                CpuBoost = CpuBoostCombo.SelectedItem is ComboBoxItem cb && cb.Tag is string cbText && int.TryParse(cbText, out int cbValue) ? cbValue : (int?)null,
-                FanBoost = null, // 强冷不再随自定义配置保存（只有快捷开关一个入口）
-                // 处理器最大频率：留空 = 不改变（null），0 = 不限制；超出合理范围直接丢弃，避免把 1MHz 这种值写进去。
-                ProcessorMaxFreqAc = ParseProcFreq(ProcFreqAcBox),
-                ProcessorMaxFreqDc = ParseProcFreq(ProcFreqDcBox)
+                WindowsPowerMode = null,
+                PowerPlanGuid = null,
+                CpuBoost = null,
+                ProcessorMaxFreqAc = null,
+                ProcessorMaxFreqDc = null,
+                FanBoost = null // 强冷不再随自定义配置保存（只有快捷开关一个入口）
             };
             edited = PreserveUnavailableLinkedPower(edited);
-            if (edited.GpuOverclockOn == true)
+            if (!preserveGpuOc && edited.GpuOverclockOn == true)
             {
                 int defaultCoreOffset = WpfBackend.DefaultGpuCoreOffsetMhz;
                 int defaultMemoryOffset = WpfBackend.DefaultGpuMemoryOffsetMhz;
@@ -2114,33 +1975,20 @@ public partial class CustomModeWindow : Window
             {
                 pl4ForEc = Math.Max(0, pl4 / 2);
             }
-            // 先落模式字节，再写自定义门控和 trigger，避免门控被后续模式写入清掉。
-            MROToolkit.Desktop.Services.WpfBackend.TrySetCustomModeGate();
             bool cpuOk = MROToolkit.Desktop.Services.NucPerfApplyService.ApplyCpuCustom(
                 pl1, pl2, pl4ForEc, tcc, out string detail);
         if (cpuOk)
         {
             MROToolkit.Desktop.Services.PowerWallRestore.Save(pl1, pl2, pl4);
-        }
-            MROToolkit.Desktop.Services.WpfBackend.GcuTryApplyMode(3, out string customModeDetail);
-            detail += " · " + customModeDetail;
-            IReadOnlyList<MROToolkit.Mode.PerfApplyStep> systemSteps =
-                MROToolkit.Mode.PerfModeApplyPlanner.BuildSystemSettings(edited);
-            bool systemOk = true;
-            string systemSummary = "Windows 系统设置未配置";
-            if (systemSteps.Count > 0)
+            if (MROToolkit.Desktop.Services.WpfBackend.MachineIsNucUmiFamily)
             {
-                MROToolkit.Desktop.Services.WpfBackend.EnsurePerfModeService();
-                MROToolkit.Mode.PerfModeService? systemSettingsService = MROToolkit.Mode.PerfModeService.Instance;
-                MROToolkit.Mode.PerfApplyOutcome? systemOutcome = systemSettingsService == null
-                    ? null
-                    : await systemSettingsService.ApplySystemSettingsAsync(modeId, edited, "EC 自定义配置");
-                systemOk = systemOutcome != null && !systemOutcome.AnyFailed;
-                systemSummary = systemOutcome == null
-                    ? "Windows 系统设置服务未就绪"
-                    : MROToolkit.Mode.PerfModeText.Summary(systemOutcome);
-                Logger.WriteLine("[ec-custom-system] mode=" + modeId + " success=" + systemOk
-                    + " · " + (systemOutcome?.Describe() ?? systemSummary));
+                MROToolkit.Mode.PerfModeService.Instance?.ActivateLocalProfile(modeId);
+            }
+        }
+            if (cpuOk && !MROToolkit.Desktop.Services.WpfBackend.MachineIsNucUmiFamily)
+            {
+                cpuOk = MROToolkit.Desktop.Services.WpfBackend.TongfangEcTryApplyMode(3, out string customModeDetail);
+                detail += " · " + customModeDetail;
             }
             // 不显示的项：不下发、也不参与成功/失败判定。
             bool gpuPowerOk = true;
@@ -2158,7 +2006,11 @@ public partial class CustomModeWindow : Window
             }
             bool gpuOk = true;
             bool ocVisible = CoreOffsetSlider.IsVisible || GpuOcSwitch.IsVisible;
-            if (!ocVisible)
+            if (WpfBackend.GpuTuningActive)
+            {
+                detail += " · GPU超频=由极客调节管理";
+            }
+            else if (!ocVisible)
             {
                 // 超频项没显示 ⇒ 不下发、不检查（原来会因"直写初始化失败"把整体判成部分失败）。
                 detail += " · GPU超频=未显示";
@@ -2228,14 +2080,13 @@ public partial class CustomModeWindow : Window
                 ? "核心 +" + (edited.GpuCoreOffset ?? 0) + " MHz · 显存 +" + (edited.GpuMemoryOffset ?? 0) + " MHz"
                 : "超频关闭";
             string gpuSummary = "显卡 " + gpuBits + " · " + (gpuOk ? "已应用（未验证）" : "未应用");
-            StatusText.Text = (cpuOk && systemOk && gpuOk && gpuPowerOk && fanOk ? "已应用：" : "部分未应用：")
+            StatusText.Text = (cpuOk && gpuOk && gpuPowerOk && fanOk ? "已应用：" : "部分未应用：")
                 + detail
-                + (systemSteps.Count > 0 ? " · " + systemSummary : "")
                 + " · " + gpuSummary
                 + (gpuPowerOk ? "" : " · 显卡功耗未下发")
                 + (fanOk ? "" : " · 风扇曲线未写入");
             // 技术明细只进日志（界面只留结论，避免一堆地址/回读值糊在脸上）。
-            Logger.WriteError("[gcu-ec] 自定义应用 cpu=" + cpuOk + " gpu=" + gpuOk + " fan=" + fanOk + " gpuPower=" + gpuPowerOk + " " + detail + " · " + gpuPowerDetail + " · " + fanDetail);
+            Logger.WriteError("[tongfang-ec] 自定义应用 cpu=" + cpuOk + " gpu=" + gpuOk + " fan=" + fanOk + " gpuPower=" + gpuPowerOk + " " + detail + " · " + gpuPowerDetail + " · " + fanDetail);
             await Task.CompletedTask;
         }
         catch (Exception ex)
@@ -2254,18 +2105,25 @@ public partial class CustomModeWindow : Window
         {
             return;
         }
+        if (current.IsCustom && !ConfirmIntelMsrApplyConflict())
+        {
+            return;
+        }
         // 这些机器的自定义功耗都不走 EC 功耗墙：
-        //   · 无界 APU / 星耀 APU —— 本机 SMU
-        //   · Intel 星耀       —— 本机 MSR
+        //   · 无界 APU / 星耀 APU —— 当前设备 SMU
+        //   · Intel 星耀 —— 当前设备 MSR
+        //   · 无界 16 Pro —— 当前设备 MSR
         //   · 宝龙达（含 30 系蛟龙）—— WMI 功能号 23
         bool vendorPowerChannel = MROToolkit.Desktop.Services.WpfBackend.HwOrProgram != null
             && (MROToolkit.Desktop.Services.WpfBackend.MachineIsWujieSmuApu
                 || MROToolkit.Desktop.Services.WpfBackend.MachineIsSmuCustomApu
                 || MROToolkit.Desktop.Services.WpfBackend.MachineIsBaolongda
+                || MROToolkit.Desktop.Services.WpfBackend.MachineIsEmdoorEwmi
+                || WpfBackend.MachineIsWujie16Pro
                 || (MROToolkit.Desktop.Services.WpfBackend.IsIntelCpu()
                     && !MROToolkit.Desktop.Services.WpfBackend.MachineIsNucUmiFamily
                     && MROToolkit.Desktop.Services.WpfBackend.IsXingyaoPlatform));
-        // ⭐ 非自定义档只改系统分类时，⛔ 不能走 EC 自定义参数下发那套（会把 PL 值重新写一遍固件）。
+        // EC 自定义配置走单独下发路径，不经过常规模式切换。
         if (!EditingSharedProfile && !vendorPowerChannel
             && MROToolkit.Desktop.Services.WpfBackend.LocalPowerConfig()
             && !MROToolkit.Desktop.Services.WpfBackend.MachineGcuConnected
@@ -2297,11 +2155,6 @@ public partial class CustomModeWindow : Window
                 StatusText.Text = WpfStrings.L("配置仍在切换，请稍后再试", "Mode switch still in progress; please retry");
                 return;
             }
-            int? ReadInt(ComboBox combo)
-            {
-                return combo.SelectedItem is ComboBoxItem item && item.Tag is string text && int.TryParse(text, out int value)
-                    ? value : (int?)null;
-            }
             MROToolkit.Mode.PerfModeSettings edited = _settings with
             {
                 Pl1 = (int)Math.Round(Pl1Slider.Value),
@@ -2321,22 +2174,45 @@ public partial class CustomModeWindow : Window
                 GpuOverclockOn = GpuOcSwitch.IsChecked == true,
                 GpuCoreOffset = (int)CoreOffsetSlider.Value,
                 GpuMemoryOffset = (int)MemoryOffsetSlider.Value,
-                WindowsPowerMode = ReadInt(PowerModeCombo),
-                PowerPlanGuid = PowerPlanCombo.SelectedItem is ComboBoxItem plan && plan.Tag is string planTag && !string.IsNullOrWhiteSpace(planTag) ? planTag : null,
                 GpuPowerLimitW = GpuPowerLimitRow.Visibility == Visibility.Visible ? (int)GpuPowerLimitSlider.Value : (int?)null,
-                CpuBoost = ReadInt(CpuBoostCombo),
+                WindowsPowerMode = null,
+                PowerPlanGuid = null,
+                CpuBoost = null,
+                ProcessorMaxFreqAc = null,
+                ProcessorMaxFreqDc = null,
                 FanBoost = null, // 强冷不再随自定义配置保存（只有快捷开关一个入口）
             };
             edited = PreserveUnavailableLinkedPower(edited);
             if (!_firmwareMode && _current?.IsCustom != true)
             {
-                // ⭐ 2026-11-19（本机）：非自定义档下只有「系统」分类可改（走 Windows 侧、不走固件），
-                //   其余卡片是置灰的 ⇒ 一律按原设置提交，⛔ 不把界面里的旧值当成用户改动写回档位。
-                edited = _settings with
+                // 非自定义档的卡片是置灰的 ⇒ 没有可提交的界面改动，按原设置提交。
+                edited = _settings;
+            }
+            if (WpfBackend.MachineIsEmdoorEwmi)
+            {
+                // 无界 LNL 亿道 EWMI：不保存/下发硬件功耗与风扇项。
+                edited = new MROToolkit.Mode.PerfModeSettings();
+            }
+            if (WpfBackend.MachineIsWujie16Pro)
+            {
+                // 无界 16 Pro：自定义档只保留本机可用的 PL1/PL2/温度墙。
+                edited = edited with
                 {
-                    WindowsPowerMode = edited.WindowsPowerMode,
-                    PowerPlanGuid = edited.PowerPlanGuid,
-                    CpuBoost = edited.CpuBoost,
+                    Pl4 = null,
+                    GpuTgp = null,
+                    GpuDynamicBoostOn = null,
+                    GpuDynamicBoost = null,
+                    GpuPowerLimitW = null,
+                    CpuFanDuty = null,
+                    GpuFanDuty = null,
+                    CpuCurveTemps = null,
+                    GpuCurveTemps = null,
+                    FanCurveOn = null,
+                    FanSwitchSpeedOn = null,
+                    FanSwitchSpeedMs = null,
+                    GpuOverclockOn = null,
+                    GpuCoreOffset = null,
+                    GpuMemoryOffset = null
                 };
             }
             if (_sharedVisualMode is int sharedMode)
@@ -2352,9 +2228,7 @@ public partial class CustomModeWindow : Window
                         GpuFanDuty = stored.GpuFanDuty,
                         CpuCurveTemps = stored.CpuCurveTemps,
                         GpuCurveTemps = stored.GpuCurveTemps,
-                        FanCurveOn = stored.FanCurveOn,
-                        ProcessorMaxFreqAc = ParseProcFreq(ProcFreqAcBox),
-                        ProcessorMaxFreqDc = ParseProcFreq(ProcFreqDcBox)
+                        FanCurveOn = stored.FanCurveOn
                     };
                 }
                 var result = await perf.SaveSharedProfileAsync(sharedMode, customId, edited);
@@ -2403,13 +2277,14 @@ public partial class CustomModeWindow : Window
                 }
                 return;
             }
-            // 星耀 Intel PTL 没有 GCU 固件槽；自定义按本机 MSR 直接下发，避免
+            // 星耀 Intel PTL 没有 GCU 固件槽；自定义按当前设备 MSR 直接下发，避免
             // PerfModeService 走 FirmwareSlot 时返回空结果（界面显示“没有返回下发结果”）。
             bool xingyaoIntelMsr = MROToolkit.Desktop.Services.WpfBackend.HwOrProgram != null
                 && MROToolkit.Desktop.Services.WpfBackend.IsIntelCpu()
                 && !MROToolkit.Desktop.Services.WpfBackend.MachineIsNucUmiFamily
                 && MROToolkit.Desktop.Services.WpfBackend.IsXingyaoPlatform;
-            if (xingyaoIntelMsr && _current?.IsCustom == true && WpfBackend.Service != null)
+            if (xingyaoIntelMsr && WpfBackend.HwOrProgram?.UsesDeclaredIntelMsrPower != true
+                && _current?.IsCustom == true && WpfBackend.Service != null)
             {
                 Dictionary<string, string> fields = new();
                 if (edited.Pl1.HasValue) fields["PL1"] = edited.Pl1.Value.ToString();
@@ -2418,7 +2293,7 @@ public partial class CustomModeWindow : Window
                 MROToolkit.Mode.ModeSettings.Save(current.Id, edited);
                 bool xyOk = fields.Count == 0 || await WpfBackend.Service.SetCustomDetail(fields);
                 _settings = MROToolkit.Mode.ModeSettings.Load(current.Id);
-                // Intel 星耀：PL1/PL2/温度墙走本机 MSR 直写（与 UXTU 那条路同一套寄存器），不经 EC/GCU。
+                // Intel 星耀：PL1/PL2/温度墙走当前设备 MSR 直写（与 UXTU 那条路同一套寄存器），不经 EC/GCU。
                 StatusText.Text = xyOk
                     ? WpfStrings.L("自定义功耗墙已应用（本机 MSR）：", "Custom power limits applied (local MSR): ") + string.Join(" ", fields.Select(kv => kv.Key + "=" + kv.Value))
                     : WpfStrings.L("自定义功耗墙应用失败（本机 MSR）：", "Failed to apply custom power limits (local MSR): ") + string.Join(" ", fields.Select(kv => kv.Key + "=" + kv.Value));
@@ -2534,7 +2409,9 @@ public partial class CustomModeWindow : Window
             }
             bool gcuMachine = MROToolkit.Desktop.Services.WpfBackend.HwOrProgram != null
                 && !MROToolkit.Desktop.Services.WpfBackend.MachineIsBaolongda
-                && !MROToolkit.Desktop.Services.WpfBackend.MachineIsSmuCustomApu;
+                && !MROToolkit.Desktop.Services.WpfBackend.MachineIsSmuCustomApu
+                && !MROToolkit.Desktop.Services.WpfBackend.MachineIsEmdoorEwmi
+                && !WpfBackend.MachineIsWujie16Pro;
             if (_sharedVisualMode is int visualMode && perf != null)
             {
                 ModeSettings.Save(mode.Id, perf.GetSharedBuiltInDefaults(visualMode));
@@ -2563,7 +2440,7 @@ public partial class CustomModeWindow : Window
             }
             LoadModes(mode.Id);
             StatusText.Text = WpfStrings.CustomModeWindow_xaml_Text_17 + ModeName(mode);
-            if (perf != null && !EditingSharedProfile)
+            if (perf != null && !EditingSharedProfile && ConfirmIntelMsrApplyConflict())
             {
                 await perf.ActivateAsync(mode.Id, "wpf-editor-new", forceParameters: true);
             }
@@ -2592,6 +2469,22 @@ public partial class CustomModeWindow : Window
             }
         }
         return null;
+    }
+
+    private bool ConfirmIntelMsrApplyConflict()
+    {
+        if (!CpuTuningService.UsesIntelMsrCustomPower())
+        {
+            return true;
+        }
+        if (!CpuTuningService.HasIntelMsrConflict(out string detail))
+        {
+            return true;
+        }
+        Logger.WriteError("[msr-conflict] 检测到 CPU 调节软件冲突：" + detail);
+        bool proceed = MsrConflictDialog.ConfirmContinue(DialogOwner());
+        Logger.WriteError("[msr-conflict] 用户选择：" + (proceed ? "确定继续" : "取消"));
+        return proceed;
     }
 
     private MessageBoxResult ShowDialogMessage(string text, MessageBoxButton buttons, MessageBoxImage image)
@@ -2738,6 +2631,26 @@ public partial class CustomModeWindow : Window
         }
     }
 
+    private void HideMinMaxButtons()
+    {
+        nint handle = new WindowInteropHelper(this).Handle;
+        if (handle == 0) return;
+        const int styleIndex = -16;
+        const long minMaxButtons = 0x00020000 | 0x00010000;
+        long style = GetWindowLongPtr(handle, styleIndex).ToInt64();
+        SetWindowLongPtr(handle, styleIndex, (nint)(style & ~minMaxButtons));
+        SetWindowPos(handle, 0, 0, 0, 0, 0, 0x0027);
+    }
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static extern nint GetWindowLongPtr(nint handle, int index);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static extern nint SetWindowLongPtr(nint handle, int index, nint value);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(nint handle, nint insertAfter, int x, int y, int width, int height, uint flags);
+
     private Window? ResolveDialogOwner()
     {
         if (IsVisible && PresentationSource.FromVisual(this) != null)
@@ -2748,31 +2661,4 @@ public partial class CustomModeWindow : Window
         return main != null && main.IsVisible && !ReferenceEquals(main, this) ? main : null;
     }
 
-    private void CpuTuning_Click(object sender, RoutedEventArgs e)
-    {
-        if (WpfBackend.Tongfang30Preview) return;
-        try
-        {
-            Window? tuningOwner = ResolveDialogOwner();
-            string? conflict = CpuTuningService.ManualTuningBlockReason();
-            if (!CpuTuningService.SkipConflictNotice && !CpuTuningWindow.ConfirmTuningEntry(tuningOwner, conflict))
-                return;
-            conflict = CpuTuningService.ManualTuningBlockReason();
-            if (conflict != null)
-            {
-                StatusText.Text = conflict;
-                return;
-            }
-            CpuTuningWindow tuningWindow = new();
-            if (tuningOwner != null)
-            {
-                tuningWindow.Owner = tuningOwner;
-            }
-            tuningWindow.Show();
-        }
-        catch (Exception ex)
-        {
-            StatusText.Text = WpfStrings.CustomModeWindow_xaml_Text_25 + ex.Message;
-        }
-    }
 }

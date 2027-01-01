@@ -33,9 +33,9 @@ internal static class AudioEndpointMic
 	private static string _lastNote = "尚未探测";
 
 	/// <summary>读取同一快照的可用性与静音状态，不可用时返回 false。</summary>
-	internal static bool TryGetMute(out bool muted)
+	internal static bool TryGetMute(out bool muted, bool force = false)
 	{
-		Probe(force: false);
+		Probe(force);
 		lock (Gate)
 		{
 			muted = _available && _muted;
@@ -56,7 +56,7 @@ internal static class AudioEndpointMic
 	}
 
 	/// <summary>
-	/// 现场把默认录音端点设成 <paramref name="mute" /> 并**现场读回**校验。
+	/// 现场把默认录音端点设成 <paramref name="mute" /> 并现场读回校验。
 	/// 返回 true ＝ 读回值与请求值一致。失败时 <paramref name="note" /> 给出原因（不含设备 ID）。
 	/// </summary>
 	internal static bool TrySetMute(bool mute, out string note)
@@ -112,7 +112,7 @@ internal static class AudioEndpointMic
 		}
 		finally
 		{
-			// ⚠️ 只释放**创建出来的那三个 RCW**（enumeratorObj/deviceObj/volumeObj）：
+			//  只释放创建出来的那三个 RCW（enumeratorObj/deviceObj/volumeObj）：
 			//    上面那三个强类型变量都是同一个 RCW 的接口视图，重复 Release 会重复减引用计数。
 			Release(volumeObj);
 			Release(deviceObj);
@@ -179,7 +179,7 @@ internal static class AudioEndpointMic
 	/// <summary>
 	/// 激活链：枚举器 → 默认录音端点 → IAudioEndpointVolume。
 	/// 失败返回 null 并给 <paramref name="note" /> 原因；成功返回 IAudioEndpointVolume，
-	/// 同时把**三个新建的 RCW** 经 ref 交给调用方（由调用方 <see cref="Release" />，本方法自己不释放）。
+	/// 同时把三个新建的 RCW 经 ref 交给调用方（由调用方 <see cref="Release" />，本方法自己不释放）。
 	/// </summary>
 	private static IAudioEndpointVolume ActivateVolume(ref object enumeratorObj, ref object deviceObj, ref object volumeObj, out string note)
 	{
@@ -193,7 +193,7 @@ internal static class AudioEndpointMic
 		int hrDevice = enumerator.GetDefaultAudioEndpoint(DataFlowCapture, RoleConsole, out defaultDevice);
 		if (hrDevice != 0 || defaultDevice == null)
 		{
-			// 没有活动录音设备（全被禁用/拔出/本机无麦克风）时就是这里失败（常见 E_NOTFOUND 0x80070490）。
+			// 没有活动录音设备（全被禁用/拔出/当前设备无麦克风）时就是这里失败（常见 E_NOTFOUND 0x80070490）。
 			note = $"没有可用的默认录音端点（GetDefaultAudioEndpoint 返回 0x{hrDevice:X8}）";
 			return null;
 		}
@@ -243,14 +243,19 @@ internal class MMDeviceEnumerator
 [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 internal interface IMMDeviceEnumerator
 {
+	[PreserveSig]
 	int EnumAudioEndpoints(int dataFlow, int stateMask, out IMMDeviceCollection devices);
 
+	[PreserveSig]
 	int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice endpoint);
 
+	[PreserveSig]
 	int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string id, out IMMDevice device);
 
+	[PreserveSig]
 	int RegisterEndpointNotificationCallback(IntPtr client);
 
+	[PreserveSig]
 	int UnregisterEndpointNotificationCallback(IntPtr client);
 }
 
@@ -260,8 +265,10 @@ internal interface IMMDeviceEnumerator
 [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 internal interface IMMDeviceCollection
 {
+	[PreserveSig]
 	int GetCount(out int count);
 
+	[PreserveSig]
 	int Item(int index, out IMMDevice device);
 }
 
@@ -271,13 +278,15 @@ internal interface IMMDeviceCollection
 [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 internal interface IMMDevice
 {
+	[PreserveSig]
 	int Activate(ref Guid iid, int clsCtx, IntPtr activationParams, [MarshalAs(UnmanagedType.IUnknown)] out object interfacePointer);
 
+	[PreserveSig]
 	int OpenPropertyStore(int stgmAccess, out IntPtr properties);
 }
 
 /// <summary>
-/// IAudioEndpointVolume（endpointvolume.h）—— 槽位**必须**与头文件完全一致（本功能只用到 SetMute/GetMute，
+/// IAudioEndpointVolume（endpointvolume.h）—— 槽位必须与头文件完全一致（本功能只用到 SetMute/GetMute，
 /// 但它们分别是第 12/13 个方法，前面的槽位一个都不能少，否则会调到别的函数上）。
 /// </summary>
 [ComImport]
@@ -285,39 +294,57 @@ internal interface IMMDevice
 [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 internal interface IAudioEndpointVolume
 {
+	[PreserveSig]
 	int RegisterControlChangeNotify(IntPtr notify);
 
+	[PreserveSig]
 	int UnregisterControlChangeNotify(IntPtr notify);
 
+	[PreserveSig]
 	int GetChannelCount(out int channelCount);
 
+	[PreserveSig]
 	int SetMasterVolumeLevel(float level, ref Guid eventContext);
 
+	[PreserveSig]
 	int SetMasterVolumeLevelScalar(float level, ref Guid eventContext);
 
+	[PreserveSig]
 	int GetMasterVolumeLevel(out float level);
 
+	[PreserveSig]
 	int GetMasterVolumeLevelScalar(out float level);
 
+	[PreserveSig]
 	int SetChannelVolumeLevel(uint channel, float level, ref Guid eventContext);
 
+	[PreserveSig]
 	int SetChannelVolumeLevelScalar(uint channel, float level, ref Guid eventContext);
 
+	[PreserveSig]
 	int GetChannelVolumeLevel(uint channel, out float level);
 
+	[PreserveSig]
 	int GetChannelVolumeLevelScalar(uint channel, out float level);
 
+	[PreserveSig]
 	int SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, ref Guid eventContext);
 
+	[PreserveSig]
 	int GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
 
+	[PreserveSig]
 	int GetVolumeStepInfo(out uint step, out uint stepCount);
 
+	[PreserveSig]
 	int VolumeStepUp(ref Guid eventContext);
 
+	[PreserveSig]
 	int VolumeStepDown(ref Guid eventContext);
 
+	[PreserveSig]
 	int QueryHardwareSupport(out uint hardwareSupportMask);
 
+	[PreserveSig]
 	int GetVolumeRange(out float min, out float max, out float increment);
 }

@@ -387,8 +387,10 @@ public class Startup
 
 	internal static StartupTaskPlan GetUserStartupTaskPlan()
 	{
-		return new StartupTaskPlan(TimeSpan.FromSeconds(10L), 3, TimeSpan.FromMinutes(1L));
+		return new StartupTaskPlan(TimeSpan.Zero, 3, TimeSpan.FromMinutes(1L));
 	}
+
+	internal static bool MatchesStartupTriggerDelay(TimeSpan delay) => delay == GetUserStartupTaskPlan().TriggerDelay;
 
 	internal static TaskRunLevel GetUserStartupTaskRunLevel()
 	{
@@ -410,12 +412,15 @@ public class Startup
 	internal static bool MatchesUserStartupPlan(TaskDefinition definition)
 	{
 		StartupTaskPlan plan = GetUserStartupTaskPlan();
-		bool flag = definition.Triggers.OfType<LogonTrigger>().Any((LogonTrigger trigger) => trigger.Delay >= plan.TriggerDelay);
-		bool flag2 = definition.Triggers.OfType<SessionStateChangeTrigger>().Any((SessionStateChangeTrigger trigger) => trigger.StateChange == TaskSessionStateChangeType.ConsoleConnect && trigger.Delay >= plan.TriggerDelay);
+		bool flag = definition.Triggers.OfType<LogonTrigger>().Any((LogonTrigger trigger) => MatchesStartupTriggerDelay(trigger.Delay));
+		bool flag2 = definition.Triggers.OfType<SessionStateChangeTrigger>().Any((SessionStateChangeTrigger trigger) => trigger.StateChange == TaskSessionStateChangeType.ConsoleConnect && MatchesStartupTriggerDelay(trigger.Delay));
 		TaskRunLevel runLevel = definition.Principal.RunLevel;
 		bool flag3 = (uint)runLevel <= 1u;
 		bool flag4 = flag3;
-		if ((((flag | flag2) && definition.Principal.LogonType == TaskLogonType.InteractiveToken) & flag4) && definition.Settings.RestartCount >= plan.RestartCount && definition.Settings.RestartInterval >= plan.RestartInterval)
+		bool delaysMatch = definition.Triggers.OfType<LogonTrigger>().All(trigger => MatchesStartupTriggerDelay(trigger.Delay))
+			&& definition.Triggers.OfType<SessionStateChangeTrigger>().Where(trigger => trigger.StateChange == TaskSessionStateChangeType.ConsoleConnect)
+				.All(trigger => MatchesStartupTriggerDelay(trigger.Delay));
+		if ((((flag | flag2) && delaysMatch && definition.Principal.LogonType == TaskLogonType.InteractiveToken) & flag4) && definition.Settings.RestartCount >= plan.RestartCount && definition.Settings.RestartInterval >= plan.RestartInterval)
 		{
 			return definition.Settings.StartWhenAvailable;
 		}
@@ -470,7 +475,7 @@ public class Startup
 	private static int _chargeTaskElevationNoticeShown;
 
 	/// <summary>
-	/// 2026-10-09（exportperm）：SYSTEM 充电上限开机任务注册需要提权，而当前进程没有管理员权限时的
+	/// （exportperm）：SYSTEM 充电上限开机任务注册需要提权，而当前进程没有管理员权限时的
 	/// 如实提示（进程内只提示一次，不落盘、不形成常驻打扰）。文案直接说清"要以管理员身份运行"。
 	/// 注：app.manifest 是 requireAdministrator，正常运行恒为管理员，这段基本只为兜底。
 	/// </summary>
@@ -491,7 +496,7 @@ public class Startup
 	}
 
 	/// <summary>
-	/// 2026-10-04：安装目录不满足"仅管理员可写"时，原来只写日志就放弃注册充电上限开机任务，
+	/// 安装目录不满足"仅管理员可写"时，原来只写日志就放弃注册充电上限开机任务，
 	/// 用户完全无感知（表现为彻底断电后充电上限悄悄回到 100%）。
 	/// 现改为一次性提示，并支持一键收紧目录权限；选择"否"后不再打扰。
 	/// 无可用窗口时保持原行为（只记日志），等下次有窗口时再提示。
@@ -557,7 +562,7 @@ public class Startup
 		}
 		if (!ProcessHelper.IsUserAdministrator())
 		{
-			// 2026-10-09（exportperm）：注册 SYSTEM 计划任务必须提权。这里原来只写一行日志、
+			// （exportperm）：注册 SYSTEM 计划任务必须提权。这里原来只写一行日志、
 			// 界面上完全无感；现在如实说明"需要以管理员身份运行"，不再落到安装位置那套文案
 			// （以前各种权限问题都表现为「充电上限 · 安装位置」提示，用户看到的就是"充电权限"报错）。
 			Logger.WriteLine("Charge limit task not registered: administrator rights are required; run MROToolkit as administrator to enable charge-limit restore after a full power loss.");

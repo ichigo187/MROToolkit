@@ -12,6 +12,7 @@ internal static class LocalSensorDemand
     private static (bool Display, bool FanTemperature)? _applied = (false, false);
     private static bool _stopping;
     private static Task? _worker;
+    private static Task? _shutdownTask;
 
     internal static void Request(bool enabled)
     {
@@ -40,19 +41,31 @@ internal static class LocalSensorDemand
 
     internal static void Shutdown()
     {
-        Task? worker;
+        Task cleanup;
         lock (Gate)
         {
             _stopping = true;
-            worker = _worker;
+            Task? worker = _worker;
+            cleanup = _shutdownTask ??= Task.Run(async () =>
+            {
+                try
+                {
+                    if (worker != null) await worker.ConfigureAwait(false);
+                }
+                finally
+                {
+                    HardwareControl.DisableLocalMonitoring();
+                }
+            });
         }
         try
         {
-            worker?.GetAwaiter().GetResult();
+            if (!cleanup.Wait(TimeSpan.FromSeconds(2)))
+                Logger.WriteLine("[shutdown] 本地采样清理超时，继续退出");
         }
-        finally
+        catch (Exception ex)
         {
-            HardwareControl.DisableLocalMonitoring();
+            Logger.WriteLine("[shutdown] 本地采样清理失败：" + ex.GetBaseException().Message);
         }
     }
 

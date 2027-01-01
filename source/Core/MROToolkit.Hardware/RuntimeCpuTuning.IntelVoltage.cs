@@ -24,10 +24,10 @@ internal sealed partial class RuntimeCpuTuning
         lock (SyncRoot)
         {
             var offsets = new Dictionary<string, int>();
-            foreach (var (id, _, _, key) in IntelVoltageOptions)
+            foreach (var (id, key, minimum, maximum) in IntelSavedSettings)
             {
                 int offset = AppConfig.Get(key, int.MinValue);
-                if (offset is >= IntelVoltageMinMv and <= IntelVoltageMaxMv)
+                if (offset >= minimum && offset <= maximum)
                 {
                     offsets.Add(id, offset);
                 }
@@ -40,14 +40,14 @@ internal sealed partial class RuntimeCpuTuning
     internal static bool SaveIntelVoltage(IReadOnlyDictionary<string, int> offsets)
     {
         if (offsets.Count == 0 || offsets.Any(pair =>
-                pair.Value is < IntelVoltageMinMv or > IntelVoltageMaxMv ||
-                !IntelVoltageOptions.Any(option => option.Id == pair.Key)))
+                !IntelSavedSettings.Any(option => option.Id == pair.Key
+                    && pair.Value >= option.Minimum && pair.Value <= option.Maximum)))
         {
             return false;
         }
         lock (SyncRoot)
         {
-            foreach (var (id, _, _, key) in IntelVoltageOptions)
+            foreach (var (id, key, _, _) in IntelSavedSettings)
             {
                 if (offsets.TryGetValue(id, out int offset))
                 {
@@ -60,7 +60,7 @@ internal sealed partial class RuntimeCpuTuning
 
     internal CpuTuningResult ApplyAndSaveIntelVoltage(string id, int offset)
     {
-        if (offset is < IntelVoltageMinMv or > IntelVoltageMaxMv || !IntelVoltageOptions.Any(option => option.Id == id))
+        if (!IntelSavedSettings.Any(option => option.Id == id && offset >= option.Minimum && offset <= option.Maximum))
         {
             return new(false, false, "Invalid Intel voltage offset.");
         }
@@ -88,14 +88,31 @@ internal sealed partial class RuntimeCpuTuning
 
             // 与打开调节页使用同一套 XTU、驱动和固件能力检查。
             if (_paused is { } paused) return paused;
-            CpuTuningProbe probe = _probe ?? ProbeIntelVoltage();
-            if (offsets.Keys.Any(id => !probe.Options.Any(option => option.Id == id && option.CanWrite)))
+            CpuTuningProbe probe = ProbeIntelVoltage();
+            if (offsets.Any(pair => !probe.Options.Any(option => option.Id == pair.Key && option.CanWrite
+                    && pair.Value >= option.Minimum && pair.Value <= option.Maximum && option.Current.HasValue)))
             {
                 return new(false, false, "Saved Intel voltage offsets could not be applied. " + probe.Detail);
             }
 
+            var snapshots = new Dictionary<string, ulong>();
+            try
+            {
+                foreach (string id in offsets.Keys)
+                {
+                    snapshots[id] = id is "intel-core" or "intel-cache"
+                        ? _intel!.CaptureOffset(id == "intel-core" ? 0 : 2)
+                        : _intelLimits!.Capture(id);
+                }
+            }
+            catch (Exception error)
+            {
+                return new(false, false, "Could not capture Intel tuning values. " + error.Message);
+            }
             var details = new List<string>();
-            foreach (var (id, _, _, _) in IntelVoltageOptions)
+            var applied = new List<string>();
+            var previouslyChanged = new HashSet<string>(_changed);
+            foreach (var (id, _, _, _) in IntelSavedSettings)
             {
                 if (offsets.TryGetValue(id, out int offset))
                 {
@@ -103,8 +120,29 @@ internal sealed partial class RuntimeCpuTuning
                     details.Add(result.Detail);
                     if (!result.Success || !result.Verified)
                     {
-                        return new(result.Success, result.Verified, string.Join(Environment.NewLine, details));
+                        applied.Reverse();
+                        foreach (string appliedId in applied)
+                        {
+                            try
+                            {
+                                if (appliedId is "intel-core" or "intel-cache")
+                                {
+                                    int domain = appliedId == "intel-core" ? 0 : 2;
+                                    _intel!.RestoreOffsetSnapshot(domain, (uint)snapshots[appliedId]);
+                                    _intel.VerifySettled(domain);
+                                }
+                                else _intelLimits!.RestoreSnapshot(appliedId, snapshots[appliedId]);
+                                if (!previouslyChanged.Contains(appliedId)) _changed.Remove(appliedId);
+                                details.Add(appliedId + ": previous value restored (readback verified)");
+                            }
+                            catch (Exception error)
+                            {
+                                details.Add(appliedId + ": restore failed: " + error.Message);
+                            }
+                        }
+                        return new(false, false, string.Join(Environment.NewLine, details));
                     }
+                    applied.Add(id);
                 }
             }
             return new(true, true, string.Join(Environment.NewLine, details));
@@ -121,7 +159,7 @@ internal sealed partial class RuntimeCpuTuning
         CpuTuningResult result = RestoreIntelVoltageLocked();
         if (result.Success && result.Verified && LoadSavedIntelVoltage().Count > 0)
         {
-            foreach (var (_, _, _, key) in IntelVoltageOptions)
+            foreach (var (_, key, _, _) in IntelSavedSettings)
             {
                 AppConfig.Remove(key);
             }

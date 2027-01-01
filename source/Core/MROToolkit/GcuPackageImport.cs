@@ -16,7 +16,7 @@ namespace MROToolkit;
 /// <para>只对 GCU 机型开放：非 GCU 后端（宝龙达 / 老接口）点状态条不弹导入。</para>
 /// <para>识别方式（不只看文件名）：</para>
 /// <list type="bullet">
-/// <item>标准名：30/40/50/WJ.7z；</item>
+/// <item>标准名：30/40/50.7z；</item>
 /// <item>改名字的 .7z/.zip：解开看内容，按 GCUService.exe 版本/体积判变体后重打包；</item>
 /// <item>已解压的树（含 AiStoneService\MyControlCenter\GCUService.exe）：直接重打包成变体 7z。</item>
 /// </list>
@@ -24,7 +24,7 @@ namespace MROToolkit;
 internal static class GcuPackageImport
 {
 
-	private static readonly string[] VariantArchives = { "30.7z", "40.7z", "50.7z", "WJ.7z" };
+	private static readonly string[] VariantArchives = { "30.7z", "40.7z", "50.7z" };
 
 	/// <summary>当前是否应该提供「导入 GCU 包」入口（GCU 后端但未连接/未安装）。</summary>
 	internal static bool ShouldOffer()
@@ -44,7 +44,7 @@ internal static class GcuPackageImport
 		{
 			return true;
 		}
-		// 明确不是 GCU 的机型不给导入入口：宝龙达（本机不装 GCU）/ 老接口（不经过 GCU）
+		// 明确不是 GCU 的机型不给导入入口：宝龙达（当前设备不装 GCU）/ 老接口（不经过 GCU）
 		if (hw.ActiveBackend == MechrevoBackendKind.Baolongda || hw.ActiveBackend == MechrevoBackendKind.LegacyMifs)
 		{
 			return false;
@@ -54,7 +54,7 @@ internal static class GcuPackageImport
 
 	/// <summary>选包 → 解出变体 payload → 调用安装脚本。</summary>
 	/// <param name="askConfirm">只在自动弹出（后端连不上 GCU）时为 true：先问一句要不要导入；
-	/// 用户自己点「导入 GCU 包」进来时为 false，不再重复问一遍。</param>
+	/// 通过「导入 GCU 包」进来时为 false，不再重复问一遍。</param>
 	private static int _busy;
 
 	internal static async Task OfferAsync(IWin32Window owner, bool askConfirm = true)
@@ -62,19 +62,7 @@ internal static class GcuPackageImport
 		if (System.Threading.Interlocked.Exchange(ref _busy, 1) != 0) return;
 		try
 		{
-			string expected = ReadBridgePath();
-			if (expected.Length > 0)
-			{
-				string local = Path.Combine(AppContext.BaseDirectory, "GCU", "AiStoneService", "GCUBridge.exe");
-				bool external = !string.Equals(expected, local, StringComparison.OrdinalIgnoreCase);
-				string prompt = external
-					? "检测到其他安装目录的 GCU 服务。\r\n" + expected +
-					  "\r\n\r\n是否切换到 MRT 导入的服务？切换会更改 GCUBridge 的启动路径，可能影响原控制中心。\r\n选择“否”可保留现有服务。"
-					: "更新 GCU 时会暂时停止服务。是否继续？";
-				if (MessageBox.Show(owner, prompt, Strings.GcuImportTitle, MessageBoxButtons.YesNo,
-					MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-			}
-			await SelectPackageAsync(owner, askConfirm, expected);
+			await SelectPackageAsync(owner, askConfirm);
 		}
 		catch (Exception ex)
 		{
@@ -89,14 +77,134 @@ internal static class GcuPackageImport
 
 	private static string ReadBridgePath()
 	{
-		string path = Helpers.GcuCoexistence.ReadServiceImagePath("GCUBridge")?.Trim().Trim('"') ?? "";
+		string raw = Helpers.GcuCoexistence.ReadServiceImagePath("GCUBridge")?.Trim().Trim('"') ?? "";
+		string path = raw.Length == 0 ? "" : Environment.ExpandEnvironmentVariables(raw);
 		if (path.Length > 0 && (!Path.IsPathFullyQualified(path) || path.Contains('"')
 			|| !string.Equals(Path.GetFileName(path), "GCUBridge.exe", StringComparison.OrdinalIgnoreCase)))
 			throw new InvalidOperationException("无法确认 GCUBridge 的服务路径，已取消导入。\r\n" + path);
 		return path;
 	}
 
-	private static async Task SelectPackageAsync(IWin32Window owner, bool askConfirm, string expected)
+	/// <summary>当前 GCUBridge 服务归属：未安装返回空串；指向本程序 GCU 目录返回其路径；指向其他位置则拒绝导入。</summary>
+	private static string ReadOwnBridgePath()
+	{
+		string path = ReadBridgePath();
+		if (path.Length == 0)
+		{
+			return "";
+		}
+		string local = Path.Combine(AppContext.BaseDirectory, "GCU", "AiStoneService", "GCUBridge.exe");
+		if (!SamePath(path, local))
+		{
+			throw new InvalidOperationException("检测到其他安装位置的 GCU 服务：\r\n" + path
+				+ "\r\n\r\n请先退出占用 GCU 的程序后重试。");
+		}
+		return path;
+	}
+
+	private static bool SamePath(string left, string right)
+	{
+		try
+		{
+			return string.Equals(Path.GetFullPath(left), Path.GetFullPath(right), StringComparison.OrdinalIgnoreCase);
+		}
+		catch
+		{
+			return string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+		}
+	}
+
+	private static bool IsUnderRoot(string path, string root)
+	{
+		try
+		{
+			string rootFull = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar)
+				+ Path.DirectorySeparatorChar;
+			return Path.GetFullPath(path).StartsWith(rootFull, StringComparison.OrdinalIgnoreCase);
+		}
+		catch
+		{
+			return false;
+		}
+	}
+
+	/// <summary>
+	/// 导入前清理：GCUBridge 服务登记在其他目录时，先用 GCU 卸载脚本清除服务注册表绑定，
+	/// 不删除那个目录的文件；再清理本程序 GCU 目录内的旧 GCU 文件与本地服务。
+	/// </summary>
+	private static async Task<bool> CleanBeforeImportAsync(IWin32Window owner, string baseDir)
+	{
+		string localRoot = Path.Combine(baseDir, "GCU");
+		if (IsServiceBoundElsewhere("GCUBridge", localRoot) || IsServiceBoundElsewhere("GCUService", localRoot))
+		{
+			(bool clearOk, string clearDetail) = await Task.Run(() => ClearOtherBinding(localRoot));
+			string clearLog = string.IsNullOrWhiteSpace(clearDetail)
+				? "无绑定"
+				: clearDetail.Replace(Environment.NewLine, " | ");
+			Logger.WriteError("[gcu-import] 清除其他目录 GCU 服务的注册表绑定：" + clearLog);
+			if (!clearOk)
+			{
+				MessageBox.Show(owner,
+					"清除其他目录 GCU 服务的注册表绑定失败，已取消导入。" + Environment.NewLine + Environment.NewLine
+					+ clearDetail + Environment.NewLine + Environment.NewLine
+					+ "请先退出占用 GCU 的程序后重试。",
+					Strings.GcuImportTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
+				return false;
+			}
+		}
+		(bool cleanOk, string localDetail) = await Task.Run(GcuPackageRemoval.RemoveLocalForImport);
+		string localLog = string.IsNullOrWhiteSpace(localDetail)
+			? "无本地 GCU"
+			: localDetail.Replace(Environment.NewLine, " | ");
+		Logger.WriteError("[gcu-import] 导入前清理本地 GCU：" + localLog);
+		if (!cleanOk)
+		{
+			MessageBox.Show(owner,
+				"导入前清理本地 GCU 失败，已取消导入。" + Environment.NewLine + Environment.NewLine
+				+ localDetail + Environment.NewLine + Environment.NewLine
+				+ "请先退出占用 GCU 的程序后重试。",
+				Strings.GcuImportTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
+			return false;
+		}
+		return true;
+	}
+
+	private static bool IsServiceBoundElsewhere(string serviceName, string localRoot)
+	{
+		string? raw = Helpers.GcuCoexistence.ReadServiceImagePath(serviceName)?.Trim().Trim('"');
+		if (string.IsNullOrEmpty(raw))
+		{
+			return false;
+		}
+		string path = Environment.ExpandEnvironmentVariables(raw);
+		return path.Length > 0 && !IsUnderRoot(path, localRoot);
+	}
+
+	/// <summary>
+	/// 服务登记在其他目录时仅清除 GCU 的注册表绑定（服务与安装标记）：
+	/// 优先调用随程序附带的 GCU 卸载脚本，脚本不支持时退回内置清理。
+	/// </summary>
+	private static (bool Ok, string Detail) ClearOtherBinding(string localRoot)
+	{
+		string script = Path.Combine(localRoot, "Uninstall-Gcu.ps1");
+		if (!File.Exists(script) || !File.ReadAllText(script).Contains("$ClearBinding", StringComparison.Ordinal))
+		{
+			return GcuPackageRemoval.ClearServiceBinding();
+		}
+		string arguments = $"-NoProfile -ExecutionPolicy Bypass -File \"{script}\" -TargetDir \"{localRoot}\" -ClearBinding";
+		int exitCode = RunProcess(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe"), arguments, null);
+		if (exitCode != 0)
+		{
+			return (false, "GCU 卸载脚本清理失败（exit=" + exitCode + "）");
+		}
+		if (ReadBridgePath().Length > 0)
+		{
+			return (false, "GCU 卸载脚本运行后 GCUBridge 服务仍然存在");
+		}
+		return (true, "已通过 GCU 卸载脚本清除服务注册表绑定");
+	}
+
+	private static async Task SelectPackageAsync(IWin32Window owner, bool askConfirm)
 	{
 		string baseDir = AppContext.BaseDirectory;
 		string archive = Path.Combine(baseDir, "GCU.7z");
@@ -171,7 +279,7 @@ internal static class GcuPackageImport
 				{
 					source = nested;
 				}
-				else
+				if (source == null)
 				{
 					MessageBox.Show(owner, "请把 GCU 包或已解压的 GCU 目录放进一个名为「GCU」的文件夹后再选它。" +
 						Environment.NewLine + Environment.NewLine +
@@ -221,7 +329,7 @@ internal static class GcuPackageImport
 			string installVariant = ((stagedVariants.Length == 1) ? stagedVariants[0] : "Auto");
 			if (stagedVariants.Length == 1)
 			{
-				// 单变体：仍做一次“本机需要 vs 实际提供”的校验提示（不阻止，用户确认后按所选变体安装）
+				// 单变体：仍做一次“当前设备需要 vs 实际提供”的校验提示（不阻止，确认后按所选变体安装）
 				string expectedSingle = ExpectedVariant();
 				// 40 系优先 40；只有缺 40 时才允许用 50（不再弹“变体不匹配”）
 				if (expectedSingle == "40" && string.Equals(installVariant, "50", StringComparison.OrdinalIgnoreCase))
@@ -272,8 +380,12 @@ internal static class GcuPackageImport
 					Strings.GcuImportTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
 				return;
 			}
+			if (!await CleanBeforeImportAsync(owner, baseDir))
+			{
+				return;
+			}
 			DateTime started = DateTime.UtcNow;
-			int exitCode = await Task.Run(() => RunInstallScript(script, staging, Path.Combine(baseDir, "GCU"), installVariant, expected));
+			int exitCode = await Task.Run(() => RunInstallScript(script, staging, Path.Combine(baseDir, "GCU"), installVariant));
 			Logger.WriteError($"[gcu-import] source={source} variants={found} exit={exitCode}");
 			if (exitCode == 0)
 			{
@@ -328,7 +440,7 @@ internal static class GcuPackageImport
 			string fromHw = hw.DgpuGeneration switch
 			{
 				MROToolkit.Gpu.DgpuGenerationKind.Gen50 => "50",
-				// 40 系改用 50 包（DB 由 GpuDbControl 补）
+				// 40 系优先 40 包；缺 40 包时按约定回退 50 包
 				MROToolkit.Gpu.DgpuGenerationKind.Gen40 => "40",
 				MROToolkit.Gpu.DgpuGenerationKind.Gen30 => "30",
 				_ => null
@@ -540,7 +652,7 @@ internal static class GcuPackageImport
 				Logger.WriteError($"[gcu-import] 解包失败（不是有效压缩包？）：{file}");
 				return 0;
 			}
-			// 兼容“整包”：GCU.7z 里再放 payload\30.7z / 50.7z / WJ.7z。
+			// 兼容“整包”：GCU.7z 里再放 payload\30.7z / 40.7z / 50.7z。
 			// 旧逻辑只找 GCUService.exe，遇到这种多包归档会直接判失败。
 			int nested = StageNestedArchives(extract, staging);
 			if (nested > 0)
@@ -633,11 +745,10 @@ internal static class GcuPackageImport
 		}
 		// Install-Gcu.ps1 按变体表认归档布局：
 		//   30 -> 30\UniwillService
-		//   40   -> 40\AiStoneService   50 -> 50\AiStoneService   WJ -> WJXY\AiStoneService
+		//   40 -> 40\AiStoneService 50 -> 50\AiStoneService
 		(string innerRoot, string serviceLeaf) = variant switch
 		{
 			"30" => ("30", "UniwillService"),
-			"WJ" => ("WJXY", "AiStoneService"),
 			_ => (variant, "AiStoneService")
 		};
 		string packageRoot = Path.Combine(staging, "_pkg_" + Guid.NewGuid().ToString("N"));
@@ -707,10 +818,9 @@ internal static class GcuPackageImport
 		}
 	}
 
-	private static int RunInstallScript(string script, string staging, string targetDir, string variant, string expected)
+	private static int RunInstallScript(string script, string staging, string targetDir, string variant)
 	{
-		if (!string.Equals(ReadBridgePath(), expected, StringComparison.OrdinalIgnoreCase))
-			throw new InvalidOperationException("选包期间 GCU 服务发生变化，请重新导入。");
+		string expected = ReadOwnBridgePath();
 		if (!File.ReadAllText(script).Contains("$ImportExpectedPath", StringComparison.Ordinal))
 			throw new InvalidOperationException("请先更新 GCU\\Install-Gcu.ps1，再重新导入。");
 		string expectedToken = expected.Length == 0 ? "absent" : Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(expected));

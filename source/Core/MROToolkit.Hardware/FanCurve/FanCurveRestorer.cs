@@ -55,11 +55,8 @@ namespace MROToolkit.Hardware
 					case FanCurveBackendKind.Ec:
 						return RestoreEcTable(FanCurveRestoreKind.EcTable, clearSaved: true);
 					case FanCurveBackendKind.Wujie:
-						if (GcuEcExperimental.LocalFanCurve)
-						{
-							return RestoreEcTable(FanCurveRestoreKind.EcTable, clearSaved: true);
-						}
-						return hw.IsGcuConnected ? await RestoreGcuAsync(hw).ConfigureAwait(false) : NotHandled();
+						bool released = WujieFanEcController.TryRestoreFirmwareControl(out string releaseDetail);
+						return EcRestoreResult(released, true, FanCurveRestoreKind.EcTable, releaseDetail);
 					case FanCurveBackendKind.Gcu:
 						return await RestoreGcuAsync(hw, preserveRespective: true).ConfigureAwait(false);
 					default:
@@ -76,13 +73,18 @@ namespace MROToolkit.Hardware
 
 		private static FanCurveRestoreResult RestoreEcTable(FanCurveRestoreKind kind, bool clearSaved)
 		{
+			if (EcFanFivePoint.InUse)
+			{
+				bool fiveRestored = EcFanFivePointMaintenance.TryRestoreDefault(out string fiveDetail);
+				return EcRestoreResult(fiveRestored, clearSaved, kind, fiveDetail);
+			}
 			bool restored = NucFanTable.TryRestoreDefault(out string detail);
-			// 还原风扇表后隔离位必须一起清掉（交回固件），否则表是默认值但风扇还在被本程序接管。
-			bool isolatedRestore = NucFanTable.TrySetFanIsolated(false, out string isolatedDetail);
-			restored &= isolatedRestore;
-			detail += " " + isolatedDetail;
-			return new FanCurveRestoreResult(true, restored, clearSaved, true, kind, detail, null, null, null, null);
+			// 默认表入口已在同一事务内确认表内容和隔离位。失败时保留存档与编辑状态。
+			return EcRestoreResult(restored, clearSaved, kind, detail);
 		}
+
+		internal static FanCurveRestoreResult EcRestoreResult(bool success, bool clearSaved, FanCurveRestoreKind kind, string detail) =>
+			new(true, success, success && clearSaved, success, kind, detail, null, null, null, null);
 
 		private static async Task<FanCurveRestoreResult> RestoreGcuAsync(MechrevoHw hw, bool preserveRespective = false)
 		{
@@ -96,6 +98,8 @@ namespace MROToolkit.Hardware
 			int cpuAxisBefore = CountAxisPoints(hw.CpuCurveUpT);
 			int gpuAxisBefore = CountAxisPoints(hw.GpuCurveUpT);
 			bool? respectiveBefore = preserveRespective && hw.SupportsFanRespective ? hw.FanRespective : null;
+            if (respectiveBefore == true && (!FanIndependentOutput.Enabled(hw) || !FanIndependentOutput.IsCustomActive))
+                respectiveBefore = null;
 			await hw.SetFanCurve(0, cpuDuties.Select(v => (int)v).ToArray(), cpuTemps).ConfigureAwait(false);
 			await hw.SetFanCurve(1, gpuDuties.Select(v => (int)v).ToArray(), gpuTemps).ConfigureAwait(false);
 			if (preserveRespective)

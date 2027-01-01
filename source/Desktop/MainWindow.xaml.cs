@@ -1,12 +1,15 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Documents;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using System.Windows.Shell;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -28,10 +31,22 @@ public partial class MainWindow : Window
     private string _lastStatusTip = string.Empty;
     private readonly DispatcherTimer _sensorTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly DispatcherTimer _interactionTimer = new() { Interval = TimeSpan.FromMilliseconds(350) };
+    // 左下角操作提示：停留几秒后恢复版本号显示。
+    private readonly DispatcherTimer _statusResetTimer = new() { Interval = TimeSpan.FromSeconds(5) };
+    private string _statusResetText = string.Empty;
     // 性能卡片独立节奏：不跟 2 s 的整页 tick；250 ms 问一次共享快照，只有"快照真的变了"才重画。
     private readonly DispatcherTimer _perfTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
     private SensorSnapshot _lastPerfSnapshot = SensorSnapshot.Empty;
     private long _perfLastPushTick;
+    private HomeSensorTrendSampler? _homeTrendSampler;
+    private HomeSensorTrendRateReader? _homeNetworkTrendReader;
+    private HomeSensorTrendRateReader? _homeDiskTrendReader;
+    private Button? _quickDragTile;
+    private Point _quickDragStart;
+    private DragGhostAdorner? _quickDragGhost;
+    private bool _homeTrendClosed;
+    private System.Threading.CancellationTokenSource? _homeTrendSamplingCancellation;
+    private readonly Dictionary<string, HomeSensorTrendCard> _homeTrendCards = new(StringComparer.Ordinal);
     private bool _dark = true;
     private bool _navCollapsed;
     private readonly List<(RoundedBar Bar, TextBlock Value, string Unit)> _cpuMetrics = new();
@@ -41,6 +56,7 @@ public partial class MainWindow : Window
     private TextBlock? _cpuDutyText;
     private TextBlock? _gpuDutyText;
     private TextBlock? _batteryInfoText;
+    private TextBlock? _batteryGlyph;
     private TextBlock? _chargeLimitText;
     private TextBlock? _displayBrightnessText;
     private Slider? _displayBrightness;
@@ -57,7 +73,6 @@ public partial class MainWindow : Window
     private string _calibrationOptionSignature = "";
     private bool _syncingCalibrationOptions;
     private readonly List<ToggleButton> _effectOptionButtons = new();
-    private readonly List<ToggleButton> _lightingIdleButtons = new();
     private readonly Dictionary<string, Slider> _effectSliders = new();
     private Border? _liquidCard;
     private Button? _liquidStatusButton;
@@ -86,9 +101,13 @@ public partial class MainWindow : Window
     private readonly List<(ToggleButton Button, Func<bool> Get, Action<bool> Set)> _screenFeatures = new();
     private Window? _inlineWindow;
     private bool _wideMaximized;
+    private FluentTitleBarButton? _captionPressedButton;
     private bool _syncingWideBackgroundToggle;
     private bool _switchingToMini;
     private string _activePage = "home";
+    private double _navSelectionIndicatorY;
+    private bool _navSelectionIndicatorInitialized;
+    private int _navSelectionIndicatorAnimationVersion;
     private readonly Dictionary<string, long> _pageLastAccess = new() { ["home"] = Environment.TickCount64 };
     private readonly DispatcherTimer _pageEvictionTimer = new() { Interval = TimeSpan.FromSeconds(10) };
     private bool _animatingWindow;
@@ -102,6 +121,7 @@ public partial class MainWindow : Window
     private ChargeGatePinRow? _chargeGatePin;
     private Slider? _chargeSlider;
     private TextBlock? _chargeSliderText;
+    private Grid? _chargeSliderRow;
     private readonly List<ToggleButton> _igpuSavingButtons = new();
     private TextBlock? _igpuSavingState;
     private bool _syncingChargeSlider;
@@ -117,17 +137,21 @@ public partial class MainWindow : Window
     private readonly List<(string Key, Button Button, TextBlock State, string Label)> _quickTileButtons = new();
     private readonly Dictionary<string, bool> _quickTilePending = new();
     private readonly Dictionary<string, long> _quickTilePendingTick = new();
-    /// <summary>⭐ task-26：每张灯光卡的 150 ms 合并计时器；重建卡片时统一 Stop（避免对已拆掉的卡补发旧值）✅。</summary>
-    private readonly List<DispatcherTimer> _lightCardApplyTimers = new();
-    private Window? _inlineLightEditorWindow;
     private readonly List<LightEditorWindow> _inlineLightEditors = new();
+    private HidKeyboardWindow? _inlineHidKeyboardEditor;
+    private string? _activeLightingTopic;
+    private readonly Dictionary<string, Border> _lightingCardsByTopic = new();
+    private readonly List<NativeLightingChannel> _nativeLightingChannels = new();
 
     internal MainWindow(OriginalStyleWindow? owner = null, BackendProbe? probe = null)
     {
         InitializeComponent();
+        AppTheme.ApplyWindowOpacity(this);
         EcTakeoverInteraction.Attach(ControlPages);
         EcTakeoverInteraction.AttachBadge(this, EcReadOnlyBadge);
         UpdateNavItems();
+        Loaded += (_, _) => UpdateNavSelectionIndicator(false);
+        NavItemsHost.SizeChanged += (_, _) => UpdateNavSelectionIndicator(false);
         MROToolkit.Desktop.Services.WindowWorkAreaPolicy.ClampOnLoaded(this);
         EnsureHomeView();
         _owner = owner;
@@ -153,6 +177,7 @@ public partial class MainWindow : Window
         ReloadWideBackground();
         BuildSensorBlocks();
         BuildQuickTiles();
+        InitializeWideQuickTileDrag();
         BuildHomeExtras();
         BuildLiquidCard();
         BuildIgpuSavingControls();
@@ -166,7 +191,16 @@ public partial class MainWindow : Window
         ApplyPage("home");
         _sensorTimer.Tick += (_, _) => RefreshSensors();
         _perfTimer.Tick += (_, _) => PumpPerfCard();
-        IsVisibleChanged += (_, _) => UpdateSensorTimers();
+        IsVisibleChanged += (_, _) =>
+        {
+            UpdateSensorTimers();
+            if (IsVisible)
+            {
+
+                UpdateNavSelectionIndicator(false);
+            }
+
+        };
         _interactionTimer.Tick += (_, _) =>
         {
             _interactionTimer.Stop();
@@ -174,7 +208,12 @@ public partial class MainWindow : Window
             RefreshSensors();
         };
         LocationChanged += (_, _) => NoteWindowInteraction();
-        SizeChanged += (_, _) => NoteWindowInteraction();
+        SizeChanged += (_, _) =>
+        {
+            NoteWindowInteraction();
+            if (TrendSensorGrid?.Visibility == Visibility.Visible)
+                TrendSensorGrid.Columns = ActualWidth >= 1250 ? 3 : 2;
+        };
         PreviewMouseWheel += (_, _) => NoteWindowInteraction();
         StateChanged += (_, _) =>
         {
@@ -185,7 +224,11 @@ public partial class MainWindow : Window
                 ReleaseWideMouseCapture();
             }
         };
-        Deactivated += (_, _) => ReleaseWideMouseCapture();
+        Deactivated += (_, _) =>
+        {
+            ReleaseWideMouseCapture();
+            ClearWideCaptionButtonStates();
+        };
         Closing += (_, e) =>
         {
             if (IsVisible && HasPendingInlineFanEdits)
@@ -199,9 +242,17 @@ public partial class MainWindow : Window
             _sensorTimer.Stop();
             _perfTimer.Stop();
             _pageEvictionTimer.Stop();
+            _statusResetTimer.Stop();
             if (_owner != null) _owner.BackendReady -= OnBackendReady;
             ReleasePageView("fan");
+            ReleasePageView("tuning");
             ReleasePageView("custom");
+            ReleasePageView("settings");
+
+            _homeTrendClosed = true;
+            UpdateHomeTrendSamplingState();
+            HomeSensorTrendSampler? sampler = _homeTrendSampler;
+            if (sampler != null) _ = Task.Run(sampler.Dispose);
             ReleaseLightingEditors();
             if (_switchingToMini || _owner == null)
             {
@@ -228,12 +279,36 @@ public partial class MainWindow : Window
             ? release.Substring(betaMark + 1)
             : release;
         StatusText.Text = "MROToolkit " + displayVersion;
+        _statusResetText = StatusText.Text;
+        _statusResetTimer.Tick += (_, _) =>
+        {
+            _statusResetTimer.Stop();
+            StatusText.Text = _statusResetText;
+        };
+        System.ComponentModel.DependencyPropertyDescriptor? statusTextDescriptor =
+            System.ComponentModel.DependencyPropertyDescriptor.FromProperty(TextBlock.TextProperty, typeof(TextBlock));
+        statusTextDescriptor?.AddValueChanged(StatusText, (_, _) => ScheduleStatusReset());
+        Loaded += (_, _) => ScheduleStatusReset();
+    }
+
+    private void ScheduleStatusReset()
+    {
+        if (!IsLoaded)
+        {
+            return;
+        }
+        _statusResetTimer.Stop();
+        if (!string.Equals(StatusText.Text, _statusResetText, StringComparison.Ordinal))
+        {
+            _statusResetTimer.Start();
+        }
     }
 
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
         ApplyDarkTitleBar(_dark);
+        TaskbarIcon.Update(this, AppTheme.ShellIsDark);
     }
 
     private void OnUpdateAvailabilityChanged(bool available)
@@ -282,6 +357,16 @@ public partial class MainWindow : Window
             text = ip3.Ready ? WpfStrings.BackendNonGcuReady : WpfStrings.BackendNonGcuNotReady;
             color = ip3.Ready ? "#4ADE80" : "#F59E0B";
             tip = ip3.Tip;
+        }
+        else if (probe != null && WpfBackend.IsBaolongdaBackend(probe))
+        {
+            bool mailboxReady = _owner?.Services?.BackendStatus.Connected ?? probe.Connected;
+            text = mailboxReady ? WpfStrings.BackendNonGcuReady : WpfStrings.BackendNonGcuNotReady;
+            color = mailboxReady ? "#4ADE80" : "#F59E0B";
+            tip = mailboxReady
+                ? WpfStrings.L("宝龙达 WMI 信箱已连接（MICommonInterface / MiInterface）", "Baolongda WMI mailbox connected (MICommonInterface / MiInterface)")
+                : WpfStrings.L("宝龙达 WMI 信箱未就绪：root\\WMI:MICommonInterface 未注册或 MiInterface 不可用；此时不做任何 EC 写入",
+                    "Baolongda WMI mailbox not ready: root\\WMI:MICommonInterface is not registered or MiInterface is unavailable; no EC writes are attempted");
         }
         else if (connected || nonGcu)
         {
@@ -359,6 +444,7 @@ public partial class MainWindow : Window
             _sensorTimer.Stop();
             _perfTimer.Stop();
         }
+        UpdateHomeTrendSamplingState();
     }
 
     private void RefreshSensors(bool initial = false)
@@ -369,8 +455,8 @@ public partial class MainWindow : Window
             return;
         }
         using IDisposable trace = MROToolkit.Desktop.Services.UiTrace.Phase("wide-tick");
-        // ⭐ P0-3：宽屏也直接消费共享 ISensorService 快照（⛔ 不再经 WideSensors 读静态字段）；
-        //   未连接/异常 ⇒ Empty ⇒ 0，占位显示与原来的 ParseNumber("--") 一致 ✅
+        // 宽屏也直接消费共享 ISensorService 快照（ 不再经 WideSensors 读静态字段）；
+        //   未连接/异常 ⇒ Empty ⇒ 0，占位显示与原来的 ParseNumber("--") 一致
         SensorSnapshot snapshot;
         using (MROToolkit.Desktop.Services.UiTrace.Phase("wide-snapshot"))
         {
@@ -378,8 +464,9 @@ public partial class MainWindow : Window
         }
 
         RefreshPerfCard(snapshot);
+        QueueHomeTrendRefresh(snapshot);
         if (_activePage == "fan") _fanView?.UpdateSensors(snapshot);
-        // ⭐ task-26：连接状态可能后变（GCU 服务重连/掉线）⇒ 每次传感器 tick 顺带校正一次屏幕页门控（有缓存，只在变化时改 UI）
+        // 连接状态可能后变（GCU 服务重连/掉线）⇒ 每次传感器 tick 顺带校正一次屏幕页门控（有缓存，只在变化时改 UI）
         using (MROToolkit.Desktop.Services.UiTrace.Phase("wide-gating"))
         {
             UpdateScreenBackendGating();
@@ -427,7 +514,7 @@ public partial class MainWindow : Window
         bool ip3Fan = _probe?.IsIp3Mold == true;
         // 后端不给"转速→百分比"的分母时（如 EC-only 机型）：环形按占空比填充，中心仍显示真实转速。
         // 环形跟随"占空比"（EC/后端给的百分比才是界面文字显示的那个值）；
-        // ⚠️ 只有占空比未知时才退回"转速 / 转速上限"，否则会出现"文字 100% 但环形不满"。
+        //  只有占空比未知时才退回"转速 / 转速上限"，否则会出现"文字 100% 但环形不满"。
         double? cpuFanFraction = ip3Fan ? null : WpfBackend.FanRingFractionFromDuty(snapshot.CpuFanDutyPercent);
         double? gpuFanFraction = ip3Fan ? null : WpfBackend.FanRingFractionFromDuty(snapshot.GpuFanDutyPercent);
         SetMetric(_cpuMetrics, 0, snapshot.CpuTempC, "℃");
@@ -504,7 +591,7 @@ public partial class MainWindow : Window
             MROToolkit.Gpu.GpuAdapter? adapter = adapters.FirstOrDefault(a => a.IsNvidia && Physical(a))
                 ?? adapters.FirstOrDefault(a => Physical(a) && a.Name.Contains("Radeon", StringComparison.OrdinalIgnoreCase))
                 ?? adapters.FirstOrDefault(a => Physical(a) && a.Name.Contains("Intel", StringComparison.OrdinalIgnoreCase))
-                // 最后只接受有 PCI VendorId 的物理适配器，⛔ 不把虚拟屏/串流屏当 GPU。
+                // 最后只接受有 PCI VendorId 的物理适配器，不把虚拟屏/串流屏当 GPU。
                 ?? adapters.FirstOrDefault(a => Physical(a) && !string.IsNullOrWhiteSpace(a.VendorId));
             string adapterName = adapter?.Name?.Trim() ?? "";
             return adapterName.Length == 0 ? "GPU" : adapterName;
@@ -540,6 +627,117 @@ public partial class MainWindow : Window
         if (SensorBlocksGrid == null) return;
         SensorBlocksGrid.Children.Add(BuildCpuGpuCard("CPU", cpu: true));
         SensorBlocksGrid.Children.Add(BuildCpuGpuCard("GPU", cpu: false));
+        BuildHomeTrendCards();
+        ApplyHomeSensorStyle();
+    }
+
+    private void BuildHomeTrendCards()
+    {
+        if (TrendSensorGrid == null || _homeTrendCards.Count > 0) return;
+        AddHomeTrendCard("cpu", WpfStrings.HomeSensorCpu);
+        AddHomeTrendCard("gpu", WpfStrings.HomeSensorGpu);
+        AddHomeTrendCard("memory", WpfStrings.HomeSensorMemory);
+        AddHomeTrendCard("network", WpfStrings.HomeSensorNetwork);
+        AddHomeTrendCard("disk", WpfStrings.HomeSensorDisk);
+        AddHomeTrendCard("fans", WpfStrings.HomeSensorFans);
+    }
+
+    private void AddHomeTrendCard(string key, string title)
+    {
+        HomeSensorTrendCard card = new(title);
+        _homeTrendCards.Add(key, card);
+        TrendSensorGrid.Children.Add(card);
+    }
+
+    private void ApplyHomeSensorStyle()
+    {
+        bool trends = string.Equals(AppConfig.GetString("wide_home_sensor_style"), "trends", StringComparison.OrdinalIgnoreCase);
+        SensorBlocksGrid.Visibility = trends ? Visibility.Collapsed : Visibility.Visible;
+        TrendSensorGrid.Visibility = trends ? Visibility.Visible : Visibility.Collapsed;
+        TrendSensorGrid.Columns = ActualWidth >= 1250 ? 3 : 2;
+        if (!trends)
+        {
+            foreach (HomeSensorTrendCard card in _homeTrendCards.Values) card.ClearHistory();
+        }
+        UpdateHomeTrendSamplingState();
+    }
+
+    internal void RefreshHomeSensorStyle() => ApplyHomeSensorStyle();
+
+    private void UpdateHomeTrendSamplingState()
+    {
+        bool active = !_homeTrendClosed && SensorViewVisible && _activePage == "home"
+            && TrendSensorGrid?.Visibility == Visibility.Visible;
+        if (active)
+        {
+            _homeTrendSamplingCancellation ??= new System.Threading.CancellationTokenSource();
+            return;
+        }
+        _homeTrendSamplingCancellation?.Cancel();
+        _homeTrendSamplingCancellation?.Dispose();
+        _homeTrendSamplingCancellation = null;
+        _homeNetworkTrendReader?.ResetBaseline();
+        _homeDiskTrendReader?.ResetBaseline();
+        foreach (HomeSensorTrendCard card in _homeTrendCards.Values) card.StopAnimation();
+    }
+
+    private void QueueHomeTrendRefresh(SensorSnapshot snapshot)
+    {
+        UpdateHomeTrendSamplingState();
+        if (_homeTrendSamplingCancellation == null) return;
+        RefreshHomeTrendCards(snapshot);
+        _homeTrendSampler ??= new HomeSensorTrendSampler(message => Logger.WriteLine(message));
+        _homeNetworkTrendReader ??= new HomeSensorTrendRateReader(_homeTrendSampler.SampleNetwork,
+            () => Logger.WriteLine("[sensor-trends] network read timeout · >10s · waiting for existing worker"));
+        _homeDiskTrendReader ??= new HomeSensorTrendRateReader(_homeTrendSampler.SampleDisk,
+            () => Logger.WriteLine("[sensor-trends] disk read timeout · >10s · waiting for existing worker"));
+        QueueHomeTrendRateRefresh(_homeNetworkTrendReader, "network");
+        QueueHomeTrendRateRefresh(_homeDiskTrendReader, "disk");
+    }
+
+    private async void QueueHomeTrendRateRefresh(HomeSensorTrendRateReader reader, string cardKey)
+    {
+        if (_homeTrendSamplingCancellation == null) return;
+        var cancellationToken = _homeTrendSamplingCancellation.Token;
+        try
+        {
+            HomeTrendRates? result = await reader.ReadAsync(cancellationToken);
+            if (!result.HasValue || _homeTrendClosed || cancellationToken.IsCancellationRequested || !SensorViewVisible
+                || _activePage != "home" || TrendSensorGrid.Visibility != Visibility.Visible) return;
+            HomeTrendRates rates = result.Value;
+            if (cardKey == "network")
+                _homeTrendCards[cardKey].UpdatePairRate(rates.ReceiveBytesPerSecond, rates.SendBytesPerSecond, totalLabel: "↓↑ ");
+            else
+                _homeTrendCards[cardKey].UpdatePairRate(rates.DiskReadBytesPerSecond, rates.DiskWriteBytesPerSecond,
+                    WpfStrings.HomeSensorDiskRead, WpfStrings.HomeSensorDiskWrite);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            Logger.WriteLineIfChanged("home-trend-read-" + cardKey, "[sensor-trends] read failed · " + cardKey + " · " + ex.Message);
+        }
+    }
+
+    private void RefreshHomeTrendCards(SensorSnapshot snapshot)
+    {
+        if (_homeTrendCards.Count == 0) return;
+        _homeTrendCards["cpu"].Update(snapshot.HardwareAvailable && snapshot.CpuUsagePercent >= 0 ? snapshot.CpuUsagePercent : null, "%",
+            snapshot.HardwareAvailable ? TrendSensorDetails(snapshot.CpuTempC, snapshot.CpuFrequencyMhz, snapshot.CpuPowerWatts) : "", 100);
+        _homeTrendCards["gpu"].Update(snapshot.HardwareAvailable && snapshot.GpuUsagePercent >= 0 ? snapshot.GpuUsagePercent : null, "%",
+            snapshot.HardwareAvailable ? TrendSensorDetails(snapshot.GpuTempC, snapshot.GpuCoreFrequencyMhz, snapshot.GpuPowerWatts) : "", 100);
+        _homeTrendCards["memory"].Update(snapshot.RamUsagePercent >= 0 ? snapshot.RamUsagePercent : null, "%",
+            snapshot.RamUsedMb > 0 ? string.Format(WpfStrings.Get("HomeSensorMemoryUsed"), snapshot.RamUsedMb / 1024.0) : "", 100);
+        _homeTrendCards["fans"].UpdatePair(snapshot.HardwareAvailable ? snapshot.CpuFanRpm : -1,
+            snapshot.HardwareAvailable ? snapshot.GpuFanRpm : -1);
+    }
+
+    private static string TrendSensorDetails(int temperature, int frequency, double? power)
+    {
+        List<string> parts = new();
+        if (temperature > 0) parts.Add(temperature + " ℃");
+        if (frequency > 0) parts.Add((frequency / 1000.0).ToString("0.00") + " GHz");
+        if (power.HasValue) parts.Add(power.Value.ToString("0.0") + " W");
+        return string.Join(" · ", parts);
     }
 
     private Border BuildCpuGpuCard(string title, bool cpu)
@@ -653,7 +851,7 @@ public partial class MainWindow : Window
         return new Border
         {
             Style = (Style)FindResource("Card"),
-            Margin = new Thickness(5, 0, 5, 14),
+            Margin = new Thickness(2),
             MinHeight = 260,
             Child = root
         };
@@ -662,93 +860,232 @@ public partial class MainWindow : Window
     private void NavToggle_Click(object sender, RoutedEventArgs e)
     {
         _navCollapsed = !_navCollapsed;
-        NavColumn.Width = new GridLength(_navCollapsed ? 58 : 196);
-        NavPanel.Padding = new Thickness(_navCollapsed ? 6 : 18);
+        NavColumn.Width = new GridLength(_navCollapsed ? 52 : 168);
+        NavPanel.Padding = new Thickness(_navCollapsed ? 6 : 14);
         NavTitle.Visibility = _navCollapsed ? Visibility.Collapsed : Visibility.Visible;
-        NavCollapseButton.Content = _navCollapsed ? "»" : "«";
-        FontFamily glyphFont = new("Segoe MDL2 Assets");
-        FontFamily textFont = (FontFamily)Application.Current.Resources["AppFontFamily"];
         UpdateNavItems();
-        SetDockNavContent(NavDockOverlay, _navCollapsed, "\uE8A7", WpfStrings.MainWindow_Text_4, glyphFont, textFont);
-        SetDockNavContent(NavDockSettings, _navCollapsed, "\uE713", WpfStrings.InlineOverlayTitle_Text, glyphFont, textFont);
-        SetDockNavContent(NavDockSponsor, _navCollapsed, "\uEB51", WpfStrings.MainWindow_Text_3, glyphFont, textFont);
-        SetDockNavContent(NavDockDiag, _navCollapsed, "\uE9D9", WpfStrings.MainWindow_Text_2, glyphFont, textFont);
-        SetDockNavContent(NavDockExit, _navCollapsed, "\uE7E8", WpfStrings.MainWindow_Text, glyphFont, textFont);
+        NavItemsHost.UpdateLayout();
+        UpdateNavSelectionIndicator(false);
     }
 
     private void UpdateNavItems()
     {
-        FontFamily glyphFont = new("Segoe MDL2 Assets");
-        FontFamily textFont = (FontFamily)Application.Current.Resources["AppFontFamily"];
-        SetNavContent(NavHome, _navCollapsed, "\uE80F", WpfStrings.NavHome_Content, glyphFont, textFont);
-        SetNavContent(NavScreen, _navCollapsed, "\uE7F4", WpfStrings.NavScreen_Content, glyphFont, textFont);
-        SetNavContent(NavLighting, _navCollapsed, "\uE706", WpfStrings.TitleText_Text_2, glyphFont, textFont);
-        SetNavContent(NavCustom, _navCollapsed, "\uE945", WpfStrings.WideCustomPerformance, glyphFont, textFont);
-        Polyline fanCurveIcon = new()
-        {
-            Points = new PointCollection { new(2, 11), new(5, 11), new(8, 7), new(10.5, 8), new(14, 3) },
-            StrokeThickness = 1.5,
-            StrokeLineJoin = PenLineJoin.Round,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            Width = 16,
-            Height = 14,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        fanCurveIcon.SetBinding(Shape.StrokeProperty, new System.Windows.Data.Binding(nameof(Foreground)) { Source = NavFan });
-        SetNavContent(NavFan, _navCollapsed, "", WpfStrings.WideFanCurve, glyphFont, textFont, fanCurveIcon);
-        SetNavContent(NavSwitches, _navCollapsed, "\uE712", WpfStrings.NavMoreSwitches, glyphFont, textFont);
+        NavCollapseButton.Content = CreateNavIcon(NavCollapseButton, _navCollapsed ? "ExpandNavigationIcon" : "CollapseNavigationIcon", 12);
+        SetNavContent(NavHome, "HomeNavigationIcon", WpfStrings.NavHome_Content);
+        SetNavContent(NavScreen, "DisplayNavigationIcon", WpfStrings.NavScreen_Content);
+        SetNavContent(NavLighting, "LightingNavigationIcon", WpfStrings.TitleText_Text_2);
+        SetNavContent(NavCustom, "CustomPerformanceNavigationIcon", WpfStrings.WideCustomPerformance);
+        SetNavContent(NavFan, "FanCurveNavigationIcon", WpfStrings.WideFanCurve);
+        SetNavContent(NavTuning, "TuningNavigationIcon", WpfStrings.TitleText_Text);
+        SetNavContent(NavSwitches, "SwitchesNavigationIcon", WpfStrings.NavMoreSwitches);
+        SetNavContent(NavDockSettings, "SettingsNavigationIcon", WpfStrings.InlineOverlayTitle_Text);
+        SetNavContent(NavDockSponsor, "SponsorNavigationIcon", WpfStrings.MainWindow_Text_3);
+        SetNavContent(NavDockDiag, "DiagnosticsNavigationIcon", WpfStrings.MainWindow_Text_2);
+        SetNavContent(NavDockExit, "ExitNavigationIcon", WpfStrings.MainWindow_Text);
     }
 
-    private static void SetDockNavContent(Button button, bool collapsed, string glyph, string text, FontFamily glyphFont, FontFamily textFont, FrameworkElement? customIcon = null)
+    private void UpdateNavSelectionIndicator(bool animate)
     {
-        if (collapsed)
+        if (NavSelectionIndicator == null || NavSelectionIndicatorPrevious == null || NavItemsHost == null)
         {
-            button.Content = customIcon ?? new TextBlock
+            return;
+        }
+        Button[] navs = { NavHome, NavScreen, NavLighting, NavCustom, NavFan, NavTuning, NavSwitches, NavDockSettings };
+        Button? selected = null;
+        foreach (Button nav in navs)
+        {
+            if (NavigationSelection.GetIsSelected(nav) && nav.Visibility == Visibility.Visible)
             {
-                Text = glyph,
-                FontFamily = glyphFont,
-                FontSize = 18,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            button.FontFamily = textFont;
-            button.FontSize = 13;
+                selected = nav;
+                break;
+            }
+        }
+        if (selected == null)
+        {
+            SnapNavSelectionIndicator(0, hide: true);
+            NavSelectionIndicator.Visibility = Visibility.Collapsed;
+            _navSelectionIndicatorInitialized = false;
+            return;
+        }
+        if (!selected.IsVisible || selected.ActualHeight <= 0)
+        {
+            return;
+        }
+
+        Point origin = selected.TransformToAncestor(NavItemsHost).Transform(new Point(0, 0));
+        double targetY = origin.Y + selected.ActualHeight / 2 - NavSelectionIndicator.Height / 2;
+        double previousY = _navSelectionIndicatorY;
+        bool shouldAnimate = animate
+            && SystemParameters.ClientAreaAnimation
+            && _navSelectionIndicatorInitialized
+            && Math.Abs(targetY - previousY) > 0.1;
+        if (shouldAnimate)
+        {
+            StartNavSelectionIndicatorAnimation(previousY, targetY);
+        }
+        else
+        {
+            SnapNavSelectionIndicator(targetY);
+        }
+        _navSelectionIndicatorY = targetY;
+        _navSelectionIndicatorInitialized = true;
+    }
+
+    private void SnapNavSelectionIndicator(double y, bool hide = false)
+    {
+        _navSelectionIndicatorAnimationVersion++;
+        StopNavSelectionIndicatorAnimations();
+        NavSelectionIndicatorPrevious.Visibility = Visibility.Collapsed;
+        NavSelectionIndicatorPrevious.Opacity = 0;
+        NavSelectionIndicatorPreviousScale.ScaleY = 1;
+        NavSelectionIndicatorPreviousScale.CenterY = 0;
+        NavSelectionIndicatorPreviousTransform.Y = y;
+        NavSelectionIndicator.Visibility = hide ? Visibility.Collapsed : Visibility.Visible;
+        NavSelectionIndicator.Opacity = 1;
+        NavSelectionIndicatorScale.ScaleY = 1;
+        NavSelectionIndicatorScale.CenterY = 0;
+        NavSelectionIndicatorTransform.Y = y;
+    }
+
+    private void StartNavSelectionIndicatorAnimation(double fromY, double toY)
+    {
+        // 拉长过渡参考 Microsoft WinUI / iNKORE.UI.WPF.Modern 的 NavigationView 选择指示动画。
+        int version = ++_navSelectionIndicatorAnimationVersion;
+        StopNavSelectionIndicatorAnimations();
+
+        const double turn = 1.0 / 3.0;
+        TimeSpan duration = TimeSpan.FromMilliseconds(600);
+        double height = Math.Max(1, NavSelectionIndicator.Height);
+        double bridgeScale = 1 + Math.Abs(toY - fromY) / height;
+        bool movingDown = toY > fromY;
+        double startCenterY = movingDown ? 0 : height;
+        double endCenterY = movingDown ? height : 0;
+        KeySpline enterSpline = new(new Point(0.9, 0.1), new Point(1.0, 0.2));
+        KeySpline settleSpline = new(new Point(0.1, 0.9), new Point(0.2, 1.0));
+        KeyTime turnTime = KeyTime.FromPercent(turn);
+        KeyTime endTime = KeyTime.FromPercent(1.0);
+
+        NavSelectionIndicator.Visibility = Visibility.Visible;
+        NavSelectionIndicator.Opacity = 1;
+        NavSelectionIndicatorScale.ScaleY = 1;
+        NavSelectionIndicatorScale.CenterY = 0;
+        NavSelectionIndicatorTransform.Y = toY;
+
+        NavSelectionIndicatorPrevious.Visibility = Visibility.Visible;
+        NavSelectionIndicatorPrevious.Opacity = 0;
+        NavSelectionIndicatorPreviousScale.ScaleY = 1;
+        NavSelectionIndicatorPreviousScale.CenterY = 0;
+        NavSelectionIndicatorPreviousTransform.Y = toY;
+
+        DoubleAnimationUsingKeyFrames incomingTranslate = CreateNavIndicatorTranslate(fromY, toY, turnTime, duration);
+        DoubleAnimationUsingKeyFrames incomingScale = CreateNavIndicatorScale(bridgeScale, turnTime, duration, enterSpline, settleSpline);
+        DoubleAnimationUsingKeyFrames incomingCenter = CreateNavIndicatorCenter(startCenterY, endCenterY, turnTime, duration);
+        NavSelectionIndicatorTransform.BeginAnimation(TranslateTransform.YProperty, incomingTranslate, HandoffBehavior.SnapshotAndReplace);
+        NavSelectionIndicatorScale.BeginAnimation(ScaleTransform.ScaleYProperty, incomingScale, HandoffBehavior.SnapshotAndReplace);
+        NavSelectionIndicatorScale.BeginAnimation(ScaleTransform.CenterYProperty, incomingCenter, HandoffBehavior.SnapshotAndReplace);
+
+        DoubleAnimationUsingKeyFrames outgoingTranslate = CreateNavIndicatorTranslate(fromY, toY, turnTime, duration);
+        DoubleAnimationUsingKeyFrames outgoingScale = CreateNavIndicatorScale(bridgeScale, turnTime, duration, enterSpline, settleSpline);
+        DoubleAnimationUsingKeyFrames outgoingCenter = CreateNavIndicatorCenter(startCenterY, endCenterY, turnTime, duration);
+        NavSelectionIndicatorPreviousTransform.BeginAnimation(TranslateTransform.YProperty, outgoingTranslate, HandoffBehavior.SnapshotAndReplace);
+        NavSelectionIndicatorPreviousScale.BeginAnimation(ScaleTransform.ScaleYProperty, outgoingScale, HandoffBehavior.SnapshotAndReplace);
+        NavSelectionIndicatorPreviousScale.BeginAnimation(ScaleTransform.CenterYProperty, outgoingCenter, HandoffBehavior.SnapshotAndReplace);
+
+        DoubleAnimationUsingKeyFrames outgoingOpacity = new() { Duration = duration, FillBehavior = FillBehavior.Stop };
+        outgoingOpacity.KeyFrames.Add(new DiscreteDoubleKeyFrame(1, KeyTime.FromPercent(0)));
+        outgoingOpacity.KeyFrames.Add(new DiscreteDoubleKeyFrame(1, turnTime));
+        outgoingOpacity.KeyFrames.Add(new SplineDoubleKeyFrame(0, endTime, settleSpline));
+        outgoingOpacity.Completed += (_, _) =>
+        {
+            if (version == _navSelectionIndicatorAnimationVersion)
+            {
+                NavSelectionIndicatorPrevious.Visibility = Visibility.Collapsed;
+            }
+        };
+        NavSelectionIndicatorPrevious.BeginAnimation(UIElement.OpacityProperty, outgoingOpacity, HandoffBehavior.SnapshotAndReplace);
+    }
+
+    private static DoubleAnimationUsingKeyFrames CreateNavIndicatorTranslate(
+        double fromY, double toY, KeyTime turnTime, TimeSpan duration)
+    {
+        DoubleAnimationUsingKeyFrames animation = new() { Duration = duration, FillBehavior = FillBehavior.Stop };
+        animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(fromY, KeyTime.FromPercent(0)));
+        animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(toY, turnTime));
+        return animation;
+    }
+
+    private static DoubleAnimationUsingKeyFrames CreateNavIndicatorScale(
+        double bridgeScale, KeyTime turnTime, TimeSpan duration, KeySpline enterSpline, KeySpline settleSpline)
+    {
+        DoubleAnimationUsingKeyFrames animation = new() { Duration = duration, FillBehavior = FillBehavior.Stop };
+        animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(1, KeyTime.FromPercent(0)));
+        animation.KeyFrames.Add(new SplineDoubleKeyFrame(bridgeScale, turnTime, enterSpline));
+        animation.KeyFrames.Add(new SplineDoubleKeyFrame(1, KeyTime.FromPercent(1.0), settleSpline));
+        return animation;
+    }
+
+    private static DoubleAnimationUsingKeyFrames CreateNavIndicatorCenter(
+        double startCenterY, double endCenterY, KeyTime turnTime, TimeSpan duration)
+    {
+        DoubleAnimationUsingKeyFrames animation = new() { Duration = duration, FillBehavior = FillBehavior.Stop };
+        animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(startCenterY, KeyTime.FromPercent(0)));
+        animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(endCenterY, turnTime));
+        return animation;
+    }
+
+    private void StopNavSelectionIndicatorAnimations()
+    {
+        NavSelectionIndicatorTransform.BeginAnimation(TranslateTransform.YProperty, null);
+        NavSelectionIndicatorScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        NavSelectionIndicatorScale.BeginAnimation(ScaleTransform.CenterYProperty, null);
+        NavSelectionIndicatorPreviousTransform.BeginAnimation(TranslateTransform.YProperty, null);
+        NavSelectionIndicatorPreviousScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        NavSelectionIndicatorPreviousScale.BeginAnimation(ScaleTransform.CenterYProperty, null);
+        NavSelectionIndicatorPrevious.BeginAnimation(UIElement.OpacityProperty, null);
+    }
+
+    private System.Windows.Shapes.Path CreateNavIcon(Button button, string resourceKey, double size)
+    {
+        System.Windows.Shapes.Path icon = new()
+        {
+            Data = (System.Windows.Media.Geometry)FindResource(resourceKey),
+            Width = size,
+            Height = size,
+            Stretch = System.Windows.Media.Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        if (resourceKey == "SponsorNavigationIcon")
+            icon.Fill = new SolidColorBrush(Color.FromRgb(0xFF, 0x36, 0x3B));
+        else
+            icon.SetBinding(Shape.FillProperty, new System.Windows.Data.Binding(nameof(Foreground)) { Source = button });
+        return icon;
+    }
+
+    private void SetNavContent(Button button, string resourceKey, string text)
+    {
+        System.Windows.Automation.AutomationProperties.SetName(button, text);
+        button.ToolTip = _navCollapsed ? text : null;
+        button.FontFamily = (FontFamily)Application.Current.Resources["AppFontFamily"];
+        button.FontSize = 13;
+        var icon = CreateNavIcon(button, resourceKey, _navCollapsed ? 19 : 16);
+        if (_navCollapsed)
+        {
+            button.Content = icon;
             button.Padding = new Thickness(0);
             button.Height = 40;
             button.HorizontalContentAlignment = HorizontalAlignment.Center;
             return;
         }
+
         StackPanel content = new() { Orientation = Orientation.Horizontal };
-        FrameworkElement icon = customIcon ?? new TextBlock
-        {
-            Text = glyph,
-            FontFamily = glyphFont,
-            FontSize = 14,
-            VerticalAlignment = VerticalAlignment.Center
-        };
         icon.Margin = new Thickness(0, 0, 10, 0);
         content.Children.Add(icon);
-        content.Children.Add(new TextBlock
-        {
-            Text = text,
-            FontFamily = textFont,
-            FontSize = 13,
-            VerticalAlignment = VerticalAlignment.Center
-        });
+        content.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center });
         button.Content = content;
-        button.FontFamily = textFont;
-        button.FontSize = 13;
         button.Padding = new Thickness(12, 10, 12, 10);
         button.Height = double.NaN;
         button.HorizontalContentAlignment = HorizontalAlignment.Left;
-    }
-
-    private static void SetNavContent(Button button, bool collapsed, string glyph, string text, FontFamily glyphFont, FontFamily textFont, FrameworkElement? icon = null)
-    {
-        SetDockNavContent(button, collapsed, glyph, text, glyphFont, textFont, icon);
-        System.Windows.Automation.AutomationProperties.SetName(button, text);
-        button.ToolTip = collapsed ? text : null;
     }
 
     private void CompactButton_Click(object sender, RoutedEventArgs e)
@@ -804,7 +1141,7 @@ public partial class MainWindow : Window
             // 背景图优先：先撤掉本窗口的云母，再显示背景图和遮罩。
             WindowBackdrop.Disable(this);
             BackgroundImage.Source = OriginalStyleWindow.LoadBackgroundBitmap(path, DefaultWideBackgroundFileName);
-            BackgroundImage.Opacity = Math.Clamp(AppConfig.Get("wide_bg_opacity", 78), 0, 100) / 100.0;
+            BackgroundImage.Opacity = Math.Clamp(AppConfig.Get("wide_bg_opacity", 100), 0, 100) / 100.0;
             OriginalStyleWindow.ApplyBackgroundBlur(BackgroundImage, "wide_bg_blur");
             BackgroundImage.Visibility = Visibility.Visible;
             ApplyWideBackgroundColors();
@@ -822,8 +1159,7 @@ public partial class MainWindow : Window
 
     private void ApplyWideBackgroundColors()
     {
-        RootContent.Background = !_dark && BackgroundImage.Visibility == Visibility.Visible ? Brushes.White : null;
-        BackgroundScrim.Fill = _dark ? Brushes.Black : Brushes.White;
+        BackgroundScrim.Fill = _dark ? Brushes.Black : (Brush)FindResource("WindowBgBrush");
     }
 
     private void SyncWideBackgroundToggle()
@@ -881,12 +1217,12 @@ public partial class MainWindow : Window
             if (_screenView != null) BuildScreenFeatures();
             UpdateScreenBackendGating();
             ApplyHomeCapabilities();
-            // ⭐ 2026-10-26（task-18）：宽屏若在“后端就绪前”打开，充电阈值卡片（含实验行）
-            //   当时因能力位读不到而**未建**；后端就绪后补建一次（不支持机型 Visible=false，不会建）。
-            //   ⚠️ 只在“卡片还没建且现在支持”时补建，避免每次重连都重建整张电池卡。
+            // 宽屏若在“后端就绪前”打开，充电阈值卡片（含实验行）
+            //   当时因能力位读不到而未建；后端就绪后补建一次（不支持机型 Visible=false，不会建）。
+            //    只在“卡片还没建且现在支持”时补建，避免每次重连都重建整张电池卡。
             if (_owner != null
                 && ((_chargeLimitText == null && _owner.WideChargeLimitVisible)
-                    || (_chargeSlider == null && _owner.WideChargeExperimentSupported)
+                    || (_chargeSlider == null && _owner.ChargeSliderSupported)
                     || (_autoRefresh == null && _owner.SupportsAutoRefresh)
                     || !_miniledRowAdded))
             {
@@ -897,23 +1233,8 @@ public partial class MainWindow : Window
         }));
     }
 
-    private async void WideMinimize_Click(object sender, RoutedEventArgs e)
-    {
-        if (_animatingWindow) return;
-        _animatingWindow = true;
-        ScaleTransform scale = RootContent.RenderTransform as ScaleTransform ?? new ScaleTransform(1, 1);
-        RootContent.RenderTransformOrigin = new Point(0.5, 0.5);
-        RootContent.RenderTransform = scale;
-        CubicEase ease = new() { EasingMode = EasingMode.EaseIn };
-        DoubleAnimation fade = new(0, 0.35, TimeSpan.FromMilliseconds(140)) { EasingFunction = ease, FillBehavior = FillBehavior.Stop };
-        DoubleAnimation shrink = new(1, 0.94, TimeSpan.FromMilliseconds(140)) { EasingFunction = ease, FillBehavior = FillBehavior.Stop };
-        RootContent.BeginAnimation(OpacityProperty, fade);
-        scale.BeginAnimation(ScaleTransform.ScaleXProperty, shrink);
-        scale.BeginAnimation(ScaleTransform.ScaleYProperty, shrink);
-        await Task.Delay(140);
+    private void WideMinimize_Click(object sender, RoutedEventArgs e) =>
         SystemCommands.MinimizeWindow(this);
-        _animatingWindow = false;
-    }
 
     private void WideMaximize_Click(object sender, RoutedEventArgs e) => ToggleWideMaximize();
 
@@ -948,7 +1269,17 @@ public partial class MainWindow : Window
             _wideMaximized = false;
             ApplyWideMaximizedChrome(false);
         }
-        if (WideMaxButton != null) WideMaxButton.Content = _wideMaximized ? "❐" : "□";
+        UpdateWideMaximizeButtonState();
+    }
+
+    private void UpdateWideMaximizeButtonState()
+    {
+        if (WideMaxButton != null)
+        {
+            WideMaxButton.Kind = _wideMaximized
+                ? FluentTitleBarButtonKind.Restore
+                : FluentTitleBarButtonKind.Maximize;
+        }
     }
 
     private void ApplyWideMaximizedChrome(bool maximized)
@@ -971,6 +1302,12 @@ public partial class MainWindow : Window
             {
                 WideChrome.CornerRadius = maximized ? new CornerRadius(0) : new CornerRadius(12);
                 WideChrome.ResizeBorderThickness = maximized ? new Thickness(0) : new Thickness(6);
+            }
+            WindowChrome? activeChrome = WindowChrome.GetWindowChrome(this);
+            if (activeChrome != null && !activeChrome.IsFrozen && !ReferenceEquals(activeChrome, WideChrome))
+            {
+                activeChrome.CornerRadius = maximized ? new CornerRadius(0) : new CornerRadius(12);
+                activeChrome.ResizeBorderThickness = maximized ? new Thickness(0) : new Thickness(6);
             }
             ApplyRoundedWindowChrome(square: maximized);
         }
@@ -1027,13 +1364,13 @@ public partial class MainWindow : Window
             }
             _wideMaximized = true;
             ApplyWideMaximizedChrome(true);
-            if (WideMaxButton != null) WideMaxButton.Content = "❐";
+            UpdateWideMaximizeButtonState();
         }
         else if (WindowState == WindowState.Normal)
         {
             _wideMaximized = false;
             ApplyWideMaximizedChrome(false);
-            if (WideMaxButton != null) WideMaxButton.Content = "□";
+            UpdateWideMaximizeButtonState();
             RootContent.Opacity = 1;
             if (RootContent.RenderTransform is ScaleTransform scale)
             {
@@ -1069,20 +1406,10 @@ public partial class MainWindow : Window
         }
         _dark = dark;
         AppTheme.Apply(_dark);
+
         ApplyDarkTitleBar(_dark);
         ThemeButton.Content = _dark ? WpfStrings.ToggleLightTheme : WpfStrings.ToggleDarkTheme;
         ApplyWideBackgroundColors();
-    }
-
-    private void AccentButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button button && button.Tag is string text)
-        {
-            Color color = (Color)ColorConverter.ConvertFromString(text);
-            Application.Current.Resources["AccentBrush"] = new SolidColorBrush(color);
-            Application.Current.Resources["AccentColor"] = color;
-            StatusText.Text = WpfStrings.MainWindow_xaml_Text_5 + text;
-        }
     }
 
     private void Nav_Click(object sender, RoutedEventArgs e)
@@ -1096,6 +1423,11 @@ public partial class MainWindow : Window
         }
     }
 
+    internal void ShowPreviewLightingPage()
+    {
+        ApplyPage("lighting");
+    }
+
     private void EnsureSwitchesView()
     {
         if (_switchesView != null)
@@ -1103,6 +1435,8 @@ public partial class MainWindow : Window
             return;
         }
         _switchesView = new MROToolkit.Desktop.Pages.SwitchesPageView();
+        _switchesView.BoostState = () => _owner?.CurrentBackend is { IsBaolongda: true } probe
+            ? probe.QuickState("fanboost") : null;
         _switchesView.SwitchRequested += SetMoreSwitchAsync;
         _switchesView.SleepScopeChanged += SetMoreSwitchSleepScope;
         SwitchesHost.Content = _switchesView;
@@ -1110,6 +1444,7 @@ public partial class MainWindow : Window
 
     private void ApplyPage(string page)
     {
+        string previousPage = _activePage;
         _activePage = page;
         _pageLastAccess[page] = Environment.TickCount64;
         if (page == "home") EnsureHomeView();
@@ -1121,12 +1456,14 @@ public partial class MainWindow : Window
         else if (page == "lighting") EnsureLightingView();
         else if (page == "custom") EnsureCustomView();
         else if (page == "fan") EnsureFanView();
+        else if (page == "tuning") EnsureTuningView();
         else if (page == "switches")
         {
             EnsureSwitchesView();
             RefreshMoreSwitches();
         }
-        // ⭐ task-26：切到屏幕页时立即按连接状态门控一次（页面按需创建时 BuildScreenControls 也会做）
+        else if (page == "settings") EnsureSettingsView();
+        // 切到屏幕页时立即按连接状态门控一次（页面按需创建时 BuildScreenControls 也会做）
         if (page == "screen") UpdateScreenBackendGating();
         if (page is "custom" or "fan") RefreshCustomModeEditor();
         if (page == "custom") RefreshCustomPageModeSelection();
@@ -1136,14 +1473,32 @@ public partial class MainWindow : Window
         LightingHost.Visibility = page == "lighting" ? Visibility.Visible : Visibility.Collapsed;
         CustomHost.Visibility = page == "custom" ? Visibility.Visible : Visibility.Collapsed;
         FanHost.Visibility = page == "fan" ? Visibility.Visible : Visibility.Collapsed;
+        TuningHost.Visibility = page == "tuning" ? Visibility.Visible : Visibility.Collapsed;
         SwitchesHost.Visibility = page == "switches" ? Visibility.Visible : Visibility.Collapsed;
-        Button[] navs = { NavHome, NavScreen, NavLighting, NavCustom, NavFan, NavSwitches };
+        SettingsHost.Visibility = page == "settings" ? Visibility.Visible : Visibility.Collapsed;
+        if (!string.Equals(previousPage, page, StringComparison.Ordinal))
+        {
+            UIElement? activeHost = page switch
+            {
+                "home" => HomeHost,
+                "screen" => ScreenHost,
+                "lighting" => LightingHost,
+                "custom" => CustomHost,
+                "fan" => FanHost,
+                "tuning" => TuningHost,
+                "switches" => SwitchesHost,
+                "settings" => SettingsHost,
+                _ => null
+            };
+            PlayWidePageEnterAnimation(activeHost);
+        }
+        Button[] navs = { NavHome, NavScreen, NavLighting, NavCustom, NavFan, NavTuning, NavSwitches, NavDockSettings };
         foreach (Button nav in navs)
         {
             bool active = string.Equals(nav.Tag as string, page, StringComparison.Ordinal);
-            nav.Background = active ? (Brush)FindResource("ControlBrush") : Brushes.Transparent;
-            nav.Foreground = active ? (Brush)FindResource("TextBrush") : (Brush)FindResource("MutedBrush");
+            NavigationSelection.SetIsSelected(nav, active);
         }
+        UpdateNavSelectionIndicator(IsLoaded && _navSelectionIndicatorInitialized);
         StatusText.Text = page switch
         {
             "home" => WpfStrings.NavHome_Content,
@@ -1151,9 +1506,45 @@ public partial class MainWindow : Window
             "lighting" => WpfStrings.TitleText_Text_2,
             "custom" => WpfStrings.WideCustomPerformance,
             "fan" => WpfStrings.WideFanCurve,
+            "tuning" => WpfStrings.TitleText_Text,
             "switches" => WpfStrings.NavSwitches_Content,
+            "settings" => WpfStrings.InlineOverlayTitle_Text,
             _ => WpfStrings.PageStatusReady
         };
+        if (page == "settings") _settingsWindow?.OnEmbeddedActivated();
+        if (page == "tuning") _ = _tuningWindow?.OnEmbeddedActivatedAsync();
+
+
+        UpdateHomeTrendSamplingState();
+    }
+
+    private static void PlayWidePageEnterAnimation(UIElement? page)
+    {
+        if (page == null)
+        {
+            return;
+        }
+        TranslateTransform translate = page.RenderTransform is TranslateTransform existing && !existing.IsFrozen
+            ? existing
+            : new TranslateTransform();
+        page.RenderTransform = translate;
+        page.BeginAnimation(OpacityProperty, null);
+        translate.BeginAnimation(TranslateTransform.YProperty, null);
+        page.Opacity = 1;
+        translate.Y = 0;
+
+        TimeSpan duration = TimeSpan.FromMilliseconds(220);
+        CubicEase easing = new() { EasingMode = EasingMode.EaseOut };
+        page.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, duration)
+        {
+            EasingFunction = easing,
+            FillBehavior = FillBehavior.Stop
+        });
+        translate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(18, 0, duration)
+        {
+            EasingFunction = easing,
+            FillBehavior = FillBehavior.Stop
+        });
     }
 
     private void EnsureWideSilentTurboButton(bool visible)
@@ -1282,7 +1673,7 @@ public partial class MainWindow : Window
         if (sender is Button button && button.Tag is string key)
         {
             bool ok = _owner != null && await _owner.DashboardCommands.ToggleQuickAsync(key);
-            // task-33：状态串走资源；key 的显示名也按当前语言取（英文模式不再拼中文 name）。
+            // 状态串走资源；key 的显示名也按当前语言取（英文模式不再拼中文 name）。
             string label = QuickSwitchService.Label(key);
             StatusText.Text = (ok ? WpfStrings.QuickTileToggled : WpfStrings.QuickTileToggleFailed) + label;
         }
@@ -1294,7 +1685,11 @@ public partial class MainWindow : Window
         bool ok;
         try
         {
-            ok = await _owner.DashboardCommands.SetQuickAsync(key, on);
+            var probe = _owner.CurrentBackend;
+            var change = _owner.DashboardCommands.SetQuickAsync(key, on);
+            long? revision = probe?.FanBoostRevision;
+            ok = await change;
+            if (key == "fanboost" && revision != probe?.FanBoostRevision) return false;
         }
         catch (Exception ex)
         {
@@ -1330,7 +1725,7 @@ public partial class MainWindow : Window
         _quickTileButtons.Clear();
         foreach ((string key, string label, string glyph, bool on) in _owner.WideQuickTiles())
         {
-            // task-33：迷你窗目录 label 是硬编码中文；按 key 取当前语言显示名（en-US 下为英文）。
+            // 迷你窗目录 label 是硬编码中文；按 key 取当前语言显示名（en-US 下为英文）。
             string displayLabel = QuickSwitchService.Label(key, label);
             FrameworkElement icon = CreateWideQuickIcon(key, glyph);
             TextBlock state = new()
@@ -1339,7 +1734,7 @@ public partial class MainWindow : Window
                 FontSize = 9,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextAlignment = TextAlignment.Center,
-                // task-33：英文标签更长（如 Turn off display · Off）⇒ 允许两行，避免底部磁贴被裁字。
+                // 英文标签更长（如 Turn off display · Off）⇒ 允许两行，避免底部磁贴被裁字。
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 4, 0, 0),
                 Style = (Style)FindResource("MutedText")
@@ -1362,6 +1757,18 @@ public partial class MainWindow : Window
             {
                 if (_owner != null)
                 {
+                    if (key == "fanboost" && _owner.CurrentBackend is { IsBaolongda: true } probe)
+                    {
+                        bool on = !probe.QuickState(key);
+                        Task<bool> change = _owner.DashboardCommands.SetQuickAsync(key, on);
+                        long revision = probe.FanBoostRevision;
+                        RefreshQuickTiles();
+                        bool confirmed = await change;
+                        RefreshQuickTiles();
+                        if (!confirmed && revision == probe.FanBoostRevision)
+                            StatusText.Text = on ? WpfStrings.QuickFanBoostOnUnconfirmed : WpfStrings.QuickFanBoostOffUnconfirmed;
+                        return;
+                    }
                     bool previous = _owner.WideQuickTiles().FirstOrDefault(item => item.Key == key).On;
                     _quickTilePending[key] = !previous;
                     _quickTilePendingTick[key] = Environment.TickCount64;
@@ -1413,6 +1820,73 @@ public partial class MainWindow : Window
         RefreshQuickTiles();
     }
 
+    private void InitializeWideQuickTileDrag()
+    {
+        const string dragFormat = "MROToolkit.WideQuickTile";
+        QuickTilesGrid.AllowDrop = true;
+        QuickTilesGrid.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            _quickDragTile = FindWideQuickTile(e.GetPosition(QuickTilesGrid));
+            _quickDragStart = e.GetPosition(QuickTilesGrid);
+        };
+        QuickTilesGrid.PreviewMouseLeftButtonUp += (_, _) => _quickDragTile = null;
+        QuickTilesGrid.PreviewMouseMove += (_, e) =>
+        {
+            if (_quickDragTile == null || e.LeftButton != MouseButtonState.Pressed) return;
+            Point position = e.GetPosition(QuickTilesGrid);
+            if (Math.Abs(position.X - _quickDragStart.X) < SystemParameters.MinimumHorizontalDragDistance
+                && Math.Abs(position.Y - _quickDragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+            Button source = _quickDragTile;
+            _quickDragTile = null;
+            AdornerLayer? layer = AdornerLayer.GetAdornerLayer(QuickTilesGrid);
+            _quickDragGhost = new DragGhostAdorner(QuickTilesGrid, source);
+            layer?.Add(_quickDragGhost);
+            _quickDragGhost.SetPosition(position);
+            source.ReleaseMouseCapture();
+            e.Handled = true;
+            try
+            {
+                DragDrop.DoDragDrop(source, new DataObject(dragFormat, source), DragDropEffects.Move);
+            }
+            finally
+            {
+                layer?.Remove(_quickDragGhost);
+                _quickDragGhost = null;
+            }
+        };
+        QuickTilesGrid.DragOver += (_, e) =>
+        {
+            bool valid = e.Data.GetData(dragFormat) is Button source && QuickTilesGrid.Children.Contains(source);
+            _quickDragGhost?.SetPosition(e.GetPosition(QuickTilesGrid));
+            e.Effects = valid ? DragDropEffects.Move : DragDropEffects.None;
+            e.Handled = true;
+        };
+        QuickTilesGrid.Drop += (_, e) =>
+        {
+            if (e.Data.GetData(dragFormat) is not Button source || source.Tag is not string sourceKey
+                || !QuickTilesGrid.Children.Contains(source)) return;
+            Button? target = FindWideQuickTile(e.GetPosition(QuickTilesGrid));
+            if (target == null || target == source || target.Tag is not string targetKey) return;
+            _owner?.WideMoveQuickTile(sourceKey, targetKey);
+            int targetIndex = QuickTilesGrid.Children.IndexOf(target);
+            QuickTilesGrid.Children.Remove(source);
+            QuickTilesGrid.Children.Insert(targetIndex, source);
+            StatusText.Text = WpfStrings.OriginalStyleWindow_xaml_Text_9;
+            e.Handled = true;
+        };
+    }
+
+    private Button? FindWideQuickTile(Point position)
+    {
+        DependencyObject? current = QuickTilesGrid.InputHitTest(position) as DependencyObject;
+        while (current != null && current != QuickTilesGrid)
+        {
+            if (current is Button tile && tile.Tag is string && QuickTilesGrid.Children.Contains(tile)) return tile;
+            current = VisualTreeHelper.GetParent(current);
+        }
+        return null;
+    }
+
     private void RefreshMoreSwitches()
     {
         if (_activePage == "switches" && _switchesView != null && _owner != null)
@@ -1434,7 +1908,7 @@ public partial class MainWindow : Window
         {
             return;
         }
-        // ⚠️ 只取一次全量状态：这里每一项都要读系统/硬件通道，逐项取会变成 n×n 次
+        //  只取一次全量状态：这里每一项都要读系统/硬件通道，逐项取会变成 n×n 次
         //    （宽屏曾因此每 3 秒卡 ~0.8 秒）。
         (string Key, string Label, string Glyph, bool On)[] tiles;
         using (MROToolkit.Desktop.Services.UiTrace.Phase("quick-tiles-fetch"))
@@ -1467,12 +1941,53 @@ public partial class MainWindow : Window
                 }
             }
             state.Text = label + (on ? " · " + WpfStrings.StateOn : " · " + WpfStrings.StateOff);
-            button.BorderBrush = on ? (Brush)FindResource("AccentBrush") : (Brush)FindResource("CardBorderBrush");
-            button.BorderThickness = new Thickness(on ? 2 : 1);
-            button.Background = on
-                ? new SolidColorBrush(Color.FromArgb(0x26, 0x4A, 0x9E, 0xFF))
-                : Brushes.Transparent;
+            button.SetResourceReference(BorderBrushProperty, on ? "AccentBrush" : "ButtonStrokeBrush");
+            button.SetResourceReference(BackgroundProperty, on ? "SegmentCheckedBackgroundBrush" : "ButtonSurfaceBrush");
         }
+    }
+
+    private TextBlock? _bluetoothBatteryText;
+
+    internal void RefreshBluetoothBattery(string text)
+    {
+        if (_bluetoothBatteryText != null)
+        {
+            _bluetoothBatteryText.Text = text;
+            _bluetoothBatteryText.ToolTip = text;
+            _bluetoothBatteryText.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        _homeView?.SetBluetoothBattery(text);
+    }
+
+    private static bool ForceBatterySummaryPreview
+    {
+        get
+        {
+#if BATTERY_SUMMARY_PREVIEW
+            return true;
+#else
+            return string.Equals(
+                Environment.GetEnvironmentVariable("MROTOOLKIT_FORCE_BATTERY_SUMMARY"),
+                "1",
+                StringComparison.OrdinalIgnoreCase);
+#endif
+        }
+    }
+
+    private static TextBlock CreateBatteryBandGlyph(int percent)
+    {
+        TextBlock glyph = new()
+        {
+            FontSize = 48,
+            LineHeight = 48,
+            LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextAlignment = TextAlignment.Center
+        };
+        glyph.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+        BatteryGlyph.Apply(glyph, percent);
+        return glyph;
     }
 
     private void BuildHomeExtras()
@@ -1482,15 +1997,28 @@ public partial class MainWindow : Window
         {
             return;
         }
-        (string info, int mode, string charge) = _owner.WideBattery();
-        StackPanel battery = new();
-        battery.Children.Add(new TextBlock { Text = WpfStrings.MainWindow_xaml_Text_10, Style = (Style)FindResource("CardTitle") });
-        _batteryInfoText = new TextBlock { Text = info, Style = (Style)FindResource("MutedText"), Margin = new Thickness(0, 4, 0, 8) };
-        battery.Children.Add(_batteryInfoText);
-        // ⭐ task-18：本方法可能在后端就绪后**补建**一次（见 OnBackendReady）⇒ 先清空档位按钮引用，
+        (string info, int mode, string charge, int batteryPercent) = _owner.WideBattery();
+        StackPanel battery = new() { VerticalAlignment = VerticalAlignment.Center };
+        Grid batteryHeader = new();
+        batteryHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        batteryHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        batteryHeader.Children.Add(new TextBlock { Text = WpfStrings.MainWindow_xaml_Text_10, Style = (Style)FindResource("CardTitle") });
+        _batteryInfoText = new TextBlock
+        {
+            Text = info,
+            Style = (Style)FindResource("MutedText"),
+            Margin = new Thickness(16, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            ToolTip = info
+        };
+        Grid.SetColumn(_batteryInfoText, 1);
+        batteryHeader.Children.Add(_batteryInfoText);
+        battery.Children.Add(batteryHeader);
+        // 本方法可能在后端就绪后补建一次（见 OnBackendReady）⇒ 先清空档位按钮引用，
         //   避免旧的按钮对象留在列表里（RefreshHomeExtras 会按列表回填 IsChecked）。
         _batteryModeButtons.Clear();
-        StackPanel modes = new() { Orientation = Orientation.Horizontal };
+        StackPanel modes = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 7, 0, 0) };
         string[] labels = { WpfStrings.BatteryLong, WpfStrings.BatteryBalanced, WpfStrings.BatteryWorkstation };
         for (int i = 0; i < labels.Length; i++)
         {
@@ -1519,7 +2047,7 @@ public partial class MainWindow : Window
         battery.Children.Add(modes);
         if (_owner.WideChargeLimitVisible)
         {
-            _chargeLimitText = new TextBlock { Text = charge, Style = (Style)FindResource("MutedText"), Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap };
+            _chargeLimitText = new TextBlock { Text = charge, Style = (Style)FindResource("MutedText"), Margin = new Thickness(0, 7, 0, 0), TextWrapping = TextWrapping.Wrap };
             battery.Children.Add(_chargeLimitText);
 
             (bool limitEnabled, string lowText, string highText, string limitStatus, bool experiment) = _owner.WideChargeLimit();
@@ -1537,17 +2065,17 @@ public partial class MainWindow : Window
             limitRow.Children.Add(_chargeHigh);
             limitRow.Children.Add(applyLimit);
             battery.Children.Add(limitRow);
-            _chargeStatus = new TextBlock { Text = limitStatus, Style = (Style)FindResource("MutedText"), Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap };
+            _chargeStatus = new TextBlock { Text = limitStatus, Style = (Style)FindResource("MutedText"), Margin = new Thickness(0, 7, 0, 0), TextWrapping = TextWrapping.Wrap };
             battery.Children.Add(_chargeStatus);
 
-            // ⭐⭐ 2026-10-26（task-18 · 电池实验行能力位门控）：旧实现放在 `if (_owner.WideChargeLimitVisible)`
-            //   **之外** ⇒ 不支持的机型（非宝龙达白名单 / 10/16/20/30 系 / 无界非 8040 / Gen30）
-            //   也会出现「可点但无下发」的控件 ❌ ⇒ 现在按能力位**创建**：不支持就一个控件都不建。
-            bool experimentSupported = _owner.WideChargeExperimentSupported;
+            //  （ · 电池实验行能力位门控）：旧实现放在 `if (_owner.WideChargeLimitVisible)`
+            //   之外 ⇒ 不支持的机型（非宝龙达白名单 / 10/16/20/30 系 / 无界非 8040 / Gen30）
+            //   也会出现「可点但无下发」的控件 ⇒ 现在按能力位创建：不支持就一个控件都不建。
+            bool experimentSupported = _owner.ChargeSliderSupported;
             if (experimentSupported)
             {
-                StackPanel extraLimitRow = new() { Orientation = Orientation.Horizontal };
-                CheckBox experimentBox = new() { Content = WpfStrings.MainWindow_xaml_Content_3, Style = (Style)FindResource("HeaderSwitch"), IsChecked = experiment, Margin = new Thickness(0, 8, 16, 0) };
+                WrapPanel extraLimitRow = new() { Orientation = Orientation.Horizontal };
+                CheckBox experimentBox = new() { Content = WpfStrings.MainWindow_xaml_Content_3, Style = (Style)FindResource("HeaderSwitch"), IsChecked = experiment, Margin = new Thickness(0, 9, 16, 0) };
                 experimentBox.Click += (_, _) =>
                 {
                     _owner.WideSetChargeExperiment(experimentBox.IsChecked == true);
@@ -1555,13 +2083,15 @@ public partial class MainWindow : Window
                 };
                 _chargeExperiment = experimentBox;
                 extraLimitRow.Children.Add(experimentBox);
+                (bool sliderOn, _) = _owner.WideBatteryLimitSlider();
+                extraLimitRow.Children.Add(CreateChargeGatePinRow(sliderOn));
                 battery.Children.Add(extraLimitRow);
             }
 
-            // ⭐ task-18：「无极限充」滑块只在该能力支持时创建（旧 WinForms 不支持时 RowCount=3、不建滑块行）。
+            // 「无极限充」滑块只在该能力支持时创建（旧 WinForms 不支持时 RowCount=3、不建滑块行）。
             if (experimentSupported)
             {
-                (bool sliderOn, int sliderValue) = _owner.WideBatteryLimitSlider();
+                (_, int sliderValue) = _owner.WideBatteryLimitSlider();
                 _chargeSlider = new Slider
                 {
                     Minimum = 40,
@@ -1571,7 +2101,7 @@ public partial class MainWindow : Window
                     VerticalAlignment = VerticalAlignment.Center,
                     Margin = new Thickness(0, 0, 6, 0),
                     Style = (Style)FindResource("RoundSlider"),
-                    Visibility = (sliderOn && WpfBackend.ChargeLimitSliderAllowed) ? Visibility.Visible : Visibility.Collapsed
+                    Visibility = _owner.ChargeSliderVisible ? Visibility.Visible : Visibility.Collapsed
                 };
                 _chargeSlider.ValueChanged += (_, _) =>
                 {
@@ -1588,26 +2118,26 @@ public partial class MainWindow : Window
                     Style = (Style)FindResource("MutedText"),
                     Width = 46,
                     VerticalAlignment = VerticalAlignment.Center,
-                    Visibility = (sliderOn && WpfBackend.ChargeLimitSliderAllowed) ? Visibility.Visible : Visibility.Collapsed
+                    Visibility = _owner.ChargeSliderVisible ? Visibility.Visible : Visibility.Collapsed
                 };
-                Grid sliderRow = new() { Margin = new Thickness(0, 8, 0, 0) };
+                Grid sliderRow = new() { Margin = new Thickness(0, 6, 0, 0), Visibility = _owner.ChargeSliderVisible ? Visibility.Visible : Visibility.Collapsed };
+                _chargeSliderRow = sliderRow;
                 sliderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 sliderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 Grid.SetColumn(_chargeSliderText, 1);
                 sliderRow.Children.Add(_chargeSlider);
                 sliderRow.Children.Add(_chargeSliderText);
                 battery.Children.Add(sliderRow);
-                battery.Children.Add(CreateChargeGatePinRow(sliderOn));
             }
         }
         // GCU 没有宝龙达阈值面板，但「无极限充」属于 EC 传输，必须单独显示。
         if (!_owner.WideChargeLimitVisible)
         {
-            bool gcuExperiment = _owner.WideChargeExperimentSupported;
+            bool gcuExperiment = _owner.ChargeSliderSupported;
             if (gcuExperiment)
             {
-                StackPanel gcuExtraRow = new() { Orientation = Orientation.Horizontal };
-                CheckBox gcuExperimentBox = new() { Content = WpfStrings.MainWindow_xaml_Content_3, Style = (Style)FindResource("HeaderSwitch"), IsChecked = _owner.WideBatteryLimitSlider().Toggle, Margin = new Thickness(0, 8, 16, 0) };
+                WrapPanel gcuExtraRow = new() { Orientation = Orientation.Horizontal };
+                CheckBox gcuExperimentBox = new() { Content = WpfStrings.MainWindow_xaml_Content_3, Style = (Style)FindResource("HeaderSwitch"), IsChecked = _owner.WideBatteryLimitSlider().Toggle, Margin = new Thickness(0, 9, 16, 0) };
                 gcuExperimentBox.Click += (_, _) =>
                 {
                     _owner.WideSetChargeExperiment(gcuExperimentBox.IsChecked == true);
@@ -1615,12 +2145,14 @@ public partial class MainWindow : Window
                 };
                 _chargeExperiment = gcuExperimentBox;
                 gcuExtraRow.Children.Add(gcuExperimentBox);
+                (bool gcuSliderOn, _) = _owner.WideBatteryLimitSlider();
+                gcuExtraRow.Children.Add(CreateChargeGatePinRow(gcuSliderOn));
                 battery.Children.Add(gcuExtraRow);
             }
             if (gcuExperiment)
             {
-                (bool gcuSliderOn, int gcuSliderValue) = _owner.WideBatteryLimitSlider();
-                _chargeSlider = new Slider { Minimum = 40, Maximum = 100, Value = gcuSliderValue, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0), Style = (Style)FindResource("RoundSlider"), Visibility = gcuSliderOn ? Visibility.Visible : Visibility.Collapsed };
+                (_, int gcuSliderValue) = _owner.WideBatteryLimitSlider();
+                _chargeSlider = new Slider { Minimum = 40, Maximum = 100, Value = gcuSliderValue, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0), Style = (Style)FindResource("RoundSlider"), Visibility = _owner.ChargeSliderVisible ? Visibility.Visible : Visibility.Collapsed };
                 _chargeSlider.ValueChanged += (_, _) =>
                 {
                     if (_syncingChargeSlider)
@@ -1630,68 +2162,44 @@ public partial class MainWindow : Window
                     _owner.WideSetBatteryLimitSlider((int)Math.Round(_chargeSlider.Value));
                     if (_chargeSliderText != null) _chargeSliderText.Text = (int)Math.Round(_chargeSlider.Value) + "%";
                 };
-                _chargeSliderText = new TextBlock { Text = gcuSliderValue + "%", Style = (Style)FindResource("MutedText"), Width = 46, VerticalAlignment = VerticalAlignment.Center, Visibility = gcuSliderOn ? Visibility.Visible : Visibility.Collapsed };
-                Grid gcuSliderRow = new() { Margin = new Thickness(0, 8, 0, 0) };
+                _chargeSliderText = new TextBlock { Text = gcuSliderValue + "%", Style = (Style)FindResource("MutedText"), Width = 46, VerticalAlignment = VerticalAlignment.Center, Visibility = _owner.ChargeSliderVisible ? Visibility.Visible : Visibility.Collapsed };
+                Grid gcuSliderRow = new() { Margin = new Thickness(0, 6, 0, 0), Visibility = _owner.ChargeSliderVisible ? Visibility.Visible : Visibility.Collapsed };
+                _chargeSliderRow = gcuSliderRow;
                 gcuSliderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 gcuSliderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 Grid.SetColumn(_chargeSliderText, 1);
                 gcuSliderRow.Children.Add(_chargeSlider);
                 gcuSliderRow.Children.Add(_chargeSliderText);
                 battery.Children.Add(gcuSliderRow);
-                battery.Children.Add(CreateChargeGatePinRow(gcuSliderOn));
             }
         }
+
+        _bluetoothBatteryText = new TextBlock
+        {
+            Style = (Style)FindResource("MutedText"),
+            Margin = new Thickness(0, 3, 0, 0),
+            TextWrapping = TextWrapping.Wrap
+        };
+        UpdateBluetoothBatteryGap();
+        RefreshBluetoothBattery(_owner.BluetoothBatterySummary);
+        battery.Children.Add(_bluetoothBatteryText);
 
         Grid batteryLayout = new();
         batteryLayout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         batteryLayout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        Grid batteryGlyph = new() { Width = 48, Height = 48 };
-        Border batteryBody = new()
-        {
-            Width = 32,
-            Height = 20,
-            CornerRadius = new CornerRadius(5),
-            BorderBrush = (Brush)FindResource("MutedBrush"),
-            BorderThickness = new Thickness(2),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(4, 0, 0, 0),
-            Child = new Border
-            {
-                Width = 18,
-                Height = 12,
-                CornerRadius = new CornerRadius(2),
-                Background = (Brush)FindResource("AccentBrush"),
-                HorizontalAlignment = HorizontalAlignment.Left,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(3, 0, 0, 0)
-            }
-        };
-        Border batteryTip = new()
-        {
-            Width = 4,
-            Height = 8,
-            CornerRadius = new CornerRadius(2),
-            Background = (Brush)FindResource("MutedBrush"),
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center,
-            // 电池尾部小凸起紧贴电池体，原 4px 间距看起来断开
-            Margin = new Thickness(0, 0, 8, 0)
-        };
-        batteryGlyph.Children.Add(batteryBody);
-        batteryGlyph.Children.Add(batteryTip);
+        _batteryGlyph = CreateBatteryBandGlyph(batteryPercent);
         Viewbox batteryIcon = new()
         {
             Width = 48,
             Height = 48,
             Margin = new Thickness(0, 0, 16, 0),
             VerticalAlignment = VerticalAlignment.Center,
-            Child = batteryGlyph
+            Child = _batteryGlyph
         };
         Grid.SetColumn(battery, 1);
         batteryLayout.Children.Add(batteryIcon);
         batteryLayout.Children.Add(battery);
-        BatteryCardHost.Content = new Border { Style = (Style)FindResource("Card"), Margin = new Thickness(0), Child = batteryLayout };
+        BatteryCardHost.Content = new Border { Style = (Style)FindResource("Card"), Margin = new Thickness(2), Child = batteryLayout };
 
         (string displayInfo, int currentHz, int maxHz, bool auto, int brightness) = _owner.WideDisplay();
         DisplayInfoText.Text = displayInfo;
@@ -1706,9 +2214,12 @@ public partial class MainWindow : Window
             }
         }
         BuildRefreshRateButtons(_owner.WideRefreshRates(), currentHz);
-        StackPanel brightnessRow = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
+        Grid brightnessRow = new() { Margin = new Thickness(0, 8, 0, 0) };
+        brightnessRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        brightnessRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        brightnessRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         brightnessRow.Children.Add(new TextBlock { Text = WpfStrings.Brightness, Style = (Style)FindResource("MutedText"), Width = 54, VerticalAlignment = VerticalAlignment.Center });
-        _displayBrightness = new Slider { Minimum = 0, Maximum = 100, Value = brightness, Width = 220, Style = (Style)FindResource("RoundSlider") };
+        _displayBrightness = new Slider { Minimum = 0, Maximum = 100, Value = brightness, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0), Style = (Style)FindResource("RoundSlider") };
         _displayBrightness.ValueChanged += (_, _) =>
         {
             int value = (int)Math.Round(_displayBrightness.Value);
@@ -1718,7 +2229,9 @@ public partial class MainWindow : Window
             }
             if (!_syncingDisplayBrightness) _owner?.WideSetBrightness(value);
         };
-        _displayBrightnessText = new TextBlock { Text = brightness + "%", Style = (Style)FindResource("MutedText"), Width = 46, TextAlignment = TextAlignment.Right };
+        _displayBrightnessText = new TextBlock { Text = brightness + "%", Style = (Style)FindResource("MutedText"), Width = 46, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(_displayBrightness, 1);
+        Grid.SetColumn(_displayBrightnessText, 2);
         brightnessRow.Children.Add(_displayBrightness);
         brightnessRow.Children.Add(_displayBrightnessText);
         _autoRefresh = null;
@@ -1925,7 +2438,7 @@ public partial class MainWindow : Window
         }
         if (_igpuSavingState != null)
         {
-            // task-33：动态状态串（开/关/自动/未知）走资源，中文保持原文。
+            // 动态状态串（开/关/自动/未知）走资源，中文保持原文。
             _igpuSavingState.Text = supported
                 ? mode switch
                 {
@@ -1959,7 +2472,7 @@ public partial class MainWindow : Window
             await CommitEffectProfileAsync();
         };
         BuildEffectEditor();
-        // ⭐ task-26：屏幕页创建后立即按当前后端连接状态做一次门控（未连接 ⇒ 编辑/开关禁用并提示）
+        // 屏幕页创建后立即按当前后端连接状态做一次门控（未连接 ⇒ 编辑/开关禁用并提示）
         UpdateScreenBackendGating();
     }
 
@@ -2272,6 +2785,7 @@ public partial class MainWindow : Window
         {
             return;
         }
+        LoadCalibrationSettings();
         BuildCalibrationOptions();
         (bool calibEnabled, _, _) = _owner.WideCalibration();
         ScreenCalibrationToggle.IsChecked = calibEnabled;
@@ -2326,7 +2840,10 @@ public partial class MainWindow : Window
                 Content = options[i].Label,
                 Style = (Style)FindResource("SegmentButton"),
                 IsChecked = i == selected,
-                Margin = new Thickness(0, 0, 8, 8)
+                Tag = options[i].Tag,
+                ContentTemplate = (DataTemplate)ScreenEffectOptionsPanel.FindResource("EffectOptionContent"),
+                Padding = new Thickness(6, 2, 6, 2),
+                Margin = new Thickness(0, 2, 0, 2)
             };
             button.Click += (_, _) =>
             {
@@ -2393,7 +2910,6 @@ public partial class MainWindow : Window
         try
         {
             CalibrationStartupSwitch.IsChecked = AppConfig.Is("calib_apply_on_startup");
-            CalibrationCustomSwitch.IsChecked = AppConfig.Is("calib_custom_on");
             RefreshIccList();
         }
         finally
@@ -2404,14 +2920,25 @@ public partial class MainWindow : Window
 
     private void RefreshIccList()
     {
-        CalibrationIccCombo.Items.Clear();
-        foreach (string name in IccHelper.ListCustomIccFiles())
+        bool wasSyncing = _syncingCalibrationUi;
+        _syncingCalibrationUi = true;
+        try
         {
-            CalibrationIccCombo.Items.Add(name);
+            CalibrationIccCombo.Items.Clear();
+            foreach (string name in IccHelper.ListCustomIccFiles().Where(file => !IccHelper.IsFactoryIcc(file)))
+            {
+                CalibrationIccCombo.Items.Add(name);
+            }
+            string saved = AppConfig.GetString("calib_custom_icc") ?? "";
+            int selected = CalibrationIccCombo.Items.IndexOf(saved);
+            // 未配置或对应文件不存在时保持未选中，避免显示已选中但配置为空。
+            CalibrationIccCombo.SelectedIndex = selected;
+            CalibrationIccCombo.IsEnabled = CalibrationIccCombo.Items.Count > 0;
         }
-        string saved = AppConfig.GetString("calib_custom_icc") ?? "";
-        int selected = CalibrationIccCombo.Items.IndexOf(saved);
-        if (selected >= 0) CalibrationIccCombo.SelectedIndex = selected;
+        finally
+        {
+            _syncingCalibrationUi = wasSyncing;
+        }
     }
 
     private async void ScreenCalibrationToggle_Click(object sender, RoutedEventArgs e)
@@ -2431,7 +2958,7 @@ public partial class MainWindow : Window
                 BuildCalibrationOptions();
                 return;
             }
-            // task-26：未连接时点了也不下发（开关已禁用，这里是键盘/并发路径的兜底）
+            // 未连接时点了也不下发（开关已禁用，这里是键盘/并发路径的兜底）
             ScreenCalibrationToggle.IsChecked = !(ScreenCalibrationToggle.IsChecked == true);
             StatusText.Text = WpfStrings.StatusCalibrationNeedsBackend;
             return;
@@ -2459,32 +2986,14 @@ public partial class MainWindow : Window
         AppConfig.Flush();
     }
 
-    private void CalibrationCustomSwitch_Click(object sender, RoutedEventArgs e)
-    {
-        if (_syncingCalibrationUi) return;
-        bool on = CalibrationCustomSwitch.IsChecked == true;
-        AppConfig.Set("calib_custom_on", on ? 1 : 0);
-        AppConfig.Flush();
-        CalibrationIccCombo.IsEnabled = on;
-        if (!on)
-        {
-            _ = Task.Run(() => IccHelper.ClearAllIcc());
-            if (AppConfig.Get("calib_mode") == 999)
-            {
-                AppConfig.Set("calib_mode", 1);
-                AppConfig.Flush();
-            }
-        }
-        if (_owner != null) _owner.WideSyncCustomCalibrationTiers();
-        BuildCalibrationOptions();
-    }
-
     private async void CalibrationIccCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_syncingCalibrationUi || CalibrationIccCombo.SelectedItem is not string name) return;
         AppConfig.Set("calib_custom_icc", name);
         AppConfig.Flush();
-        if (!IsWideBackendConnected && ScreenCalibrationToggle?.IsChecked == true && _owner != null)
+        _owner?.NotifyCustomCalibrationChanged();
+        if (ScreenCalibrationToggle?.IsChecked == true && _owner != null
+            && AppConfig.Get("calib_mode") == 999)
         {
             if (!await _owner.SetLocalCalibrationEnabledAsync(true))
             {
@@ -2493,7 +3002,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void CalibrationImportIcc_Click(object sender, RoutedEventArgs e)
+    private async void CalibrationImportIcc_Click(object sender, RoutedEventArgs e)
     {
         OpenFileDialog dialog = new()
         {
@@ -2521,6 +3030,13 @@ public partial class MainWindow : Window
         finally
         {
             _syncingCalibrationUi = false;
+        }
+        if (ScreenCalibrationToggle.IsChecked == true && _owner != null)
+        {
+            if (!await _owner.SetLocalCalibrationEnabledAsync(true))
+            {
+                StatusText.Text = WpfStrings.DisplayCalibrationFailed;
+            }
         }
     }
 
@@ -2669,15 +3185,15 @@ public partial class MainWindow : Window
         for (int i = 0; i < _effectOptionButtons.Count; i++) _effectOptionButtons[i].IsChecked = i == effectSelected;
     }
 
-    /// <summary>⭐ task-26：宽屏后端是否已连接（BackendProbe 或迷你窗当前后端，任一在线即视为已连接）✅。</summary>
+    /// <summary>：宽屏后端是否已连接（BackendProbe 或迷你窗当前后端，任一在线即视为已连接）。</summary>
     private bool IsWideBackendConnected =>
         _probe?.Connected == true || _owner?.CurrentBackend?.Connected == true;
 
     /// <summary>
-    /// ⭐ task-26（P2 真机前收口）：屏幕页「后端未连接门控」——
-    /// 需要后端的编辑/开关/特性在未连接时**禁用 + tooltip/状态栏提示**，避免"可点但无任何效果"；
-    /// ⚠️ 校色「设置」里含**本地 ICC**（导入/选中/开机应用，与 GCU 无关）⇒ 不整体禁用，只提示需要后端的部分。
-    /// ⭐ 只改 IsEnabled/可见性/提示文本，⛔ 不改任何能力位、⛔ 不伪造可用性。
+    ///  （P2 真机前收口）：屏幕页「后端未连接门控」——
+    /// 需要后端的编辑/开关/特性在未连接时禁用 + tooltip/状态栏提示，避免"可点但无任何效果"；
+    ///  校色「设置」里含本地 ICC（导入/选中/开机应用，与 GCU 无关）⇒ 不整体禁用，只提示需要后端的部分。
+    ///  只改 IsEnabled/可见性/提示文本，不改任何能力位、不伪造可用性。
     /// </summary>
     private void UpdateScreenBackendGating()
     {
@@ -2722,24 +3238,49 @@ public partial class MainWindow : Window
 
     private void UpdateChargeSliderVisibility()
     {
+        bool sliderVisible = _owner?.ChargeSliderVisible == true;
         if (_chargeSlider != null && _chargeExperiment != null)
         {
-            _chargeSlider.Visibility = _chargeExperiment.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            _chargeSlider.Visibility = sliderVisible ? Visibility.Visible : Visibility.Collapsed;
         }
         if (_chargeSliderText != null && _chargeExperiment != null)
         {
-            _chargeSliderText.Visibility = _chargeExperiment.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            _chargeSliderText.Visibility = sliderVisible ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (_chargeSliderRow != null && _chargeSlider != null)
+        {
+            _chargeSliderRow.Visibility = _chargeSlider.Visibility;
         }
         if (_chargeGatePin != null && _chargeExperiment != null)
         {
-            _chargeGatePin.Refresh(_chargeExperiment.IsChecked == true && WpfBackend.ChargeLimitSliderAllowed);
+            _chargeGatePin.Refresh(sliderVisible);
         }
+        UpdateBluetoothBatteryGap();
+    }
+
+    private void UpdateBluetoothBatteryGap()
+    {
+        if (_bluetoothBatteryText == null)
+        {
+            return;
+        }
+        double gap = 10;
+        if (_chargeSliderRow is { Visibility: Visibility.Visible })
+        {
+            gap = 3;
+        }
+        else if (_chargeStatus is { Visibility: Visibility.Visible } && _chargeStatus.Text.Length > 0)
+        {
+            gap = 5;
+        }
+        _bluetoothBatteryText.Margin = new Thickness(0, gap, 0, 0);
     }
 
     private ChargeGatePinRow CreateChargeGatePinRow(bool sliderOn)
     {
         var row = new ChargeGatePinRow((Style)FindResource("HeaderSwitch"), (Style)FindResource("RoundCombo"),
             text => StatusText.Text = text);
+        row.Margin = new Thickness(0, 9, 0, 0);
         row.Refresh(sliderOn && WpfBackend.ChargeLimitSliderAllowed);
         _chargeGatePin = row;
         return row;
@@ -2783,14 +3324,14 @@ public partial class MainWindow : Window
             _displayToggleRow.Visibility = (miniledSupported || overdriveSupported) ? Visibility.Visible : Visibility.Collapsed;
         }
         // 只在这两项的可用性发生变化时落一行（默认日志级别可见），便于核对开关行为什么出现或消失。
-        Logger.WriteErrorIfChanged("display-toggle-row",
+        Logger.WriteLineIfChanged("display-toggle-row",
             "[display] 分区控光可用=" + (miniledSupported ? "是" : "否")
             + " · Overdrive 可用=" + (overdriveSupported ? "是" : "否")
             + " ⇒ 显示卡片开关行=" + ((miniledSupported || overdriveSupported) ? "显示" : "整行隐藏（标签/开关/提示都不显示）"));
-        // 控制模式卡片（GCU 模式 / EC 模式）的可见性同样只在翻转时落一行：门控在后端求值
+        // 控制模式卡片（TongfangEC / TongfangGCU）的可见性同样只在翻转时落一行：门控在后端求值
         // （宝龙达声明为不支持），界面只读结论，不在前端再判一次硬件。
-        Logger.WriteErrorIfChanged("settings-control-mode",
-            "[settings] 控制模式卡片=" + (_owner.IsTongfangFamilyForSettings ? "显示" : "隐藏")
+        Logger.WriteLineIfChanged("settings-control-mode",
+            "[settings] 控制模式卡片=" + (_owner.ShowControlModeCard ? "显示" : "隐藏")
             + " · 依据=" + _owner.ControlModeCardReason);
         if (_miniledLabel != null)
         {
@@ -2817,6 +3358,7 @@ public partial class MainWindow : Window
         PerfCurrentText.Text = _owner.WidePerformanceText;
         GpuCurrentText.Text = _owner.WideGpuModeText;
         bool silentTurboVisible = !WpfBackend.Tongfang30Preview && _owner.WideSilentTurboVisible;
+        HomePerf静音.Visibility = WpfBackend.Tongfang30Preview || _owner.WideSilentModeVisible ? Visibility.Visible : Visibility.Collapsed;
         HomePerf狂暴.Visibility = WpfBackend.Tongfang30Preview || _owner.WideTurboModeVisible ? Visibility.Visible : Visibility.Collapsed;
         EnsureWideSilentTurboButton(silentTurboVisible);
         EnsureWideExtremeButton(!WpfBackend.Tongfang30Preview && _owner.WideExtremeModeVisible);
@@ -2856,18 +3398,25 @@ public partial class MainWindow : Window
         }
         using (MROToolkit.Desktop.Services.UiTrace.Phase("home-quick-tiles")) { RefreshQuickTiles(); }
         using (MROToolkit.Desktop.Services.UiTrace.Phase("wide-switches")) { RefreshMoreSwitches(); }
-        (string batteryInfo, int batteryMode, string batteryCharge) = MROToolkit.Desktop.Services.UiTrace.Measure("home-battery", () => _owner.WideBattery());
-        if (_batteryInfoText != null) _batteryInfoText.Text = batteryInfo;
+        (string batteryInfo, int batteryMode, string batteryCharge, int batteryPercent) = MROToolkit.Desktop.Services.UiTrace.Measure("home-battery", () => _owner.WideBattery());
+        if (_batteryInfoText != null)
+        {
+            _batteryInfoText.Text = batteryInfo;
+            _batteryInfoText.ToolTip = batteryInfo;
+        }
+        if (_batteryGlyph != null)
+        {
+            BatteryGlyph.Apply(_batteryGlyph, batteryPercent);
+        }
         for (int i = 0; i < _batteryModeButtons.Count; i++)
         {
             _batteryModeButtons[i].IsChecked = i == batteryMode;
         }
         if (_chargeLimitText != null)
         {
-            string chargeText = _owner.WideBattery().Charge;
-            _chargeLimitText.Text = chargeText;
-            _chargeLimitText.Visibility = !string.IsNullOrWhiteSpace(chargeText)
-                && !string.Equals(chargeText, _chargeStatus?.Text, StringComparison.Ordinal)
+            _chargeLimitText.Text = batteryCharge;
+            _chargeLimitText.Visibility = !string.IsNullOrWhiteSpace(batteryCharge)
+                && !string.Equals(batteryCharge, _chargeStatus?.Text, StringComparison.Ordinal)
                 ? Visibility.Visible : Visibility.Collapsed;
         }
         (string info, int currentHz, int maxHz, bool auto, int brightness) = MROToolkit.Desktop.Services.UiTrace.Measure("home-display", () => _owner.WideDisplay());
@@ -2903,15 +3452,20 @@ public partial class MainWindow : Window
         if (_chargeHigh != null && !_chargeHigh.IsKeyboardFocusWithin) _chargeHigh.Text = highText2;
         if (_chargeStatus != null) _chargeStatus.Text = limitStatus2;
         if (_chargeExperiment != null) _chargeExperiment.IsChecked = experiment2;
-        (bool sliderOn, int sliderValue) = _owner.WideBatteryLimitSlider();
+        (_, int sliderValue) = _owner.WideBatteryLimitSlider();
         if (_chargeSlider != null)
         {
-            _chargeSlider.Visibility = (sliderOn && WpfBackend.ChargeLimitSliderAllowed) ? Visibility.Visible : Visibility.Collapsed;
+            _chargeSlider.Visibility = _owner.ChargeSliderVisible ? Visibility.Visible : Visibility.Collapsed;
+            if (_chargeSliderRow != null)
+            {
+                _chargeSliderRow.Visibility = _chargeSlider.Visibility;
+            }
             if (_chargeSliderText != null)
             {
-                _chargeSliderText.Visibility = (sliderOn && WpfBackend.ChargeLimitSliderAllowed) ? Visibility.Visible : Visibility.Collapsed;
+                _chargeSliderText.Visibility = _owner.ChargeSliderVisible ? Visibility.Visible : Visibility.Collapsed;
                 _chargeSliderText.Text = sliderValue + "%";
             }
+            UpdateBluetoothBatteryGap();
             if (!_chargeSlider.IsMouseCaptureWithin && Math.Abs(_chargeSlider.Value - sliderValue) > 1)
             {
                 _syncingChargeSlider = true;
@@ -2980,7 +3534,7 @@ public partial class MainWindow : Window
         HomeGpu集显.Visibility = (MROToolkit.Desktop.Services.WpfBackend.FeatureOrHardware("IgpuOnly", MROToolkit.Desktop.Services.WpfBackend.CanOfferIgpuOnlyIfKnown ?? MROToolkit.Desktop.Services.WpfBackend.CapabilityFlag("IgpuOnly")))
             ? Visibility.Visible : Visibility.Collapsed;
         HomeGpuColumn.Width = gpuSupported ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        HomeMidColumn.Width = gpuSupported ? new GridLength(12) : new GridLength(0);
+        HomeMidColumn.Width = new GridLength(0);
         Grid.SetColumn(HomePerfCard, 0);
         Grid.SetColumnSpan(HomePerfCard, gpuSupported ? 1 : 3);
         bool localIccAvailable = MROToolkit.Display.IccHelper.HasFactoryIccFile()
@@ -2995,10 +3549,12 @@ public partial class MainWindow : Window
             || calibrationVisible || _owner?.SupportsLcdOverdrive == true || _owner?.SupportsMiniled == true;
         HomeDisplayCard.Visibility = displaySupported ? Visibility.Visible : Visibility.Collapsed;
         HomeDisplayColumn.Width = displaySupported ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        HomeDisplayGap.Width = displaySupported ? new GridLength(10) : new GridLength(0);
+        HomeDisplayGap.Width = new GridLength(0);
         Grid.SetColumn(BatteryCardHost, displaySupported ? 2 : 0);
         Grid.SetColumnSpan(BatteryCardHost, displaySupported ? 1 : 3);
-        bool canLimit = WpfBackend.ShowChargeLimitCard && WpfBackend.FeatureOrHardware("ChargeLimit", _owner?.WideBatteryModeVisible == true);
+        bool canLimit = !ForceBatterySummaryPreview
+            && WpfBackend.ShowChargeLimitCard
+            && WpfBackend.FeatureOrHardware("ChargeLimit", _owner?.WideBatteryModeVisible == true);
         BatteryCardHost.Visibility = canLimit ? Visibility.Visible : Visibility.Collapsed;
         if (_homeView != null)
         {
@@ -3010,6 +3566,7 @@ public partial class MainWindow : Window
             {
                 var battery = PowerStatusService.ReadBatterySummary();
                 _homeView.SetBatterySummary(battery.Percent, battery.Source, battery.Details);
+                _homeView.SetBluetoothBattery(_owner?.BluetoothBatterySummary ?? "");
             }
         }
         // 旧判据必须走门控回退参数，不能 OR 在门控外面，否则后端声明 Unsupported 也会被显示出来
@@ -3020,7 +3577,7 @@ public partial class MainWindow : Window
                 || MROToolkit.Desktop.Services.WpfBackend.IteHasLightbar
                 || MROToolkit.Desktop.Services.WpfBackend.IteHasUsbLogo
                 || MROToolkit.Desktop.Services.WpfBackend.IteHasHinge));
-        NavLighting.Visibility = hasLighting || WpfBackend.IsIp3BacklightReadOnly(_probe)
+        NavLighting.Visibility = hasLighting || WpfBackend.IsIp3BacklightReadOnly(_probe) || WpfBackend.KeyboardLightHardwareAutonomous
             ? Visibility.Visible : Visibility.Collapsed;
         NavCustom.Visibility = customAllowed && ip3SmuTip == null ? Visibility.Visible : Visibility.Collapsed;
         NavFan.Visibility = !WpfBackend.HideIp3FanCurvePage && (WpfBackend.MachineIsIntelNuc
@@ -3242,9 +3799,9 @@ public partial class MainWindow : Window
         _liquidLightColorButton = new Button
         {
             Content = WpfStrings.L("颜色", "Color"),
-            // ⚠️ task-26 收口：宽屏根资源里没有 "MiniButton"（各子窗口有自己的局部同名样式）⇒
+            //  收口：宽屏根资源里没有 "MiniButton"（各子窗口有自己的局部同名样式）⇒
             //   原来直接 FindResource 会在宽窗构造时抛 ResourceReferenceKeyNotFoundException（启动崩溃）。
-            //   ⭐ 有就用，没有回退到既有 FlatButton（⛔ 不新增/不伪造样式资源；等 MainWindow.xaml 补定义后自动恢复）。
+            //    有就用，没有回退到既有 FlatButton（ 不新增/不伪造样式资源；等 MainWindow.xaml 补定义后自动恢复）。
             Style = TryFindResource("MiniButton") as Style ?? (Style)FindResource("FlatButton"),
             MinWidth = 52,
             Margin = new Thickness(0, 0, 8, 0)
@@ -3600,18 +4157,13 @@ public partial class MainWindow : Window
 
     private void ReleaseLightingEditors()
     {
-        foreach (DispatcherTimer timer in _lightCardApplyTimers)
-        {
-            timer.Stop();
-        }
-        _lightCardApplyTimers.Clear();
         foreach (LightEditorWindow oldEditor in _inlineLightEditors)
         {
             oldEditor.Close();
         }
         _inlineLightEditors.Clear();
-        _inlineLightEditorWindow?.Close();
-        _inlineLightEditorWindow = null;
+        _inlineHidKeyboardEditor?.Close();
+        _inlineHidKeyboardEditor = null;
     }
 
     private TextBlock? _ip3BacklightStatus;
@@ -3627,14 +4179,22 @@ public partial class MainWindow : Window
 
     private void BuildLightingCards()
     {
+        if (MROToolkit.Desktop.Services.WpfBackend.LightingUiPreviewMode)
+        {
+            if (_lightingView?.Content is LightingConsoleView preview) preview.RefreshSimulatedChannels();
+            return;
+        }
         if (LightingCardsGrid == null)
         {
             return;
         }
-        // ⭐ task-17：重建前先清空（OnBackendReady 会再次调用本方法；原来不清空导致灯光卡整组重复 ❌）
-        // ⭐ task-26：先把旧卡的合并计时器停掉再拆 UI，避免旧卡 pending 的 slider 值在重建后补发 ✅
+        // 重建前先清空（OnBackendReady 会再次调用本方法；原来不清空导致灯光卡整组重复 ）
+        // 先把旧卡的合并计时器停掉再拆 UI，避免旧卡 pending 的 slider 值在重建后补发
         ReleaseLightingEditors();
+
         LightingCardsGrid.Children.Clear();
+        _lightingCardsByTopic.Clear();
+        _nativeLightingChannels.Clear();
         BuildLightingGlobalControls();
         var hw = WpfBackend.HwOrProgram;
         _ip3BacklightStatus = null;
@@ -3644,8 +4204,8 @@ public partial class MainWindow : Window
             LightingCardsGrid.Children.Add(_ip3BacklightStatus);
             RefreshIp3BacklightStatus();
         }
-        // ⭐⭐ task-17/task-26（宽屏 HID / 白色背光入口）：能力判定与迷你窗同判据；
-        //    判定异常/无设备一律按「不支持」处理 ⇒ 不建对应入口、⛔ 不伪造能力 ✅
+        //  （宽屏 HID / 白色背光入口）：能力判定与迷你窗同判据；
+        //    判定异常/无设备一律按「不支持」处理 ⇒ 不建对应入口、不伪造能力
         bool hidKeyboard = false;
         bool whiteKeyboard = false;
         try
@@ -3670,8 +4230,8 @@ public partial class MainWindow : Window
         }
         if (MROToolkit.Desktop.Services.WpfBackend.MachineIsBaolongda == true && keyboardEffects.Length > 0)
         {
-            // ⭐ task-17：与迷你窗 EffectsForCurrentBackend 同判据（宝龙达固件只支持 单色/彩虹；
-            //    能力位驱动、⛔ 不硬编码机型）⇒ 宽屏内联卡与完整编辑器都不再露出无效效果 ✅
+            // 与迷你窗 EffectsForCurrentBackend 同判据（宝龙达固件只支持 单色/彩虹；
+            //    能力位驱动、不硬编码机型）⇒ 宽屏内联卡与完整编辑器都不再露出无效效果
             keyboardEffects = new[]
             {
                 ("Single", MROToolkit.Properties.Strings.EffectSingle),
@@ -3686,7 +4246,12 @@ public partial class MainWindow : Window
             ("HidLightbar_Hinge/Ctrl", WpfStrings.LightingHinge, LightingCatalog.HingeEffects),
             ("HidLightbar_Sync/Ctrl", WpfStrings.LightingSync, LightingCatalog.SyncEffects)
         };
-        bool hasKeyboard = MROToolkit.Desktop.Services.WpfBackend.FeatureState("KeyboardLight") == 1;
+        var lightingDevices = TopLapLightingService.Backend?.GetDevices() ?? [];
+        foreach (var device in lightingDevices.Where(item => item.Topic.StartsWith("ExternalLighting/", StringComparison.Ordinal)))
+            channels.Add((device.Topic, device.Name, []));
+        bool hasKeyboard = MROToolkit.Desktop.Services.WpfBackend.FeatureState("KeyboardLight") == 1
+            || WpfBackend.KeyboardLightHardwareAutonomous || TopLapLightingService.SupportsBuiltInKeyboard
+            || lightingDevices.Any(item => item.Topic == LightingTopics.Keyboard);
         if (MROToolkit.Desktop.Services.WpfBackend.MachineIsNucUmiFamily == true)
         {
             // NUC/UMI：HID 单键 RGB 优先；没有 HID 时看 EC 单区支持位（0x766 bit2）。
@@ -3698,79 +4263,177 @@ public partial class MainWindow : Window
         {
             hasKeyboard = MROToolkit.Desktop.Services.WpfBackend.EcKeyboardControllableNow;
         }
+        hasKeyboard |= TopLapLightingService.SupportsBuiltInKeyboard;
         bool legacyKeyboard = hasKeyboard;
         hasKeyboard = _owner?.ResolveLightChannelForMini("Keyboard/Ctrl", legacyKeyboard) ?? legacyKeyboard;
+        if (WpfBackend.KeyboardKindOverride != "auto" && WpfBackend.IsTongfangFamily)
+            hasKeyboard = true;
         if (hw?.IsIp3Mold == true) hasKeyboard = hw.Ip3BacklightAvailable;
         bool hasLightbar = (hw?.SupportsLightbar ?? false)
-            || MROToolkit.Desktop.Services.WpfBackend.LocalLightbarSupported;
+            || MROToolkit.Desktop.Services.WpfBackend.LocalLightbarSupported
+            || lightingDevices.Any(item => item.Topic == LightingTopics.Lightbar);
         bool legacyLightbar = hasLightbar;
         hasLightbar = _owner?.ResolveLightChannelForMini("HidLightbar/Ctrl", legacyLightbar) ?? legacyLightbar;
         bool hasLogo = (hw?.SupportsLogoLight ?? false)
-            || MROToolkit.Desktop.Services.WpfBackend.LocalLogoSupported;
+            || MROToolkit.Desktop.Services.WpfBackend.LocalLogoSupported
+            || lightingDevices.Any(item => item.Topic == LightingTopics.Logo);
         bool logoSupport = _owner?.ResolveLightChannelForMini("HidLightbar_Logo/Ctrl", hasLogo) ?? hasLogo;
         bool logoVisible = ResolveWideLightVisible("light_logo_ui", logoSupport);
         bool hasHinge = (hw?.SupportsHingeLight ?? false)
-            || MROToolkit.Desktop.Services.WpfBackend.LocalHingeSupported;
+            || MROToolkit.Desktop.Services.WpfBackend.LocalHingeSupported
+            || lightingDevices.Any(item => item.Topic == LightingTopics.Hinge);
         bool hasSync = hw?.SupportsSyncLight ?? false;
         bool legacyHinge = hasHinge;
         bool legacySync = hasSync;
         hasHinge = _owner?.ResolveLightChannelForMini("HidLightbar_Hinge/Ctrl", legacyHinge) ?? legacyHinge;
         hasSync = _owner?.ResolveLightChannelForMini("HidLightbar_Sync/Ctrl", legacySync) ?? legacySync;
+        var availableChannels = new List<(string Topic, string Title, (string Effect, string Name)[] Effects, bool HidKeyboard, bool WhiteKeyboard)>();
         foreach ((string topic, string title, (string Effect, string Name)[] effects) in channels)
         {
             bool supported = topic switch
             {
                 "Keyboard/Ctrl" => hasKeyboard,
                 "HidLightbar/Ctrl" => ResolveWideLightVisible("light_strip_ui", hasLightbar),
-                "HidLightbar_Logo/Ctrl" => logoVisible,
-                "HidLightbar_Hinge/Ctrl" => hasHinge,
-                _ => hasSync
+                "HidLightbar_Logo/Ctrl" => logoVisible && !WpfBackend.MachineIsBaolongda,
+                "HidLightbar_Hinge/Ctrl" => ResolveWideLightVisible("light_hinge_ui", hasHinge),
+                LightingTopics.Sync => ResolveWideLightVisible("light_sync_ui", hasSync),
+                _ => lightingDevices.Any(item => item.Topic == topic)
             };
-            if (effects.Length > 0 && supported)
+            if (supported && (effects.Length > 0 || topic == LightingTopics.Keyboard && whiteKeyboard
+                || lightingDevices.Any(item => item.Topic == topic)))
             {
                 bool isKeyboard = string.Equals(topic, "Keyboard/Ctrl", StringComparison.Ordinal);
-                LightingCardsGrid.Children.Add(BuildLightCard(
-                    topic,
-                    title,
-                    effects,
-                    hidKeyboard: isKeyboard && hidKeyboard,
-                    whiteKeyboard: isKeyboard && whiteKeyboard));
+                availableChannels.Add((topic, title, effects, isKeyboard && hidKeyboard, isKeyboard && whiteKeyboard));
             }
+            else if (topic == LightingTopics.Keyboard)
+            {
+                // 原生能力暂不可用时保留键盘灯光通道，等待设备就绪后再加载效果。
+                availableChannels.Add((topic, title, Array.Empty<(string, string)>(), false, false));
+            }
+        }
+        if (availableChannels.Count == 0)
+        {
+            _activeLightingTopic = null;
+            if (LightingTypeBar != null) LightingTypeBar.Visibility = Visibility.Collapsed;
+            return;
+        }
+        if (_activeLightingTopic == null
+            || !availableChannels.Any(item => string.Equals(item.Topic, _activeLightingTopic, StringComparison.Ordinal)))
+        {
+            // 优先落到有内容的通道，避免默认停在空白键盘卡。
+            _activeLightingTopic = availableChannels.FirstOrDefault(item => item.Effects.Length > 0).Topic
+                ?? availableChannels[0].Topic;
+        }
+        if (LightingTypeBar != null) LightingTypeBar.Visibility = Visibility.Visible;
+        foreach (var channel in availableChannels)
+        {
+            if (lightingDevices.Any(item => item.Topic == channel.Topic && item.Topic != LightingTopics.Keyboard
+                && (item.Controlled || item.Topic.StartsWith("ExternalLighting/", StringComparison.Ordinal))))
+            {
+                var runtimeCard = BuildKeyboardCard(new TextBlock
+                {
+                    Text = WpfStrings.L("选择接管后可调整灯光", "Take control to adjust lighting"), Margin = new Thickness(8)
+                });
+                runtimeCard.Visibility = channel.Topic == _activeLightingTopic ? Visibility.Visible : Visibility.Collapsed;
+                _lightingCardsByTopic[channel.Topic] = runtimeCard;
+                LightingCardsGrid.Children.Add(runtimeCard);
+                _nativeLightingChannels.Add(new NativeLightingChannel(channel.Topic, channel.Title, [], () => null, _ => { }, CustomContent: true));
+                continue;
+            }
+            if (channel.Topic == LightingTopics.Keyboard && WpfBackend.KeyboardLightHardwareAutonomous)
+            {
+                var timeout = _owner?.CreateWhiteKeyboardTimeoutControl() ?? new Border();
+                var timeoutCard = BuildKeyboardCard(timeout);
+                timeoutCard.Style = null;
+                timeoutCard.Padding = new Thickness(0);
+                timeoutCard.Background = Brushes.Transparent;
+                timeoutCard.Visibility = channel.Topic == _activeLightingTopic ? Visibility.Visible : Visibility.Collapsed;
+                _lightingCardsByTopic[channel.Topic] = timeoutCard;
+                LightingCardsGrid.Children.Add(timeoutCard);
+                _nativeLightingChannels.Add(new NativeLightingChannel(channel.Topic, channel.Title, [], () => null,
+                    _ => { }, SingleZoneLayout: true));
+                continue;
+            }
+            Border card = channel.HidKeyboard
+                ? BuildInlineHidKeyboardCard()
+                : channel.Effects.Length == 0 && !channel.WhiteKeyboard
+                ? BuildKeyboardCard(new StackPanel())
+                : BuildInlineEditorCard(
+                    channel.Topic,
+                    channel.Title,
+                    channel.Effects,
+                    channel.WhiteKeyboard);
+            card.Style = null;
+            card.Background = Brushes.Transparent;
+            card.BorderThickness = new Thickness(0);
+            card.Padding = new Thickness(0);
+            card.Margin = new Thickness(0);
+            card.Visibility = string.Equals(channel.Topic, _activeLightingTopic, StringComparison.Ordinal)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            _lightingCardsByTopic[channel.Topic] = card;
+            LightingCardsGrid.Children.Add(card);
+            if (!_nativeLightingChannels.Any(item => item.Topic == channel.Topic))
+                _nativeLightingChannels.Add(new NativeLightingChannel(channel.Topic, channel.Title, [], () => null, _ => { }));
+        }
+        _lightingView?.Console?.SetBuiltInChannels(_nativeLightingChannels.ToArray(), _activeLightingTopic, SelectLightingTopic);
+    }
+
+    private void SelectLightingTopic(string topic)
+    {
+        if (!_lightingCardsByTopic.ContainsKey(topic))
+        {
+            return;
+        }
+        _activeLightingTopic = topic;
+        foreach ((string key, Border card) in _lightingCardsByTopic)
+        {
+            card.Visibility = string.Equals(key, topic, StringComparison.Ordinal)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
         }
     }
 
     private void BuildLightingGlobalControls()
     {
         if (_owner == null || _lightingView == null) return;
-        LightingIdlePanel.Children.Clear();
-        _lightingIdleButtons.Clear();
         LightingOffBatteryToggle.IsChecked = _owner.WideLightOffOnBattery;
         bool? alwaysOn = _owner.Ip3BacklightAlwaysState;
-        _lightingView.LightingIdleControls.Visibility = _owner.UsesIp3Lighting ? Visibility.Collapsed : Visibility.Visible;
+        _lightingView.LightingIdleControls.Visibility = _lightingView.UsesTlrControl || _owner.UsesIp3Lighting || WpfBackend.KeyboardLightHardwareAutonomous
+            ? Visibility.Collapsed : Visibility.Visible;
+        LightingOffBatteryToggle.Visibility = _lightingView.UsesTlrControl || WpfBackend.KeyboardLightHardwareAutonomous ? Visibility.Collapsed : Visibility.Visible;
         _lightingView.Ip3BacklightAlwaysSwitch.Visibility = alwaysOn.HasValue ? Visibility.Visible : Visibility.Collapsed;
         if (_lightingView.Ip3BacklightAlwaysSwitch.IsEnabled)
             _lightingView.Ip3BacklightAlwaysSwitch.IsChecked = alwaysOn == true;
-        if (_owner.UsesIp3Lighting) return;
+        if (_owner.UsesIp3Lighting || WpfBackend.KeyboardLightHardwareAutonomous) return;
 
+        ComboBox combo = new() { Style = (Style)FindResource("RoundCombo"), Width = 100, Height = 30,
+            HorizontalAlignment = HorizontalAlignment.Left };
         int current = _owner.WideLightIdleSeconds();
         foreach ((string label, int seconds) in _owner.WideLightIdleOptions())
         {
-            int target = seconds;
-            ToggleButton button = new()
-            {
-                Content = label,
-                Style = (Style)FindResource("SegmentButton"),
-                IsChecked = seconds == current,
-                Margin = new Thickness(0, 0, 8, 8)
-            };
-            button.Click += (_, _) =>
-            {
-                _owner.WideSetLightIdleSeconds(target);
-                foreach (ToggleButton item in _lightingIdleButtons) item.IsChecked = ReferenceEquals(item, button);
-            };
-            _lightingIdleButtons.Add(button);
-            LightingIdlePanel.Children.Add(button);
+            ComboBoxItem item = new() { Content = label, Tag = seconds };
+            combo.Items.Add(item);
+            if (seconds == current) combo.SelectedItem = item;
         }
+        combo.SelectionChanged += (_, _) =>
+        {
+            if (combo.SelectedItem is ComboBoxItem { Tag: int seconds })
+                _owner.WideSetLightIdleSeconds(seconds);
+        };
+        LightingIdlePanel.Children.Clear();
+        LightingIdlePanel.Children.Add(combo);
+    }
+
+    private async void CalibrationDeleteIcc_Click(object sender, RoutedEventArgs e)
+    {
+        if (CalibrationIccCombo.SelectedItem is not string file) return;
+        if (MessageBox.Show(this, WpfStrings.DeleteButton_Content + " " + file + "？",
+            WpfStrings.CalibrationSettingsWindow_Text_3, MessageBoxButton.YesNo,
+            MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        bool deleted = await Task.Run(() => IccHelper.DeleteIcc(file));
+        if (!deleted) StatusText.Text = WpfStrings.DisplayCalibrationFailed;
+        _owner?.NotifyCustomCalibrationChanged();
     }
 
     private async void LightingIp3BacklightAlwaysSwitch_Click(object sender, RoutedEventArgs e)
@@ -3784,11 +4447,37 @@ public partial class MainWindow : Window
         _owner?.WideSetLightOffOnBattery(LightingOffBatteryToggle.IsChecked == true);
     }
 
+    private Border BuildInlineHidKeyboardCard()
+    {
+        if (TopLapLightingService.SupportsBuiltInKeyboard || TopLapLightingService.OwnsKeyboard)
+        {
+            _nativeLightingChannels.Add(new NativeLightingChannel(LightingTopics.Keyboard, WpfStrings.LightingKeyboard,
+                [], () => null, _ => { }, CustomContent: true));
+            return BuildKeyboardCard(new TextBlock { Text = WpfStrings.L("等待键盘连接", "Waiting for keyboard connection"), Margin = new Thickness(8) });
+        }
+        var view = PerKeyRgbView.Attach();
+        if (view == null) return BuildKeyboardCard(new StackPanel());
+        HidKeyboardWindow editor = new(view);
+        editor.ObservePowerFrom(_owner);
+        editor.PrepareWideInline();
+        editor.PrepareConsole();
+        _nativeLightingChannels.Add(new NativeLightingChannel(LightingTopics.Keyboard, WpfStrings.LightingKeyboard,
+            editor.ConsoleEffects, () => editor.ConsoleSelectedEffect, editor.SelectConsoleEffect, view));
+        UIElement? content = editor.Content as UIElement;
+        editor.Content = null;
+        _inlineHidKeyboardEditor = editor;
+        return BuildKeyboardCard(content ?? new StackPanel());
+    }
+
     private Border BuildInlineEditorCard(string topic, string title, (string Effect, string Name)[] effects, bool whiteBacklightOnly)
     {
         LightEditorWindow editor = new(topic, title, effects, whiteBacklightOnly, ApplyWideLightIntentAsync);
         editor.ObservePowerFrom(_owner);
         editor.PrepareWideInline();
+        editor.PrepareConsole();
+        _nativeLightingChannels.Add(new NativeLightingChannel(topic, title, editor.ConsoleEffects,
+            () => editor.ConsoleSelectedEffect, editor.SelectConsoleEffect, SingleZoneColor: editor.ConsoleSingleZoneColor,
+            SingleZoneLayout: editor.ConsoleSingleZoneLayout));
         UIElement? editorContent = editor.Content as UIElement;
         editor.Content = null;
         CheckBox power = new()
@@ -3803,6 +4492,8 @@ public partial class MainWindow : Window
         StackPanel header = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         header.Children.Add(new TextBlock { Text = title, Style = (Style)FindResource("CardTitle"), VerticalAlignment = VerticalAlignment.Center });
         header.Children.Add(power);
+        if (editor.CreateKeyboardLogoSwitch() is { } logoSwitch)
+            header.Children.Add(logoSwitch);
         if (topic == LightingTopics.Keyboard && !whiteBacklightOnly && WpfBackend.SupportsFirmwareWelcome)
         {
             Button welcome = new()
@@ -3826,7 +4517,7 @@ public partial class MainWindow : Window
             Grid.SetRow(editorContent, 1);
             layout.Children.Add(editorContent);
         }
-        if (string.Equals(topic, "Keyboard/Ctrl", StringComparison.Ordinal))
+        if (string.Equals(topic, "Keyboard/Ctrl", StringComparison.Ordinal) && WpfBackend.KeyboardKindOverride != "four")
         {
             TextBlock hint = new()
             {
@@ -3840,595 +4531,39 @@ public partial class MainWindow : Window
             layout.Children.Add(hint);
         }
         _inlineLightEditors.Add(editor);
+        if (string.Equals(topic, "Keyboard/Ctrl", StringComparison.Ordinal))
+            return BuildKeyboardCard(layout);
         return new Border { Style = (Style)FindResource("Card"), Margin = new Thickness(0, 0, 0, 10), Child = layout };
     }
 
-    private Border BuildLightCard(string topic, string title, (string Effect, string Name)[] effects, bool hidKeyboard = false, bool whiteKeyboard = false)
+
+    private Border BuildKeyboardCard(UIElement editableBody)
     {
-        // 非 HID 通道直接内联完整编辑器（原二级菜单已验证可下发），不再由宽屏自绘一套控件。
-        if (!hidKeyboard)
+        return new Border
         {
-            return BuildInlineEditorCard(topic, title, effects, whiteKeyboard);
-        }
-        LightChannelSettings settings = MROToolkit.Desktop.Services.WpfBackend.LoadLightChannelSettings(topic, effects[0].Effect);
-        bool keyboardChannel = string.Equals(topic, "Keyboard/Ctrl", StringComparison.Ordinal);
-        bool gradeLightChannel = IsGradeLightChannel(topic);
-        // ⭐ 2026-11-19（本机）：HID 单键键盘亮度是连续的 0..100 ⇒ 主界面卡也按百分比给；
-        //   EC / 白色背光 / 宝龙达仍按各自档位（4 档 / 2 档 / 校准上限）。
-        bool hidContinuous = keyboardChannel && MROToolkit.Desktop.Services.WpfBackend.IsHidKeyboardNow();
-        int maxLight = whiteKeyboard ? 2 : (hidContinuous ? 100 : (keyboardChannel || gradeLightChannel ? 4 : 100));
-        int light = whiteKeyboard
-            ? (settings.Light >= 3 ? 2 : Math.Clamp(settings.Light, 1, 2))
-            : hidContinuous
-                ? settings.RestoreBrightnessPercent
-                : gradeLightChannel || keyboardChannel
-                    ? Math.Clamp(settings.Light, 0, 4)
-                    : Math.Clamp(settings.Light * 25, 0, 100);
-        int colorArgb = settings.ColorArgb;
-        int breathingIndex = Math.Clamp(settings.BreathingIndex, 1, 4);
-        bool singleZoneKeyboard = topic == "Keyboard/Ctrl"
-            && MROToolkit.Desktop.Services.WpfBackend.Hw is { } keyboardHw
-            && MROToolkit.Desktop.Services.LightingFacts.IsSingleZoneRgb(keyboardHw.Capabilities.KeyboardType);
-        Slider? sliderRef = null;
-        Slider? speedRef = null;
-        bool powerOn = settings.PowerOn;
-        string selectedEffect = Array.Exists(effects, item => item.Effect == settings.Effect) ? settings.Effect : effects[0].Effect;
-        if (hidKeyboard && WpfBackend.rgb is { } hidState)
-        {
-            // HID 键盘卡初始状态以 HID 键盘配置为准（与迷你窗 FillKeyboardEffects 同判据）
-            string hidEffect = "hid:" + hidState.KbHidMode;
-            if (Array.Exists(effects, item => item.Effect == hidEffect))
-            {
-                selectedEffect = hidEffect;
-            }
-            powerOn = hidState.KbPowerOn;
-            // HID 真实亮度优先（设备连着时比存档新）；连续机型直接取百分比，其它仍按档位回读。
-            int liveHidBrightness = MROToolkit.Desktop.Services.WpfBackend.CurrentHidBrightness();
-            light = hidContinuous
-                ? Math.Clamp(liveHidBrightness >= 0 ? liveHidBrightness : light, 0, 100)
-                : Math.Clamp(MROToolkit.Desktop.Services.WpfBackend.MapHidBrightnessToLevel(hidState.Brightness), 0, maxLight);
-        }
-        ToggleButton? powerRef = null;
-        Action<string>? updateEffectUi = null;
-        bool lightUiSyncing = false;
-        StackPanel colorSection = new();
-        StackPanel mixSection = new();
-        WrapPanel mixPanel = new();
-        StackPanel breathSection = new();
-        WrapPanel breathPanel = new();
-        List<Button> breathButtons = new();
-        List<Button> mixButtons = new();
-        StackPanel manualSection = new();
-        WrapPanel manualPanel = new();
-        List<Button> manualButtons = new();
-        int[] manualIndexes = (settings.ManualIndexes ?? LightChannelSettings.DefaultManualIndexes).ToArray();
-        int[] mixColors = (MROToolkit.Desktop.Services.WpfBackend.LoadLightChannelSettings(topic, "ColorMarquee").MixColors ?? LightChannelSettings.DefaultMixColors).ToArray();
-        void RefreshMixButtons()
-        {
-            for (int i = 0; i < mixColors.Length && i < mixButtons.Count; i++)
-            {
-                System.Drawing.Color c = System.Drawing.Color.FromArgb(mixColors[i]);
-                mixButtons[i].Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(c.A, c.R, c.G, c.B));
-                mixButtons[i].ToolTip = $"#{c.R:X2}{c.G:X2}{c.B:X2}";
-            }
-        }
-        void SaveMixColors()
-        {
-            try
-            {
-                LightChannelSettings current = MROToolkit.Desktop.Services.WpfBackend.LoadLightChannelSettings(topic, selectedEffect) with { MixColors = (int[])mixColors.Clone() };
-                MROToolkit.Desktop.Services.WpfBackend.SaveLightChannelSettings(topic, current);
-                LightChannelSettings marquee = MROToolkit.Desktop.Services.WpfBackend.LoadLightChannelSettings(topic, "ColorMarquee") with { MixColors = (int[])mixColors.Clone() };
-                MROToolkit.Desktop.Services.WpfBackend.SaveLightChannelSettings(topic, marquee);
-            }
-            catch
-            {
-            }
-        }
-        DispatcherTimer lightApplyTimer = new() { Interval = TimeSpan.FromMilliseconds(150) };
-        lightApplyTimer.Tick += (_, _) =>
-        {
-            lightApplyTimer.Stop();
-            _ = ApplyLightCardAsync(topic, selectedEffect, sliderRef!, speedRef!, colorArgb, mixColors, breathingIndex, manualIndexes, powerRef?.IsChecked == true, channelPowerOsd: true);
+            Style = (Style)FindResource("Card"),
+            Margin = new Thickness(0, 0, 0, 10),
+            Child = editableBody
         };
-        _lightCardApplyTimers.Add(lightApplyTimer);
-        // 速度改动单独一路 500ms 防抖：拖动时一次都不下发，停下后只下发最后一次。
-        DispatcherTimer speedApplyTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
-        speedApplyTimer.Tick += (_, _) =>
-        {
-            speedApplyTimer.Stop();
-            _ = ApplyLightCardAsync(topic, selectedEffect, sliderRef!, speedRef!, colorArgb, mixColors, breathingIndex, manualIndexes, powerRef?.IsChecked == true, channelPowerOsd: true);
-        };
-        _lightCardApplyTimers.Add(speedApplyTimer);
-
-        Grid layout = new();
-        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
-        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(320) });
-
-        StackPanel left = new();
-        CheckBox power = new()
-        {
-            Style = (Style)FindResource("HeaderSwitch"),
-            IsChecked = powerOn,
-            Margin = new Thickness(10, 0, 0, 0),
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        StackPanel header = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        header.Children.Add(new TextBlock { Text = title, Style = (Style)FindResource("CardTitle"), VerticalAlignment = VerticalAlignment.Center });
-        header.Children.Add(power);
-        if (hidKeyboard)
-        {
-            Button hidEdit = new()
-            {
-                Content = WpfStrings.L("HID 编辑", "HID editor"),
-                Style = (Style)FindResource("GhostButton"),
-                Padding = new Thickness(8, 4, 8, 4),
-                Margin = new Thickness(8, 0, 0, 0),
-                FontSize = 11,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            hidEdit.Click += (_, _) => OpenWideHidKeyboardEditor(title);
-            header.Children.Add(hidEdit);
-        }
-        _owner?.BindLightPower(topic, power);
-        powerRef = power;
-        left.Children.Add(header);
-        TextBlock hint = new()
-        {
-            Text = WpfStrings.AdjustHint,
-            Style = (Style)FindResource("MutedText"),
-            Margin = new Thickness(0, 4, 0, 10)
-        };
-        left.Children.Add(hint);
-        Grid effectRow = new() { Margin = new Thickness(0, 4, 0, 8) };
-        effectRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        effectRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        TextBlock effectLabel = new()
-        {
-            Text = WpfStrings.L("效果", "Effect"),
-            Style = (Style)FindResource("MutedText"),
-            Width = 42,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 6, 0)
-        };
-        effectRow.Children.Add(effectLabel);
-        ComboBox effectCombo = new() { Style = (Style)FindResource("RoundCombo"), MinWidth = 160 };
-        foreach ((string effect, string name) in effects)
-        {
-            effectCombo.Items.Add(new ComboBoxItem { Content = name, Tag = effect });
-            if (effect == selectedEffect)
-                effectCombo.SelectedIndex = effectCombo.Items.Count - 1;
-        }
-        Grid.SetColumn(effectCombo, 1);
-        effectRow.Children.Add(effectCombo);
-        effectCombo.SelectionChanged += (_, _) =>
-        {
-            if (effectCombo.SelectedItem is not ComboBoxItem { Tag: string effectId }) return;
-            selectedEffect = effectId;
-            updateEffectUi?.Invoke(effectId);
-            _ = ApplyLightCardAsync(topic, effectId, sliderRef!, speedRef!, colorArgb, mixColors,
-                breathingIndex, manualIndexes, power.IsChecked == true);
-        };
-        left.Children.Add(effectRow);
-        if (effects.Any(item => item.Name.EndsWith(" *", StringComparison.Ordinal)))
-            left.Children.Add(new TextBlock { Text = "带 * 号的是软件灯效", Style = (Style)FindResource("MutedText"), Margin = new Thickness(0, 0, 0, 6) });
-        Grid.SetColumn(left, 0);
-        layout.Children.Add(left);
-
-        StackPanel right = new() { VerticalAlignment = VerticalAlignment.Center };
-        Border swatch = new()
-        {
-            Width = 18,
-            Height = 18,
-            CornerRadius = new CornerRadius(5),
-            BorderBrush = (Brush)FindResource("CardBorderBrush"),
-            BorderThickness = new Thickness(1),
-            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255,
-                (byte)((colorArgb >> 16) & 0xFF), (byte)((colorArgb >> 8) & 0xFF), (byte)(colorArgb & 0xFF)))
-        };
-        TextBlock colorLabel = new()
-        {
-            Text = WpfStrings.L("自定义颜色", "Custom color"),
-            Style = (Style)FindResource("MutedText"),
-            Margin = new Thickness(8, 0, 0, 0),
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        StackPanel colorContent = new() { Orientation = Orientation.Horizontal };
-        colorContent.Children.Add(swatch);
-        colorContent.Children.Add(colorLabel);
-        Button color = new()
-        {
-            Content = colorContent,
-            Style = (Style)FindResource("GhostButton"),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            Padding = new Thickness(10, 5, 10, 5),
-            Margin = new Thickness(0, 0, 0, 8),
-            ToolTip = $"#{colorArgb:X8}"
-        };
-        color.Click += (_, _) =>
-        {
-            if (ColorPickerWindow.ChooseCustomColor(this, System.Drawing.Color.FromArgb(colorArgb)) is System.Drawing.Color picked)
-            {
-                colorArgb = picked.ToArgb();
-                swatch.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, picked.R, picked.G, picked.B));
-                color.ToolTip = $"#{colorArgb:X8}";
-                _ = ApplyLightCardAsync(topic, selectedEffect, sliderRef!, speedRef!, colorArgb, mixColors, breathingIndex, manualIndexes, power.IsChecked == true);
-            }
-        };
-        UniformGrid presets = new()
-        {
-            Columns = 8,
-            Width = 240,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            Margin = new Thickness(0, 0, 0, 2)
-        };
-        (string Name, int Argb)[] palette = ColorPickerWindow.PresetColors
-            .Select(presetColor => (Name: $"#{presetColor.R:X2}{presetColor.G:X2}{presetColor.B:X2}", Argb: presetColor.ToArgb()))
-            .ToArray();
-        foreach ((string name, int argbValue) in palette)
-        {
-            int presetArgb = argbValue;
-            Button preset = new()
-            {
-                Width = 24,
-                Height = 24,
-                Margin = new Thickness(0, 0, 6, 6),
-                Padding = new Thickness(0),
-                Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255,
-                    (byte)((presetArgb >> 16) & 0xFF), (byte)((presetArgb >> 8) & 0xFF), (byte)(presetArgb & 0xFF))),
-                BorderBrush = (Brush)FindResource("CardBorderBrush"),
-                BorderThickness = new Thickness(1),
-                ToolTip = name
-            };
-            preset.Click += (_, _) =>
-            {
-                colorArgb = presetArgb;
-                swatch.Background = preset.Background;
-                color.ToolTip = $"#{colorArgb:X8}";
-                _ = ApplyLightCardAsync(topic, selectedEffect, sliderRef!, speedRef!, colorArgb, mixColors, breathingIndex, manualIndexes, power.IsChecked == true);
-            };
-            presets.Children.Add(preset);
-        }
-        colorSection.Children.Add(presets);
-        colorSection.Children.Add(color);
-        for (int i = 0; i < 7; i++)
-        {
-            int index = i;
-            System.Drawing.Color c = System.Drawing.Color.FromArgb(mixColors[index]);
-            Button mixSwatch = new()
-            {
-                Width = 24,
-                Height = 24,
-                Margin = new Thickness(0, 0, 6, 6),
-                Padding = new Thickness(0),
-                Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(c.A, c.R, c.G, c.B)),
-                BorderBrush = (Brush)FindResource("CardBorderBrush"),
-                BorderThickness = new Thickness(1),
-                ToolTip = $"#{c.R:X2}{c.G:X2}{c.B:X2}"
-            };
-            mixSwatch.Click += (_, _) =>
-            {
-                ColorPickerWindow picker = new(System.Drawing.Color.FromArgb(mixColors[index])) { Owner = this };
-                if (picker.ShowDialog() == true && picker.Result is System.Drawing.Color picked)
-                {
-                    mixColors[index] = picked.ToArgb();
-                    RefreshMixButtons();
-                    SaveMixColors();
-                    _ = ApplyLightCardAsync(topic, selectedEffect, sliderRef!, speedRef!, colorArgb, mixColors, breathingIndex, manualIndexes, power.IsChecked == true);
-                }
-            };
-            mixButtons.Add(mixSwatch);
-            mixPanel.Children.Add(mixSwatch);
-        }
-        mixSection.Children.Add(new TextBlock { Text = WpfStrings.LightEditorWindow_Text_5, Style = (Style)FindResource("MutedText"), Margin = new Thickness(0, 0, 0, 4) });
-        mixSection.Children.Add(mixPanel);
-        for (int i = 0; i < 4; i++)
-        {
-            int index = i + 1;
-            System.Drawing.Color c = System.Drawing.Color.FromArgb(MROToolkit.Desktop.Services.WpfBackend.BreathingPaletteColor(i));
-            Button breathSwatch = new()
-            {
-                Width = 24,
-                Height = 24,
-                Margin = new Thickness(0, 0, 6, 6),
-                Padding = new Thickness(0),
-                Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(c.A, c.R, c.G, c.B)),
-                BorderBrush = (Brush)FindResource("CardBorderBrush"),
-                BorderThickness = new Thickness(index == breathingIndex ? 2 : 0)
-            };
-            breathSwatch.Click += (_, _) =>
-            {
-                breathingIndex = index;
-                for (int j = 0; j < breathButtons.Count; j++)
-                {
-                    breathButtons[j].BorderThickness = new Thickness(j + 1 == breathingIndex ? 2 : 0);
-                }
-                _ = ApplyLightCardAsync(topic, selectedEffect, sliderRef!, speedRef!, colorArgb, mixColors, breathingIndex, manualIndexes, power.IsChecked == true);
-            };
-            breathButtons.Add(breathSwatch);
-            breathPanel.Children.Add(breathSwatch);
-        }
-        breathSection.Children.Add(new TextBlock { Text = WpfStrings.LightBreathingColor, Style = (Style)FindResource("MutedText"), Margin = new Thickness(0, 0, 0, 4) });
-        breathSection.Children.Add(breathPanel);
-        void RefreshManualButtons()
-        {
-            for (int i = 0; i < manualButtons.Count && i < manualIndexes.Length; i++)
-            {
-                System.Drawing.Color c = System.Drawing.Color.FromArgb(
-                    LightChannelSettings.ManualPalette[Math.Clamp(manualIndexes[i], 1, 29) - 1]);
-                manualButtons[i].Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(c.A, c.R, c.G, c.B));
-                manualButtons[i].ToolTip = $"#{c.R:X2}{c.G:X2}{c.B:X2}";
-            }
-        }
-        for (int i = 0; i < 6; i++)
-        {
-            int index = i;
-            manualIndexes[index] = Math.Clamp(manualIndexes[index], 1, 29);
-            System.Drawing.Color c = System.Drawing.Color.FromArgb(
-                LightChannelSettings.ManualPalette[manualIndexes[index] - 1]);
-            Button manualSwatch = new()
-            {
-                Width = 24,
-                Height = 24,
-                Margin = new Thickness(0, 0, 6, 6),
-                Padding = new Thickness(0),
-                Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(c.A, c.R, c.G, c.B)),
-                BorderBrush = (Brush)FindResource("CardBorderBrush"),
-                BorderThickness = new Thickness(1),
-                ToolTip = $"#{c.R:X2}{c.G:X2}{c.B:X2}"
-            };
-            manualSwatch.Click += (_, _) =>
-            {
-                ColorPickerWindow picker = new(System.Drawing.Color.FromArgb(
-                    LightChannelSettings.ManualPalette[Math.Clamp(manualIndexes[index], 1, 29) - 1])) { Owner = this };
-                if (picker.ShowDialog() == true && picker.Result is System.Drawing.Color picked)
-                {
-                    manualIndexes[index] = NearestManualPaletteIndex(picked);
-                    RefreshManualButtons();
-                    _ = ApplyLightCardAsync(topic, selectedEffect, sliderRef!, speedRef!, colorArgb, mixColors, breathingIndex, manualIndexes, power.IsChecked == true);
-                }
-            };
-            manualButtons.Add(manualSwatch);
-            manualPanel.Children.Add(manualSwatch);
-        }
-        manualSection.Children.Add(new TextBlock { Text = WpfStrings.L("手动分区颜色", "Manual zone colors"), Style = (Style)FindResource("MutedText"), Margin = new Thickness(0, 0, 0, 4) });
-        manualSection.Children.Add(manualPanel);
-        right.Children.Add(colorSection);
-        right.Children.Add(mixSection);
-        right.Children.Add(breathSection);
-        right.Children.Add(manualSection);
-        Slider slider = new() { Style = (Style)FindResource("RoundSlider"), Minimum = whiteKeyboard ? 1 : 0, Maximum = maxLight, Value = light };
-        sliderRef = slider;
-        TextBlock value = new()
-        {
-            Text = hidContinuous ? light + "%" : light + "/" + maxLight,
-            Style = (Style)FindResource("MutedText"),
-            Width = 48,
-            TextAlignment = TextAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        Grid brightness = new() { Margin = new Thickness(0, 2, 0, 8) };
-        brightness.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        brightness.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        brightness.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        TextBlock brightnessLabel = new() { Text = WpfStrings.Brightness, Style = (Style)FindResource("MutedText"), MinWidth = 42, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
-        if (CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase)) { brightnessLabel.Width = 42; }
-        brightness.Children.Add(brightnessLabel);
-        Grid.SetColumn(slider, 1);
-        brightness.Children.Add(slider);
-        Grid.SetColumn(value, 2);
-        brightness.Children.Add(value);
-        Slider speed = new()
-        {
-            Style = (Style)FindResource("RoundSlider"),
-            Minimum = 0,
-            Maximum = 4,
-            Value = Math.Clamp(settings.Speed, 0, 4)
-        };
-        speedRef = speed;
-        Grid speedRow = new() { Margin = new Thickness(0, 0, 0, 0) };
-        speedRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        speedRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        speedRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        TextBlock speedLabel = new() { Text = WpfStrings.Speed, Style = (Style)FindResource("MutedText"), MinWidth = 42, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
-        if (CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase)) { speedLabel.Width = 42; }
-        TextBlock speedText = new()
-        {
-            Text = (int)speed.Value + "/4",
-            Style = (Style)FindResource("MutedText"),
-            Width = 44,
-            TextAlignment = TextAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        speedRow.Children.Add(speedLabel);
-        Grid.SetColumn(speed, 1);
-        speedRow.Children.Add(speed);
-        Grid.SetColumn(speedText, 2);
-        speedRow.Children.Add(speedText);
-        left.Children.Add(speedRow);
-        left.Children.Add(brightness);
-        // 速度滑块：拖动过程中只改数字（⛔ 不重启灯效：轮播每次重启都从第一个颜色开始），松手后再下发。
-        bool speedDragging = false;
-        speed.AddHandler(System.Windows.Controls.Primitives.Thumb.DragStartedEvent,
-            new System.Windows.Controls.Primitives.DragStartedEventHandler((_, _) =>
-            {
-                speedDragging = true;
-                speedApplyTimer.Stop();
-            }));
-        speed.AddHandler(System.Windows.Controls.Primitives.Thumb.DragCompletedEvent,
-            new System.Windows.Controls.Primitives.DragCompletedEventHandler((_, _) =>
-            {
-                speedDragging = false;
-                speedApplyTimer.Stop();
-                speedApplyTimer.Start();
-            }));
-        speed.ValueChanged += (_, _) =>
-        {
-            speedText.Text = (int)Math.Round(speed.Value) + "/" + (int)speed.Maximum;
-            if (lightUiSyncing || speedDragging) return;
-            speedApplyTimer.Stop();
-            speedApplyTimer.Start();
-        };
-        Grid.SetColumn(right, 2);
-        layout.Children.Add(right);
-        power.Click += async (_, _) =>
-        {
-            lightApplyTimer.Stop();
-            speedApplyTimer.Stop();
-            power.IsEnabled = false;
-            try
-            {
-                await ApplyLightCardAsync(topic, selectedEffect, sliderRef!, speedRef!, colorArgb, mixColors,
-                    breathingIndex, manualIndexes, power.IsChecked == true, powerClick: true);
-            }
-            finally
-            {
-                if (_owner?.DisplayedLightPower(topic) is bool displayed)
-                {
-                    power.SetCurrentValue(ToggleButton.IsCheckedProperty, displayed);
-                }
-                power.IsEnabled = true;
-            }
-        };
-        slider.ValueChanged += (_, _) =>
-        {
-            int currentLight = (int)Math.Round(slider.Value);
-            value.Text = hidContinuous ? currentLight + "%" : currentLight + "/" + maxLight;
-            if (lightUiSyncing) return;
-            lightApplyTimer.Stop();
-            lightApplyTimer.Start();
-        };
-        updateEffectUi = effect =>
-        {
-            lightUiSyncing = true;
-            try
-            {
-                bool hidEffect = effect.StartsWith("hid:", StringComparison.Ordinal);
-                int hidColorMode = -1;
-                bool hidColorEffect = hidEffect
-                    && int.TryParse(effect.AsSpan(4), out hidColorMode) && HidStreamerEffects.HasColor(hidColorMode);
-                bool manual = keyboardChannel && !hidEffect && string.Equals(effect, "Manual", StringComparison.Ordinal);
-                bool breathPalette = keyboardChannel && !hidEffect && singleZoneKeyboard && string.Equals(effect, "Breathing", StringComparison.Ordinal);
-                bool singleColor;
-                bool mixColor;
-                if (hidEffect)
-                {
-                    singleColor = hidColorEffect;
-                    mixColor = false;
-                }
-                else if (LightingCatalog.IsLightbarColorBreathing(topic, effect))
-                {
-                    singleColor = false;
-                    mixColor = true;
-                }
-                else if (gradeLightChannel)
-                {
-                    int colorMode = LightingCatalog.LightEffectColorMode(effect);
-                    singleColor = colorMode == 1;
-                    mixColor = colorMode == 7;
-                }
-                else if (keyboardChannel)
-                {
-                    singleColor = !manual && !breathPalette
-                        && !string.Equals(effect, "Rainbow", StringComparison.Ordinal)
-                        && MROToolkit.Desktop.Services.LightingFacts.IsSingleColorEffect(effect);
-                    mixColor = false;
-                }
-                else
-                {
-                    // 老 LightForm：非 Gen40 灯条/Logo/铰链/同步没有七色混色；
-                    // 单色系灯效（含呼吸/波浪/冲击等）走一个单色选择器。
-                    singleColor = !breathPalette && MROToolkit.Desktop.Services.LightingFacts.IsSingleColorEffect(effect);
-                    mixColor = false;
-                }
-                bool speedApplicable = EffectSupportsSpeed(topic, effect, hidEffect);
-                (int speedMin, int speedMax, string speedLabelText) = EffectSpeedInfo(topic, effect);
-                colorSection.Visibility = singleColor ? Visibility.Visible : Visibility.Collapsed;
-                mixSection.Visibility = mixColor ? Visibility.Visible : Visibility.Collapsed;
-                breathSection.Visibility = breathPalette ? Visibility.Visible : Visibility.Collapsed;
-                manualSection.Visibility = manual ? Visibility.Visible : Visibility.Collapsed;
-                speedRow.Visibility = speedApplicable ? Visibility.Visible : Visibility.Collapsed;
-                speedLabel.Text = speedLabelText;
-                LightChannelSettings effectSettings = MROToolkit.Desktop.Services.WpfBackend.LoadLightChannelSettings(topic, effect);
-                if (breathPalette)
-                {
-                    breathingIndex = Math.Clamp(effectSettings.BreathingIndex, 1, 4);
-                    for (int j = 0; j < breathButtons.Count; j++)
-                    {
-                        breathButtons[j].BorderThickness = new Thickness(j + 1 == breathingIndex ? 2 : 0);
-                    }
-                }
-                if (manual)
-                {
-                    manualIndexes = (effectSettings.ManualIndexes ?? LightChannelSettings.DefaultManualIndexes).ToArray();
-                    for (int j = 0; j < manualIndexes.Length; j++)
-                    {
-                        manualIndexes[j] = Math.Clamp(manualIndexes[j], 1, 29);
-                    }
-                    RefreshManualButtons();
-                }
-                if (mixColor && effectSettings.MixColors is { Length: 7 } savedMix)
-                {
-                    mixColors = (int[])savedMix.Clone();
-                    RefreshMixButtons();
-                }
-                int effectLight = gradeLightChannel || keyboardChannel
-                    ? effectSettings.Light
-                    : Math.Clamp(effectSettings.Light * 25, 0, 100);
-                if (hidContinuous) effectLight = WpfBackend.rgb?.Brightness ?? light;
-                slider.Value = Math.Clamp(effectLight, 0, maxLight);
-                speed.Minimum = speedMin;
-                speed.Maximum = speedMax;
-                int selectedSpeed = hidEffect && HidStreamerEffects.IsFirmware(hidColorMode)
-                    ? WpfBackend.rgb?.FirmwareSpeed ?? 5 : effectSettings.Speed;
-                speed.Value = Math.Clamp(selectedSpeed, speedMin, speedMax);
-                colorArgb = effectSettings.EffectiveColorArgb();
-                swatch.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255,
-                    (byte)((colorArgb >> 16) & 0xFF), (byte)((colorArgb >> 8) & 0xFF), (byte)(colorArgb & 0xFF)));
-                color.ToolTip = $"#{colorArgb:X8}";
-                value.Text = (int)Math.Round(slider.Value) + "/" + maxLight;
-                speedText.Text = (int)Math.Round(speed.Value) + "/" + speedMax;
-            }
-            finally
-            {
-                lightUiSyncing = false;
-            }
-        };
-        updateEffectUi(selectedEffect);
-        if (whiteKeyboard)
-        {
-            // task-17：白色背光键盘按能力只保留「电源 + 2 档亮度」，⛔ 不显示不支持的 RGB 效果/颜色/速度
-            hint.Text = WpfStrings.LightWhiteKeyboardHint;
-            effectRow.Visibility = Visibility.Collapsed;
-            colorSection.Visibility = Visibility.Collapsed;
-            mixSection.Visibility = Visibility.Collapsed;
-            breathSection.Visibility = Visibility.Collapsed;
-            manualSection.Visibility = Visibility.Collapsed;
-            speedRow.Visibility = Visibility.Collapsed;
-        }
-        return new Border { Style = (Style)FindResource("Card"), Margin = new Thickness(0, 0, 0, 10), Child = layout };
     }
 
-    /// <summary>
-    /// ⭐⭐ task-17（宽屏 HID / 完整灯光编辑器入口）：与迷你窗 <c>KeyboardLightEdit_Click</c> 同判据 —
-    /// HID 可达（<see cref="KeyboardLightPathPolicy" />）⇒ HID 编辑器；非 HID 固件键盘 ⇒ 完整 <see cref="LightEditorWindow" />。
-    /// </summary>
-    private static bool WideIsHidKeyboard()
+    internal static bool WideIsHidKeyboard()
     {
         // 判据只有服务层一处（Services/KeyboardChannelPolicy），窗口只做转发。
         return KeyboardChannelPolicy.IsHidKeyboard(MROToolkit.Desktop.Services.WpfBackend.HwOrProgram);
     }
 
     /// <summary>
-    /// ⭐⭐ task-17：白色背光键盘判据（能力位驱动，不硬编码机型）：
+    /// 白色背光键盘判据（能力位驱动，不硬编码机型）：
     /// 非 HID、非宝龙达；无界 APU 白键盘，或固件效果表为空（<see cref="KeyboardFirmwareEffects.Visible" />）。
-    /// 这类键盘只有「电源 + 4 档亮度」，⛔ 没有 RGB 效果/颜色 ✅。
+    /// 这类键盘只有「电源 + 4 档亮度」，没有 RGB 效果/颜色。
     /// </summary>
-    private static bool WideIsWhiteBacklightKeyboard()
+    internal static bool WideIsWhiteBacklightKeyboard()
     {
         var hw = MROToolkit.Desktop.Services.WpfBackend.HwOrProgram;
         if (hw?.IsIp3Mold == true) return hw.Ip3BacklightAvailable;
+        if (WpfBackend.KeyboardKindOverride != "auto")
+            return WpfBackend.KeyboardKindOverride == "white";
         try
         {
             if (MROToolkit.Desktop.Services.WpfBackend.EcKeyboardActiveNow)
@@ -4452,14 +4587,14 @@ public partial class MainWindow : Window
         }
         catch
         {
-            // task-26：能力读取异常 ⇒ 按「非白色背光」处理（⛔ 不伪造能力；不隐藏入口，页面不崩）
+            // 能力读取异常 ⇒ 按「非白色背光」处理（ 不伪造能力；不隐藏入口，页面不崩）
             return false;
         }
     }
 
     /// <summary>
-    /// ⭐⭐ task-26：补齐键盘能力位判定日志，供验收/真机从日志确认「HID/白色背光入口为什么出现或不出现」。
-    /// ⚠️ 只写日志（WriteLineIfChanged 去重），⛔ 不改任何可见性/能力值 ✅。
+    /// 补齐键盘能力位判定日志，供验收/真机从日志确认「HID/白色背光入口为什么出现或不出现」。
+    ///  只写日志（WriteLineIfChanged 去重），不改任何可见性/能力值。
     /// </summary>
     private void LogKeyboardCapabilityDecision(bool hidKeyboard, bool whiteKeyboard)
     {
@@ -4512,228 +4647,10 @@ public partial class MainWindow : Window
             : Task.FromResult(false);
     }
 
-    /// <summary>⭐ task-17：打开与迷你窗等价的完整灯光编辑器（颜色/亮度/速度/电源/七色/单分区四色全部保留）✅。</summary>
-    private void OpenWideLightEditor(string topic, string title, (string Effect, string Name)[] effects, bool whiteBacklightOnly = false)
-    {
-        try
-        {
-            Logger.WriteLine("[wide-light] 内联完整灯光编辑器：" + topic + " white=" + whiteBacklightOnly);
-            WpfBackend.Attach(_probe?.Hw, _probe?.Service);
-            var editor = new LightEditorWindow(topic, title, effects, whiteBacklightOnly, ApplyWideLightIntentAsync);
-            editor.ObservePowerFrom(_owner);
-            MountInlineLightEditor(editor);
-        }
-        catch (Exception ex)
-        {
-            Logger.WriteError("[wide-light] 打开完整灯光编辑器失败：" + ex);
-            StatusText.Text = string.Format(WpfStrings.StatusLightEditorOpenFailed, ex.Message);
-        }
-    }
-
-    /// <summary>打开与迷你窗共用的 HID 键盘编辑器。</summary>
-    private void OpenWideHidKeyboardEditor(string title)
-    {
-        if ((!IsWideBackendConnected && !MROToolkit.Desktop.Services.WpfBackend.EcKeyboardIsHidNow) || (_probe?.Hw ?? WpfBackend.Hw) is null)
-        {
-            StatusText.Text = WpfStrings.StatusHidEditorNeedsBackend;
-            return;
-        }
-        try
-        {
-            WpfBackend.Attach(_probe?.Hw, _probe?.Service);
-            var rgb = WpfBackend.rgb;
-            if (rgb == null)
-            {
-                rgb = MROToolkit.Desktop.Services.WpfBackend.CreatePerKeyRgb();
-                rgb.LoadConfig();
-                WpfBackend.rgb = rgb;
-            }
-            var perKeyView = MROToolkit.Desktop.Services.PerKeyRgbView.Attach();
-            if (perKeyView == null)
-            {
-                return;
-            }
-            var editor = new HidKeyboardWindow(perKeyView);
-            editor.ObservePowerFrom(_owner);
-            MountInlineLightEditor(editor);
-            Logger.WriteLineIfChanged("wide-light-hid-editor", $"[wide-light] HID 键盘编辑器已内联：{title}");
-        }
-        catch (Exception ex)
-        {
-            Logger.WriteError("[wide-light] 打开 HID 键盘编辑器失败：" + ex);
-            StatusText.Text = string.Format(WpfStrings.StatusHidEditorOpenFailed, ex.Message);
-        }
-    }
-
-    /// <summary>把二级编辑器内容直接挂到灯光页，而不是另开窗口。</summary>
-    private void MountInlineLightEditor(Window editor)
-    {
-        try
-        {
-            if (LightingCardsGrid == null || editor.Content is not UIElement content)
-            {
-                editor.Owner = this;
-                editor.ShowDialog();
-                return;
-            }
-            ReleaseLightingEditors();
-            _inlineLightEditorWindow = editor;
-            editor.Content = null;
-            StackPanel host = new();
-            Button back = new()
-            {
-                Content = WpfStrings.LightInlineBack,
-                Style = (Style)FindResource("GhostButton"),
-                HorizontalAlignment = HorizontalAlignment.Left,
-                Margin = new Thickness(0, 0, 0, 10)
-            };
-            back.Click += (_, _) => CloseInlineLightEditor();
-            host.Children.Add(back);
-            host.Children.Add(content);
-            LightingCardsGrid.Children.Clear();
-            LightingCardsGrid.Children.Add(host);
-        }
-        catch (Exception ex)
-        {
-            Logger.WriteError("[wide-light] 内联灯光编辑器失败：" + ex);
-            RebuildLightingCards();
-        }
-    }
-
-    private void CloseInlineLightEditor()
-    {
-        RebuildLightingCards();
-    }
-
     private void RebuildLightingCards()
     {
-        // BuildLightingCards 内部会先清空，重复调用安全 ✅
+        // BuildLightingCards 内部会先清空，重复调用安全
         BuildLightingCards();
-    }
-
-    private static bool IsGradeLightChannel(string topic)
-    {
-        var hw = MROToolkit.Desktop.Services.WpfBackend.HwOrProgram;
-        return (string.Equals(topic, "HidLightbar/Ctrl", StringComparison.Ordinal)
-                || string.Equals(topic, "HidLightbar_Logo/Ctrl", StringComparison.Ordinal))
-            && hw != null
-            && !MROToolkit.Desktop.Services.WpfBackend.MachineIsBaolongda
-            && MROToolkit.Desktop.Services.WpfBackend.DgpuGeneration == MROToolkit.Gpu.DgpuGenerationKind.Gen40;
-    }
-
-    private static bool EffectSupportsSpeed(string topic, string effect, bool hidKeyboard)
-    {
-        if (hidKeyboard || effect.StartsWith("hid:", StringComparison.Ordinal))
-        {
-            return effect.StartsWith("hid:", StringComparison.Ordinal) && int.TryParse(effect.AsSpan(4), out int mode)
-                && HidStreamerEffects.IsFirmware(mode) && HidStreamerEffects.HasSpeed(mode);
-        }
-        if (string.Equals(topic, "Keyboard/Ctrl", StringComparison.Ordinal))
-        {
-            return string.Equals(effect, "Manual", StringComparison.Ordinal);
-        }
-        return effect is not ("Single" or "Static" or "Off" or "TurnedOff");
-    }
-
-    private static (int Min, int Max, string Label) EffectSpeedInfo(string topic, string effect)
-    {
-        if (effect.StartsWith("hid:", StringComparison.Ordinal) && int.TryParse(effect.AsSpan(4), out int mode)
-            && HidStreamerEffects.IsFirmware(mode)) return (1, 10, WpfStrings.Speed);
-        if (string.Equals(topic, "Keyboard/Ctrl", StringComparison.Ordinal)
-            && string.Equals(effect, "Manual", StringComparison.Ordinal))
-        {
-            return (2, 10, WpfStrings.L("色彩间隔", "Color interval"));
-        }
-        return (0, 4, WpfStrings.Speed);
-    }
-
-    private static int NearestManualPaletteIndex(System.Drawing.Color color)
-    {
-        int best = 1;
-        int bestDistance = int.MaxValue;
-        for (int i = 0; i < LightChannelSettings.ManualPalette.Length; i++)
-        {
-            System.Drawing.Color candidate = System.Drawing.Color.FromArgb(LightChannelSettings.ManualPalette[i]);
-            int distance = (candidate.R - color.R) * (candidate.R - color.R)
-                + (candidate.G - color.G) * (candidate.G - color.G)
-                + (candidate.B - color.B) * (candidate.B - color.B);
-            if (distance < bestDistance)
-            {
-                bestDistance = distance;
-                best = i + 1;
-            }
-        }
-        return best;
-    }
-
-    private async Task ApplyLightCardAsync(string topic, string effect, Slider slider, Slider speed, int colorArgb, int[] mixColors, int breathingIndex, int[] manualIndexes, bool powerOn, bool channelPowerOsd = false, bool powerClick = false)
-    {
-        try
-        {
-            void PublishAppliedPower()
-            {
-                if (powerClick)
-                {
-                    WpfBackend.SaveLightChannelPower(topic, powerOn, "灯光卡片开关");
-                    _owner?.ShowAppliedLightPower(topic, powerOn);
-                }
-            }
-
-            bool keyboardChannel = string.Equals(topic, "Keyboard/Ctrl", StringComparison.Ordinal);
-            bool gradeLightChannel = IsGradeLightChannel(topic);
-            bool hidContinuous = keyboardChannel && MROToolkit.Desktop.Services.WpfBackend.IsHidKeyboardNow();
-            int sliderLight = (int)Math.Round(slider.Value);
-            int light = hidContinuous || keyboardChannel || gradeLightChannel
-                ? sliderLight
-                : Math.Clamp(sliderLight * 4 / 100, 0, 4);
-            bool speedApplicable = EffectSupportsSpeed(topic, effect, effect.StartsWith("hid:", StringComparison.Ordinal));
-            int speedValue = speedApplicable ? (int)Math.Round(speed.Value) : 0;
-            if (topic == "Keyboard/Ctrl" && WideIsWhiteBacklightKeyboard())
-            {
-                if (_owner != null)
-                {
-                    bool whiteOk = await _owner.WideApplyWhiteBacklightAsync(light, powerOn);
-                    if (whiteOk)
-                    {
-                        PublishAppliedPower();
-                    }
-                    StatusText.Text = whiteOk ? WpfStrings.L("白色背光已下发", "White backlight sent") : WpfStrings.L("白色背光下发失败", "Failed to send white backlight");
-                }
-                return;
-            }
-            LightChannelSettings current = MROToolkit.Desktop.Services.WpfBackend.LoadLightChannelSettings(topic, effect);
-            LightChannelSettings settings = current with
-            {
-                Effect = effect,
-                // ⭐ HID 连续机型：存精确百分比 + 折算档位（EC 回落用）；其它通道保持原档位语义。
-                Light = hidContinuous ? MROToolkit.Desktop.Services.WpfBackend.MapPercentToLevel(light) : light,
-                BrightnessPct = hidContinuous ? light : current.BrightnessPct,
-                Speed = speedValue,
-                ColorArgb = colorArgb,
-                MixColors = (int[])mixColors.Clone(),
-                ManualIndexes = (int[])manualIndexes.Clone(),
-                BreathingIndex = breathingIndex,
-                UsePresetColor = false
-            };
-            MROToolkit.Desktop.Services.WpfBackend.SaveLightChannelSettings(topic, settings);
-            if (_owner == null)
-            {
-                StatusText.Text = WpfStrings.StatusLightSavedOffline;
-                return;
-            }
-            bool ok = await _owner.WideApplyLightAsync(topic, effect, light, speedValue, colorArgb, powerOn, channelPowerOsd);
-            if (ok)
-            {
-                PublishAppliedPower();
-            }
-            StatusText.Text = ok
-                ? WpfStrings.L("灯光已下发：", "Lighting sent: ") + topic + " / " + effect
-                : WpfStrings.L("灯光下发失败：", "Failed to send lighting: ") + topic + " / " + effect;
-        }
-        catch (Exception ex)
-        {
-            StatusText.Text = string.Format(WpfStrings.StatusLightEditFailed, ex.Message);
-        }
     }
 
     private void WideDock_Click(object sender, RoutedEventArgs e)
@@ -4743,14 +4660,6 @@ public partial class MainWindow : Window
         {
             case "退出":
                 Application.Current.Shutdown();
-                return;
-            case "设置":
-                if (_owner != null)
-                {
-                    SettingsWindow settings = new(_owner);
-                    settings.Owner = this;
-                    settings.ShowDialog();
-                }
                 return;
             case "赞助":
                 ShowInlineWindow(new SponsorWindow(), WpfStrings.MainWindow_Text_3);
@@ -4850,6 +4759,13 @@ public partial class MainWindow : Window
     }
 
     private const int WM_GETMINMAXINFO = 0x0024;
+    private const int WM_NCHITTEST = 0x0084;
+    private const int WM_NCLBUTTONDOWN = 0x00A1;
+    private const int WM_NCLBUTTONUP = 0x00A2;
+    private const int WM_NCMOUSELEAVE = 0x02A2;
+    private const int HTMINBUTTON = 8;
+    private const int HTMAXBUTTON = 9;
+    private const int HTCLOSE = 20;
     private const uint MONITOR_DEFAULTTONEAREST = 2;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -4893,8 +4809,163 @@ public partial class MainWindow : Window
     [DllImport("user32.dll", CharSet = CharSet.Auto)]
     private static extern bool GetMonitorInfo(IntPtr monitor, ref WideMonitorInfo info);
 
-    private static IntPtr WideWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out WidePoint point);
+
+    // 标题栏按钮命中测试参考 wpfui TitleBar：最大化按钮返回 HTMAXBUTTON 以启用 Windows 11 贴靠布局。
+    private IntPtr HandleWideNcHitTest(IntPtr lParam, ref bool handled)
     {
+        FluentTitleBarButton? button = HitTestWideCaptionButton(lParam);
+        if (_captionPressedButton != null && !ReferenceEquals(_captionPressedButton, button))
+        {
+            ClearWideCaptionPressed();
+        }
+        SetWideCaptionHover(button);
+        if (button == null)
+        {
+            return IntPtr.Zero;
+        }
+        int hitCode = button.Kind switch
+        {
+            FluentTitleBarButtonKind.Minimize => HTMINBUTTON,
+            FluentTitleBarButtonKind.Maximize or FluentTitleBarButtonKind.Restore => HTMAXBUTTON,
+            FluentTitleBarButtonKind.Close => HTCLOSE,
+            _ => 0
+        };
+        if (hitCode == 0)
+        {
+            return IntPtr.Zero;
+        }
+        handled = true;
+        return new IntPtr(hitCode);
+    }
+
+    private IntPtr HandleWideNcButtonDown(IntPtr lParam, ref bool handled)
+    {
+        FluentTitleBarButton? button = HitTestWideCaptionButton(lParam);
+        ClearWideCaptionPressed();
+        if (button == null)
+        {
+            return IntPtr.Zero;
+        }
+        _captionPressedButton = button;
+        button.SetPressed(true);
+        button.SetHovered(true);
+        handled = true;
+        return IntPtr.Zero;
+    }
+
+    private IntPtr HandleWideNcButtonUp(IntPtr lParam, ref bool handled)
+    {
+        FluentTitleBarButton? pressed = _captionPressedButton;
+        if (pressed == null)
+        {
+            return IntPtr.Zero;
+        }
+        _captionPressedButton = null;
+        pressed.SetPressed(false);
+        FluentTitleBarButton? hovered = HitTestWideCaptionButton(lParam);
+        SetWideCaptionHover(hovered);
+        handled = true;
+        if (ReferenceEquals(pressed, hovered))
+        {
+            pressed.InvokeClick();
+        }
+        return IntPtr.Zero;
+    }
+
+    private void ClearWideCaptionButtonStates()
+    {
+        ClearWideCaptionPressed();
+        SetWideCaptionHover(null);
+    }
+
+    private void ClearWideCaptionPressed()
+    {
+        _captionPressedButton?.SetPressed(false);
+        _captionPressedButton = null;
+    }
+
+    private void SetWideCaptionHover(FluentTitleBarButton? hovered)
+    {
+        WideMinButton?.SetHovered(ReferenceEquals(hovered, WideMinButton));
+        WideMaxButton?.SetHovered(ReferenceEquals(hovered, WideMaxButton));
+        WideCloseButton?.SetHovered(ReferenceEquals(hovered, WideCloseButton));
+    }
+
+    private FluentTitleBarButton? HitTestWideCaptionButton(IntPtr lParam)
+    {
+        if (!TryGetWideScreenPoint(lParam, out Point screenPoint))
+        {
+            return null;
+        }
+        if (IsWideScreenPointOver(WideCloseButton, screenPoint))
+        {
+            return WideCloseButton;
+        }
+        if (IsWideScreenPointOver(WideMaxButton, screenPoint))
+        {
+            return WideMaxButton;
+        }
+        if (IsWideScreenPointOver(WideMinButton, screenPoint))
+        {
+            return WideMinButton;
+        }
+        return null;
+    }
+
+    private static bool TryGetWideScreenPoint(IntPtr lParam, out Point screenPoint)
+    {
+        if (GetCursorPos(out WidePoint cursor))
+        {
+            screenPoint = new Point(cursor.X, cursor.Y);
+            return true;
+        }
+        if (lParam != IntPtr.Zero)
+        {
+            long lp = lParam.ToInt64();
+            screenPoint = new Point(
+                (short)(lp & 0xFFFF),
+                (short)((lp >> 16) & 0xFFFF));
+            return true;
+        }
+        screenPoint = default;
+        return false;
+    }
+
+    private static bool IsWideScreenPointOver(FrameworkElement? element, Point screenPoint)
+    {
+        if (element == null || !element.IsVisible || element.ActualWidth <= 0 || element.ActualHeight <= 0)
+        {
+            return false;
+        }
+        try
+        {
+            Point local = element.PointFromScreen(screenPoint);
+            const double tolerance = 1.0;
+            return local.X >= -tolerance && local.X <= element.ActualWidth + tolerance
+                && local.Y >= -tolerance && local.Y <= element.ActualHeight + tolerance;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private IntPtr WideWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        switch (msg)
+        {
+            case WM_NCHITTEST:
+                return HandleWideNcHitTest(lParam, ref handled);
+            case WM_NCMOUSELEAVE:
+                ClearWideCaptionButtonStates();
+                return IntPtr.Zero;
+            case WM_NCLBUTTONDOWN:
+                return HandleWideNcButtonDown(lParam, ref handled);
+            case WM_NCLBUTTONUP:
+                return HandleWideNcButtonUp(lParam, ref handled);
+        }
         if (msg != WM_GETMINMAXINFO || lParam == IntPtr.Zero)
         {
             return IntPtr.Zero;

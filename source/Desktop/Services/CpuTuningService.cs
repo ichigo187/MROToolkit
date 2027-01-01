@@ -12,6 +12,17 @@ internal static class CpuTuningService
     internal const int IntelVoltageMaxMv = MROToolkit.Hardware.RuntimeCpuTuning.IntelVoltageMaxMv;
     internal static bool IsIntel => MROToolkit.Hardware.RuntimeCpuTuning.IsIntel();
     internal static string? ManualTuningBlockReason() => MROToolkit.Hardware.RuntimeCpuTuning.ManualTuningBlockReason();
+    internal static bool HasIntelMsrConflict(out string detail) =>
+        MROToolkit.Hardware.RuntimeCpuTuning.HasIntelMsrConflict(out detail);
+
+    internal static bool UsesIntelMsrCustomPower()
+    {
+        var hw = WpfBackend.HwOrProgram;
+        return hw != null
+            && MROToolkit.Hardware.CpuVendor.IsIntel
+            && !hw.IsNucUmiFamily
+            && (hw.UsesDeclaredIntelMsrPower || !MROToolkit.Hardware.MechrevoHw.IsGcuServiceInstalled || hw.UsesWujie16ProWmi);
+    }
 
     internal static string? ConflictDetail => MROToolkit.Hardware.RuntimeCpuTuning.ConflictDetail;
     internal static CpuTuningProbe RefreshAfterConflict() =>
@@ -96,4 +107,22 @@ internal static class CpuTuningService
     /// <summary>下发 FMax。</summary>
     internal static CpuTuningResult ApplyFMax(decimal mhz) =>
         MROToolkit.Hardware.RuntimeCpuTuning.Instance.ApplyFMax(mhz);
+
+    /// <summary>TDC / EDC 可写范围（A）。</summary>
+    internal static decimal CurrentLimitMinimum => MROToolkit.Hardware.RuntimeCpuTuning.CurrentLimitMinimum;
+    internal static decimal CurrentLimitMaximum => MROToolkit.Hardware.RuntimeCpuTuning.CurrentLimitMaximum;
+
+    /// <summary>读回已保存的 TDC / EDC。</summary>
+    internal static int? LoadSavedTdc() => MROToolkit.Hardware.RuntimeCpuTuning.LoadSavedTdc();
+    internal static int? LoadSavedEdc() => MROToolkit.Hardware.RuntimeCpuTuning.LoadSavedEdc();
+
+    /// <summary>保存 TDC / EDC。</summary>
+    internal static bool SaveCurrentLimits(int? tdcAmps, int? edcAmps) =>
+        MROToolkit.Hardware.RuntimeCpuTuning.SaveCurrentLimits(tdcAmps, edcAmps);
+
+    /// <summary>下发持续电流 / 峰值电流上限（A）。</summary>
+    internal static CpuTuningResult ApplyTdcLimit(int amps) =>
+        MROToolkit.Hardware.RuntimeCpuTuning.Instance.ApplyTdcLimit(amps);
+    internal static CpuTuningResult ApplyEdcLimit(int amps) =>
+        MROToolkit.Hardware.RuntimeCpuTuning.Instance.ApplyEdcLimit(amps);
 }

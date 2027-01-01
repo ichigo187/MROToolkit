@@ -1,4 +1,4 @@
-using MROToolkit.Hardware;
+﻿using MROToolkit.Hardware;
 using MROToolkit.Mode;
 
 namespace MROToolkit.Desktop.Services;
@@ -13,13 +13,13 @@ internal static class NucPerfApplyService
 	internal static bool ApplyFanRamp(bool enabled, int speedMs, out string detail)
 		=> WpfBackend.NucFanTableTrySetFanRamp(enabled, speedMs, out detail);
 
-	/// <summary>同方风扇表：写曲线，成功才写隔离位。</summary>
+	/// <summary>同方风扇表下发，独立输出由自定义档入口处理。</summary>
 	internal static bool ApplyFanCurve(int[] cpu, int[] gpu, out string curveDetail, out string isolatedDetail)
 	{
 		bool ok = WpfBackend.NucFanTableTryApply(FanCurveDefaultView.CpuTemperatures, cpu,
 			FanCurveDefaultView.GpuTemperatures, gpu, out curveDetail);
-		bool isolated = WpfBackend.NucFanTableTrySetFanIsolated(true, out isolatedDetail);
-		return ok && isolated;
+		isolatedDetail = string.Empty;
+		return ok;
 	}
 
 	/// <summary>只下发 CPU 侧自定义功耗（PL1/PL2/PL4/TCC）。</summary>

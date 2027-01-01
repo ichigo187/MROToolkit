@@ -1,4 +1,4 @@
-# LICENSES\ — upstream licence texts shipped with L-Mechrevo
+﻿# LICENSES\ — upstream licence texts shipped with L-Mechrevo
 
 This folder holds **verbatim, unmodified** licence texts of third-party components that L-Mechrevo
 derives from or conveys in binary form. See `THIRD-PARTY-NOTICES.md` (in the source tree: `..\THIRD-PARTY-NOTICES.md`) for the full inventory and
@@ -11,6 +11,8 @@ derives from or conveys in binary form. See `THIRD-PARTY-NOTICES.md` (in the sou
 | `GPL-3.0.txt` | G-Helper, irusanov/ZenStates-Core, irusanov/SMUDebugTool, kitsunyan/intel-undervolt, JamesCJ60/Universal-x86-Tuning-Utility, tomups/watercooler-manager — **and L-Mechrevo itself** | 35149 B | `3972DC9744F6499F0F9B2DBF76696F2AE7AD8AF9B23DDE66D6AF86C9DFB36986` | copied byte-for-byte from `..\installer-src\files\LICENSE,1.txt`, which is byte-identical to `seerge/g-helper@main:LICENSE` (git blob SHA-1 `f288702d2fa16d3cdf0035b15a9fcbc552cd88e7`) |
 | `LGPL-2.1.txt` | namazso/PawnIO.Modules — the `RyzenSMU.bin` module embedded in `L-Mechrevo.dll` | 26530 B | `DC626520DCD53A22F727AF3EE42C770E56C97A64FE3ADB063799D8AB032FE551` | byte-identical to `namazso/PawnIO.Modules@main:COPYING` (git blob SHA-1 `4362b49151d7b34ef83b3067a8f9c9f877d72a0e`) |
 | `MIT-JiaolongControl.txt` | GaoXanSheng/JiaolongControl (`windows/X86-64`) — internal notes quote code fragments; the Baolongda protocol facts were read from it | 1078 B | `89FA9E1553B3FF96B9B51F18FCE7E5A74580FAC3029BF44902F87996D6696C17` | written for this repo from the upstream MIT text, **Copyright (C) 2025 GaoXanSheng**; MIT requires this notice to ship with the binary |
+| `APACHE-2.0.txt` | Motu-Z/Zentwik — tuning UI and hardware protocol reference | 9832 B | `1CBC62E0EE9C204666EEC401447AAA87F219A1D1DDE5817C66EF64276A44AC11` | verbatim Apache-2.0 text |
+| `ISC-Lucide.txt` | Lucide Icons and Contributors — 灯效列表图标 | 3208 B | `B495047BD93A9B06913511076F504DABA17D5BBEB3E0650F3BB53A4220329C57` | verbatim `lucide-icons/lucide:LICENSE` |
 
 `LGPL-2.1.txt` is also the file referred to, under its upstream name, as `COPYING.PawnIO.txt` by the
 previous release's installer. When restoring that
@@ -37,3 +39,7 @@ but ship **one** of them, because the module is embedded and therefore conveyed.
 4. Anything added here must also be listed in `..\THIRD-PARTY-NOTICES.md` **and** in the end-user
    notice at `..\installer-src\files\THIRD_PARTY_NOTICES,1.txt` / `,2.txt`, **and** added to
    `..\installer-src\install_script.iss` so it actually reaches `{app}\`.
+
+TopLapRGB 的灯效算法、颜色运算与布局解析源码集成于 Desktop/LightingPreviewEffects，基于 a2d4190c3f8bc7f08eef124b4f922f1fd5e73fb2，使用 APACHE-2.0.txt 所列许可。
+
+TopLapRGB 后端基于 757f7fcc07，源码位于 TopLapRGB/Upstream，运行时、驱动和依赖部署到安装目录 TopLapRGB。许可及第三方声明随组件分发。

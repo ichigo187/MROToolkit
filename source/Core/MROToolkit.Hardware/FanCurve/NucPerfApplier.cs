@@ -1,4 +1,4 @@
-// NUC/UMI 自定义档：功耗、GPU、风扇开关一次下发（后端）。
+﻿// NUC/UMI 自定义档：功耗、GPU、风扇开关一次下发（后端）。
 using MROToolkit.Mode;
 
 namespace MROToolkit.Hardware
@@ -25,11 +25,8 @@ namespace MROToolkit.Hardware
 				out string detail);
 			bool rampOk = NucFanTable.TrySetFanRamp(
 				edited.FanSwitchSpeedOn == true, edited.FanSwitchSpeedMs ?? 300, out string rampDetail);
-			bool curveOn = edited.FanCurveOn != false
-				&& (edited.CpuFanDuty != null || edited.GpuFanDuty != null);
-			bool isolatedOk = NucFanTable.TrySetFanIsolated(curveOn, out string isolatedDetail);
-			ok = ok && rampOk && isolatedOk && gpuOk;
-			detail += " " + rampDetail + " " + isolatedDetail + " " + gpuDetail;
+            ok = ok && rampOk && gpuOk;
+            detail += " " + rampDetail + " " + gpuDetail;
 			return (ok, detail);
 		}
 	}

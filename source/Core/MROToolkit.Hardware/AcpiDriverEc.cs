@@ -69,13 +69,22 @@ internal static class AcpiDriverEc
     }
 
     internal static bool TryReadSmartApcTable(out byte[] table)
+        => TryReadSmartApcTable(out table, out _, out _);
+
+    internal static bool TryReadSmartApcTable(out byte[] table, out int bytesRead, out string detail)
     {
         const byte readCommand = 0xBB;
         table = new byte[12];
+        bytesRead = 0;
+        detail = "";
         lock (Gate)
         {
             using SafeFileHandle handle = CreateFileW(DevicePath, GenericRead | GenericWrite, FileShareReadWrite, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
-            if (handle.IsInvalid) return false;
+            if (handle.IsInvalid)
+            {
+                detail = "无法打开 ACPIDriver，Win32=" + Marshal.GetLastWin32Error();
+                return false;
+            }
 
             byte[] input = { readCommand, 0 };
             byte[] output = new byte[4];
@@ -83,12 +92,15 @@ internal static class AcpiDriverEc
             {
                 input[1] = index;
                 Array.Fill(output, byte.MaxValue);
-                if (!DeviceIoControl(handle, IoctlSmartApcTable, input, 2, output, 4, out uint returned, IntPtr.Zero)
-                    || returned < 1)
+                bool ok = DeviceIoControl(handle, IoctlSmartApcTable, input, 2, output, 4, out uint returned, IntPtr.Zero);
+                int error = ok ? 0 : Marshal.GetLastWin32Error();
+                if (!ok || returned < 1)
                 {
+                    detail = $"索引 {index} 读取失败，返回字节数={returned}，Win32={error}";
                     return false;
                 }
                 table[index] = output[0];
+                bytesRead++;
                 if (index + 1 < table.Length) System.Threading.Thread.Sleep(10);
             }
             return true;
@@ -171,6 +183,11 @@ internal static class AcpiDriverEc
         {
             return false;
         }
+        if (EcWriteGuard.Blocks(address))
+        {
+            EcWriteGuard.Report(address, value);
+            return false;
+        }
         lock (Gate)
         {
             using SafeFileHandle handle = CreateFileW(DevicePath, GenericRead | GenericWrite, FileShareReadWrite, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
@@ -183,11 +200,11 @@ internal static class AcpiDriverEc
             BitConverter.GetBytes((uint)value).CopyTo(input, 4);
             byte[] output = new byte[4];
             bool ok = DeviceIoControl(handle, IoctlEcWrite, input, 8, output, 4, out _, IntPtr.Zero);
-            // 写寄存器追踪：同一「地址+值」只记一行，翻日志就能看出我们到底动了哪个字节。
+            // 写寄存器追踪：同一「地址+值」只记一行，翻日志就能看出程序到底动了哪个字节。
             string mark = "ecw-" + address + "-" + value;
-            if (Logger.TryMarkChanged(mark, mark))
+            if (Logger.TryMarkChanged(mark, ok ? "成功" : "失败"))
             {
-                Logger.WriteError("[ec-write] 0x" + address.ToString("X3") + " ← 0x" + value.ToString("X2") + (ok ? "" : "（写入失败）"));
+                Logger.WriteLine("[ec-write] 0x" + address.ToString("X3") + " ← 0x" + value.ToString("X2") + (ok ? "" : "（写入失败）"));
             }
             return ok;
         }

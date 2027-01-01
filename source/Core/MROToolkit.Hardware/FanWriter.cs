@@ -6,7 +6,7 @@ using System.Threading;
 
 namespace MROToolkit.Hardware;
 
-/// <summary>⭐ 写通道（⛔ 不代表 SMU 邮箱命令；`SmuEcLpc` 实为 LPC 端口 I/O）✅</summary>
+/// <summary> 写通道（ 不代表 SMU 邮箱命令；`SmuEcLpc` 实为 LPC 端口 I/O）</summary>
 internal enum FanWriteChannel
 {
 	None,
@@ -16,7 +16,7 @@ internal enum FanWriteChannel
 	VendorEc
 }
 
-/// <summary>⭐⭐ 风扇写入统一门面（ACPI EC → LPC；回读校验/恢复都在内部）✅。</summary>
+/// <summary> 风扇写入统一门面（ACPI EC → LPC；回读校验/恢复都在内部）。</summary>
 internal enum FanApplyResult
 {
 	Failed,
@@ -86,7 +86,7 @@ internal static class FanWriter
 	private static string FormatMask(int value, bool valid = true) => valid && value >= 0 ? "0x" + value.ToString("X2") : "读不到";
 
 	/// <summary>
-	/// 接管位能不能写：声明表说这机型有风扇写入通道，或本机是已实证模具；未知机型一律不写。
+	/// 接管位能不能写：声明表说这机型有风扇写入通道，或当前设备是已实证模具；未知机型一律不写。
 	/// <para>地址表没验证过的机器上盲写接管位，会让固件和软件同时管风扇。</para>
 	/// </summary>
 	internal static bool TakeoverWriteAllowed(out string reason)
@@ -111,7 +111,7 @@ internal static class FanWriter
 
 	private const int ManualBits = 0x0A;
 
-	private static bool TrySetManualMaskOn(FanWriteChannel channel, bool manual, out string detail, out bool requestAccepted)
+	private static bool TrySetManualMaskOn(FanWriteChannel channel, bool manual, out string detail, out bool requestAccepted, bool refresh = false)
 	{
 		requestAccepted = false;
 		int wantedBits = manual ? ManualBits : 0;
@@ -123,7 +123,7 @@ internal static class FanWriter
 				return false;
 			}
 			byte wanted = (byte)((before & ~ManualBits) | wantedBits);
-			requestAccepted = before == wanted || BaolongdaVendorEc.TryWriteByte(0xB20, wanted);
+			requestAccepted = (!refresh && before == wanted) || BaolongdaVendorEc.TryWriteByte(0xB20, wanted);
 			bool read = BaolongdaVendorEc.TryReadByte(0xB20, out byte immediate);
 			Thread.Sleep(120);
 			bool readSettled = BaolongdaVendorEc.TryReadByte(0xB20, out byte settled);
@@ -136,12 +136,12 @@ internal static class FanWriter
 		}
 		if (channel == FanWriteChannel.AcpiEc)
 		{
-			return EcPortIo.TryWriteAcpiFanManualMask(manual, manual, out _, out detail);
+			return EcPortIo.TryWriteAcpiFanManualMask(manual, manual, out _, out detail, refresh);
 		}
 		return SmuEcAccess.TryWriteManualMask(manual, manual, out detail);
 	}
 
-	internal static FanApplyResult ApplyManualTargets(int fan1Units, int fan2Units, out string detail, bool forBoost = false)
+	internal static FanApplyResult ApplyManualTargets(int fan1Units, int fan2Units, out string detail, bool forBoost = false, bool preferAcpiBoost = false)
 	{
 		lock (WriteGate)
 		{
@@ -154,16 +154,20 @@ internal static class FanWriter
 				detail = "接管时拒绝写入零转速目标";
 				return FanApplyResult.Failed;
 			}
-			if (forBoost && _controlChannel == FanWriteChannel.AcpiEc)
+			// 切换控制通道前，先确认原有接管已交回。
+			bool acpiBoost = forBoost && preferAcpiBoost && EcPortIo.TryReadEcIdentityAcpi(out _, out _, out _);
+			if (forBoost && _controlChannel != FanWriteChannel.None
+				&& (_controlChannel == FanWriteChannel.AcpiEc) != acpiBoost)
 			{
-				if (!TryReleaseOn(_controlChannel, out detail))
+				if (!TryReleaseBoostToFirmware(out detail, onlyIfOwned: true))
 				{
 					return FanApplyResult.Failed;
 				}
-				_controlChannel = FanWriteChannel.None;
 			}
+			FanWriteChannel vendorFallback = FanWriteChannel.None;
+			string vendorFallbackDetail = "";
 			detail = "没有可读接管位的 EC 通道";
-			foreach (FanWriteChannel channel in ControlCandidates(allowAcpiEc: !forBoost))
+			foreach (FanWriteChannel channel in ControlCandidates(allowAcpiEc: !forBoost, acpiBoost: acpiBoost))
 			{
 				if (!TryReadMaskOn(channel, out _))
 				{
@@ -175,25 +179,34 @@ internal static class FanWriter
 				string mask = "目标回读未通过，未申请接管";
 				bool requestAccepted = false;
 				bool ok = targetsOk && TrySetManualMaskOn(channel, manual: true, out mask, out requestAccepted);
-				detail = "通道=" + ChannelName(channel) + " · " + targets + " · " + mask;
+				string channelDetail = "通道=" + ChannelName(channel) + " · " + targets + " · " + mask;
 				if (ok)
 				{
+					detail = channelDetail;
 					_preferred = channel;
 					return FanApplyResult.TakeoverVerified;
 				}
-				// 厂商窗口的接管位回读可能不一致；目标回读通过即先接管，效果由转速与后续重申核实。
+				// 厂商窗口接管位回读未确认时继续尝试下一通道；全部失败才保留按目标回读接管的兼容结果。
 				if (channel == FanWriteChannel.VendorEc && targetsOk && requestAccepted)
 				{
-					_preferred = channel;
-					return FanApplyResult.TargetsVerified;
+					vendorFallback = channel;
+					vendorFallbackDetail = channelDetail;
+					detail = channelDetail;
+					continue;
 				}
 				bool released = TryReleaseOn(channel, out string release);
 				if (released)
 				{
 					_controlChannel = FanWriteChannel.None;
 				}
-				detail += " · 回退确认=" + released + " · " + release;
-				return FanApplyResult.Failed;
+				detail = channelDetail + " · 回退确认=" + released + " · " + release;
+			}
+			if (vendorFallback != FanWriteChannel.None)
+			{
+				_controlChannel = vendorFallback;
+				_preferred = vendorFallback;
+				detail = vendorFallbackDetail + " · 其他通道未确认，按目标回读继续接管";
+				return FanApplyResult.TargetsVerified;
 			}
 			return FanApplyResult.Failed;
 		}
@@ -216,11 +229,9 @@ internal static class FanWriter
 			}
 			bool targets = TryWriteTargetsOn(_controlChannel, Math.Min(fan1Units, 68), Math.Min(fan2Units, 68), out string targetDetail);
 			string maskDetail = "目标未写入，未申请接管";
-			bool accepted = false;
-			bool mask = targets && TrySetManualMaskOn(_controlChannel, manual: true, out maskDetail, out accepted);
-			detail = "通道=" + ChannelName(_controlChannel) + " · " + targetDetail + " · " + maskDetail
-				+ (mask || !accepted ? "" : " · 接管位回读未确认，按已接受的写入保持");
-			return targets && (mask || accepted);
+			bool mask = targets && TrySetManualMaskOn(_controlChannel, manual: true, out maskDetail, out _, refresh: true);
+			detail = "通道=" + ChannelName(_controlChannel) + " · " + targetDetail + " · " + maskDetail;
+			return targets && mask;
 		}
 	}
 
@@ -415,7 +426,7 @@ internal static class FanWriter
 		return false;
 	}
 
-	/// <summary>⭐ 交回后校验：掩码位已清 + 目标 0 + WMI 13 观察 ≤3 s；低于 800 RPM ⇒ 不安全 ✅。</summary>
+	/// <summary> 交回后校验：掩码位已清 + 目标 0 + WMI 13 观察 ≤3 s；低于 800 RPM ⇒ 不安全。</summary>
 	private static bool VerifyReleased(FanWriteChannel channel, int cpuTempC, int gpuTempC, out string verifyDetail, out int minRpm, out int maxRpm, out double waitedSeconds)
 	{
 		minRpm = -1;
@@ -493,7 +504,7 @@ internal static class FanWriter
 	}
 
 	/// <summary>
-	/// 交回前的预热：掩码仍置位（我们正接管）且转速低于 1200 RPM 时，先写一个 50% 目标把风扇带起来，
+	/// 交回前的预热：掩码仍置位（程序正接管）且转速低于 1200 RPM 时，先写一个 50% 目标把风扇带起来，
 	/// 保持 PreSpinHoldMs 后再走交回流程。掩码本来就没置位（风扇一直在 EC 手上）⇒ 一个字节都不写。
 	/// </summary>
 	private static void PreSpinBeforeRelease(FanWriteChannel channel, int preMask)
@@ -557,7 +568,7 @@ internal static class FanWriter
 		return idx < 0 ? channelDetail : channelDetail.Substring(idx);
 	}
 
-	/// <summary>⭐ 只读：两路转速字节 0xC834/0xC835（≈RPM/100，稳定读；ACPI 优先）✅。</summary>
+	/// <summary> 只读：两路转速字节 0xC834/0xC835（≈RPM/100，稳定读；ACPI 优先）。</summary>
 	internal static bool TryReadRpmUnits(out int fan1Units, out int fan2Units, out string detail)
 	{
 		fan1Units = -1;
@@ -634,8 +645,13 @@ internal static class FanWriter
 			return TryReleaseToFirmwareCore(out detail, cpuTempC, gpuTempC);
 		}
 	}
-	private static System.Collections.Generic.IEnumerable<FanWriteChannel> ControlCandidates(bool allowAcpiEc = true)
+	private static System.Collections.Generic.IEnumerable<FanWriteChannel> ControlCandidates(bool allowAcpiEc = true, bool acpiBoost = false)
 	{
+		if (acpiBoost)
+		{
+			yield return FanWriteChannel.AcpiEc;
+			yield break;
+		}
 		if (_controlChannel != FanWriteChannel.None)
 		{
 			yield return _controlChannel;
@@ -644,7 +660,6 @@ internal static class FanWriter
 		if (BaolongdaVendorEc.IsBaolongdaMold && BaolongdaVendorEc.EnsureReady())
 		{
 			yield return FanWriteChannel.VendorEc;
-			yield break;
 		}
 		yield return FanWriteChannel.SmuEcLpc;
 		if (allowAcpiEc)
@@ -666,12 +681,12 @@ internal static class FanWriter
 }
 
 /// <summary>
-/// ⭐⭐ 闸门配置：`%APPDATA%\MechrevoLite\fan_ec_verified.cfg` ✅。
-/// <para>⭐ 默认无文件 ⇒ 未验证 ⇒ UI 隐藏；只有 `--fan-smu-ec-test` 验证通过才写 `fan_ec_verified_30=1`/`_40=1`（或通用 `fan_ec_verified=1`）✅</para>
+///  闸门配置：`%APPDATA%\MechrevoLite\fan_ec_verified.cfg`。
+/// <para> 默认无文件 ⇒ 未验证 ⇒ UI 隐藏；只有 `--fan-smu-ec-test` 验证通过才写 `fan_ec_verified_30=1`/`_40=1`（或通用 `fan_ec_verified=1`）</para>
 /// </summary>
 internal static class FanEcVerifyStore
 {
-	// ⭐ 进程内缓存（⭐ 属性/闭环每 tick 都会查闸门 ⇒ ⛔ 不能每次读文件）✅
+	//  进程内缓存（ 属性/闭环每 tick 都会查闸门 ⇒ 不能每次读文件）
 	private static bool? _cached30;
 
 	private static bool? _cached40;
@@ -681,7 +696,7 @@ internal static class FanEcVerifyStore
 		return Path.Combine(SettingsBackup.RoamingDirectory, "fan_ec_verified.cfg");
 	}
 
-	/// <summary>⭐ 读“已验证”标记（默认 false；文件不存在/读失败都按 false；进程内缓存）✅</summary>
+	/// <summary> 读“已验证”标记（默认 false；文件不存在/读失败都按 false；进程内缓存）</summary>
 	internal static bool Load(bool is30Series)
 	{
 		bool? cached = is30Series ? _cached30 : _cached40;
@@ -750,7 +765,7 @@ internal static class FanEcVerifyStore
 		return result;
 	}
 
-	/// <summary>⭐ 写“已验证”标记（仅验证命令调用；⛔ 产品运行期不写）✅</summary>
+	/// <summary> 写“已验证”标记（仅验证命令调用；产品运行期不写）</summary>
 	internal static bool Save(bool is30Series, bool verified, out string detail)
 	{
 		detail = "";
@@ -766,7 +781,7 @@ internal static class FanEcVerifyStore
 			File.WriteAllText(path,
 				"# MROToolkit fan EC verification (written by a verification command only)\n"
 				+ key + "=" + (verified ? "1" : "0") + "\n");
-			// ⭐ 更新进程内缓存（保存后当前进程立即可见；UI 仍需重启才重新读闸门）✅
+			//  更新进程内缓存（保存后当前进程立即可见；UI 仍需重启才重新读闸门）
 			if (is30Series)
 			{
 				_cached30 = verified;
@@ -785,13 +800,13 @@ internal static class FanEcVerifyStore
 		}
 	}
 
-	/// <summary>⭐ 验证标记文件路径（⭐ `--fan-gate-status` 只读展示用）✅</summary>
+	/// <summary> 验证标记文件路径（ `--fan-gate-status` 只读展示用）</summary>
 	internal static string GetConfigPath()
 	{
 		return ConfigPath();
 	}
 
-	/// <summary>⭐ 标记文件是否存在（⭐ 只读）✅</summary>
+	/// <summary> 标记文件是否存在（ 只读）</summary>
 	internal static bool MarkerExists()
 	{
 		try
@@ -805,8 +820,8 @@ internal static class FanEcVerifyStore
 	}
 
 	/// <summary>
-	/// ⭐⭐ 2026-10-18（本机：`--fan-ec-test` 成功也要放行 UI）：⭐ **两个验证命令共用的写标记函数** ✅。
-	/// <para>⛔ 只在验证判定 True 时由命令调用；⛔ 产品运行期不写；⭐ 日志固定一行 ✅</para>
+	///  （当前设备：`--fan-ec-test` 成功也要放行 UI）：两个验证命令共用的写标记函数。
+	/// <para> 只在验证判定 True 时由命令调用；产品运行期不写；日志固定一行 </para>
 	/// </summary>
 	internal static bool MarkVerifiedFromTest(bool is30Series, out string detail)
 	{

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.Windows;
 using System.Windows.Controls;
@@ -6,15 +6,13 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using MROToolkit;
 using MROToolkit.Desktop.Services;
-
 using MROToolkit.Desktop.Resources;
 namespace MROToolkit.Desktop;
 
 public partial class LightEditorWindow : Window
 {
-    private static readonly int[] WideColorPresetIndexes =
-        Enumerable.Range(1, ColorPickerWindow.PresetColors.Count).ToArray();
     private readonly string _topic;
+    private readonly System.Diagnostics.Stopwatch _singleZonePreviewClock = System.Diagnostics.Stopwatch.StartNew();
     private OriginalStyleWindow? _powerOwner;
     private bool _powerEditPending;
     private bool _closed;
@@ -33,14 +31,17 @@ public partial class LightEditorWindow : Window
     private int _colorArgb;
     private int _monochromeIndex = 4;
     private bool _usePresetColor;
+    private InlineColorPicker? _colorPicker;
     private int[] _mixColors = (int[])LightChannelSettings.DefaultMixColors.Clone();
+    private readonly bool _fourZone;
+    private int[] _zoneColors = [];
     private bool _gradeBrightness;
     private readonly bool _keyboard;
     private bool _gradeColors;
     private bool _wujieWhite;
     private bool _wmiWhite;
     private bool _logoGrade;
-    /// <summary>⭐ 2026-10-26（task-17 · 宽屏白色背光入口）：白色背光键盘只有 电源 + 2 档亮度，没有灯效/颜色/速度 ✅。</summary>
+    /// <summary> （ · 宽屏白色背光入口）：白色背光键盘只有 电源 + 2 档亮度，没有灯效/颜色/速度。</summary>
     private readonly bool _whiteBacklightOnly;
     private readonly bool _nucSingleZone;
     /// <summary>EC 模式（GCU 离线）下的键盘编辑器：不走 GCU 服务，直接写 EC。</summary>
@@ -51,23 +52,43 @@ public partial class LightEditorWindow : Window
     private readonly bool _hideSpeedForNucLightbar;
     private int _lightMax = 4;
     private readonly DispatcherTimer _applyTimer = new() { Interval = TimeSpan.FromMilliseconds(450) };
-    /// <summary>速度滑块专用防抖：松手后再等 550ms 才下发（拖动中⛔ 不重启轮播）。</summary>
+    /// <summary>速度滑块专用防抖：松手后再等 550ms 才下发（拖动中 不重启轮播）。</summary>
     private readonly DispatcherTimer _speedApplyTimer = new() { Interval = TimeSpan.FromMilliseconds(550) };
     private bool _speedDragging;
     private bool _suppressAutoApply;
     private bool _applying;
+    private readonly Grid _directionRow = new() { Margin = new Thickness(0, 0, 0, 8) };
+    private readonly ComboBox _directionCombo = new();
     private bool _inline;
     private bool _pendingAutoApply;
-
     public LightEditorWindow(string topic, string title, (string Effect, string Name)[] effects, bool whiteBacklightOnly = false,
         Func<string, string, int, int, int, bool, Task<bool>>? applyIntent = null)
     {
         InitializeComponent();
         MROToolkit.Desktop.Services.EcTakeoverInteraction.Attach(this);
+        _colorPicker = new InlineColorPicker();
+        _colorPicker.ColorChanged += OnColorPickerChanged;
+        ColorPickerHost.Children.Add(_colorPicker);
         bool keyboard = string.Equals(topic, LightingTopics.Keyboard, StringComparison.Ordinal);
-        bool welcomeSupported = !keyboard || (!whiteBacklightOnly && WpfBackend.SupportsFirmwareWelcome);
+        _topic = topic;
+        _effects = effects;
+        _applyIntent = applyIntent;
+        _whiteBacklightOnly = whiteBacklightOnly && keyboard;
+        _keyboard = keyboard;
+        _fourZone = _keyboard && WpfBackend.IsFourZoneKeyboard();
+        _ecExperimentKeyboard = _keyboard && MROToolkit.Desktop.Services.WpfBackend.EcKbdActive;
+        _nucSingleZone = _keyboard && !_fourZone && WpfBackend.KeyboardKindOverride is "auto" or "single"
+            && ((WpfBackend.MachineIsNucOnly
+                    && MROToolkit.Desktop.Services.WpfBackend.rgb?.IsConnected != true
+                    && MROToolkit.Desktop.Services.WpfBackend.NucKbdIsSingleZone())
+                // EC 模式的同方单区键盘与 NUC 单区同一套 EC 写法。
+                || MROToolkit.Desktop.Services.WpfBackend.EcKbdIsSingleZone);
+        bool singleZone = _keyboard && !_fourZone
+            && (WpfBackend.IsSingleZoneRgbKeyboard() || _nucSingleZone);
+        bool welcomeSupported = !keyboard || (!whiteBacklightOnly && !_fourZone && !singleZone && WpfBackend.SupportsFirmwareWelcome);
         WelcomeAutoCheck.IsChecked = MROToolkit.AppConfig.Is("welcome_auto");
         WelcomeAutoCheck.IsEnabled = welcomeSupported;
+        WelcomeAutoCheck.Visibility = keyboard && !welcomeSupported ? Visibility.Collapsed : Visibility.Visible;
         WelcomeButton.IsEnabled = welcomeSupported;
         if (keyboard)
         {
@@ -75,20 +96,8 @@ public partial class LightEditorWindow : Window
             WelcomeButton.Visibility = welcomeSupported ? Visibility.Visible : Visibility.Collapsed;
         }
         ManualResetButton.Content = WpfStrings.L("恢复默认六色", "Restore default six colors");
-        _topic = topic;
-        _effects = effects;
-        _applyIntent = applyIntent;
-        _whiteBacklightOnly = whiteBacklightOnly && string.Equals(topic, "Keyboard/Ctrl", StringComparison.Ordinal);
-        _keyboard = string.Equals(topic, "Keyboard/Ctrl", StringComparison.Ordinal);
-        _ecExperimentKeyboard = _keyboard && MROToolkit.Desktop.Services.WpfBackend.EcKbdActive;
-        _nucSingleZone = _keyboard
-            && ((WpfBackend.MachineIsNucOnly
-                    && MROToolkit.Desktop.Services.WpfBackend.rgb?.IsConnected != true
-                    && MROToolkit.Desktop.Services.WpfBackend.NucKbdIsSingleZone())
-                // EC 模式的同方单区键盘与 NUC 单区同一套 EC 写法。
-                || MROToolkit.Desktop.Services.WpfBackend.EcKbdIsSingleZone);
         _hideSpeedForNucLightbar = string.Equals(topic, "HidLightbar/Ctrl", StringComparison.Ordinal)
-            && WpfBackend.MachineIsNucUmiFamily;
+            && WpfBackend.MachineUsesUmiLightbar;
         Title = title;
         TitleText.Text = title;
         bool gen40 = WpfBackend.HasHardware
@@ -98,9 +107,9 @@ public partial class LightEditorWindow : Window
         _logoGrade = gen40 && string.Equals(topic, "HidLightbar_Logo/Ctrl", StringComparison.Ordinal);
         bool lightbarGrade = gen40 && string.Equals(topic, "HidLightbar/Ctrl", StringComparison.Ordinal);
         _gradeColors = _logoGrade || lightbarGrade;
-        // ⭐ 2026-11-19（本机）：HID 单键键盘亮度是连续的 0..100 ⇒ 键盘通道按百分比编辑；
+        //  （当前设备）：HID 单键键盘亮度是连续的 0..100 ⇒ 键盘通道按百分比编辑；
         //   EC / 白色背光 / 宝龙达仍按档位（_gradeBrightness 语义不变）。
-        _hidContinuousLight = _keyboard && MROToolkit.Desktop.Services.WpfBackend.IsHidKeyboardNow();
+        _hidContinuousLight = _keyboard && !_fourZone && MROToolkit.Desktop.Services.WpfBackend.IsHidKeyboardNow();
         _gradeBrightness = (_keyboard && !_hidContinuousLight) || _logoGrade;
         LightSlider.Minimum = 0;
         LightSlider.Maximum = _gradeBrightness ? 4 : 100;
@@ -130,7 +139,7 @@ public partial class LightEditorWindow : Window
                 + " statusSeen=" + statusSeen
                 + " solution=" + solution
                 + " keyboard=" + _keyboard);
-            // task-17 白色背光实际只有 2 档（暗/亮），不是 4 档；
+            //  白色背光实际只有 2 档（暗/亮），不是 4 档；
             // 旧注释/旧范围写成 0..4 会让 UI 出现第 3/4 档但下发无效。
             if (_whiteBacklightOnly)
             {
@@ -153,7 +162,8 @@ public partial class LightEditorWindow : Window
                     // HID 单键键盘：滑块与内部值都按 0..100 连续走。
                     _lightMax = 100;
                 }
-                LightSlider.Minimum = !_hidContinuousLight && (_nucSingleZone || WpfBackend.IsSingleZoneRgbKeyboard()) ? 1 : 0;
+                LightSlider.Minimum = !_hidContinuousLight
+                    && (WpfBackend.KeyboardBrightnessMin() > 0 || _nucSingleZone || WpfBackend.IsSingleZoneRgbKeyboard()) ? 1 : 0;
                 LightSlider.Maximum = _lightMax;
             }
         }
@@ -169,6 +179,19 @@ public partial class LightEditorWindow : Window
         SpeedSlider.SmallChange = 1;
         SpeedSlider.LargeChange = 1;
         _settings = MROToolkit.Desktop.Services.WpfBackend.LoadLightChannelSettings(topic, effects.Length > 0 ? effects[0].Effect : "Single");
+        _directionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(110) });
+        _directionRow.ColumnDefinitions.Add(new ColumnDefinition());
+        _directionRow.Children.Add(new TextBlock { Text = WpfStrings.LightingDirection, VerticalAlignment = VerticalAlignment.Center });
+        _directionCombo.Style = (Style)FindResource("RoundCombo");
+        _directionCombo.Items.Add(new ComboBoxItem { Content = WpfStrings.LightingLeftRight, Tag = "LeftRight" });
+        _directionCombo.Items.Add(new ComboBoxItem { Content = WpfStrings.LightingRightLeft, Tag = "RightLeft" });
+        _directionCombo.SelectedIndex = _settings.Direction == "RightLeft" ? 1 : 0;
+        _directionCombo.SelectionChanged += (_, _) => ScheduleAutoApply();
+        Grid.SetColumn(_directionCombo, 1);
+        _directionRow.Children.Add(_directionCombo);
+        Grid.SetRow(_directionRow, EditorRows.RowDefinitions.Count);
+        EditorRows.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        EditorRows.Children.Add(_directionRow);
         _light = _hidContinuousLight
             ? Math.Clamp(_settings.RestoreBrightnessPercent, 0, 100)
             : Math.Clamp(_settings.Light, (int)LightSlider.Minimum, (int)LightSlider.Maximum);
@@ -202,6 +225,8 @@ public partial class LightEditorWindow : Window
         _monochromeIndex = Math.Clamp(_settings.MonochromeIndex, 1, 29);
         _usePresetColor = _settings.UsePresetColor;
         _colorArgb = _settings.EffectiveColorArgb();
+        _zoneColors = _settings.ZoneColors is { Length: 4 } zones ? (int[])zones.Clone()
+            : [_colorArgb, _colorArgb, _colorArgb, _colorArgb];
         if (_settings.ManualIndexes is { Length: >= 6 } manual)
         {
             _manualIndexes = (int[])manual.Clone();
@@ -214,12 +239,6 @@ public partial class LightEditorWindow : Window
             _mixColors = (int[])mix.Clone();
         }
         PowerCheck.IsChecked = _settings.PowerOn;
-        if (MROToolkit.Desktop.Services.LightPreviewMode.Enabled)
-        {
-            // 预览版：开关固定显示为开，所有下发在 WideApplyLightAsync 短路。
-            _suppressAutoApply = true;
-            PowerCheck.IsChecked = true;
-        }
         if (_ecExperimentKeyboard && MROToolkit.Desktop.Services.WpfBackend.EcKbdTryReadPower(out bool ecPowerOn))
         {
             // EC 模式没有 GCU 状态包，电源/白光亮度以 EC 回读为准。
@@ -253,11 +272,6 @@ public partial class LightEditorWindow : Window
             {
             }
         }
-        if (MROToolkit.Desktop.Services.LightPreviewMode.Enabled)
-        {
-            // 放在 EC 回读之后：预览版必须稳定显示为开，不能被上面的回读覆盖成关。
-            PowerCheck.IsChecked = true;
-        }
         // 后端说这台机型没有可用的亮度档（只能开/关）时不显示亮度行，避免给一个不起作用的滑块。
         if (_keyboard && MROToolkit.Desktop.Services.WpfBackend.EcKbdBrightnessHidden)
         {
@@ -267,7 +281,7 @@ public partial class LightEditorWindow : Window
         {
             if (_whiteBacklightOnly)
             {
-                // 白光键盘没有分区/彩虹，⛔ 不能再挂单分区那套说明和模式标题（会误导）。
+                // 白光键盘没有分区/彩虹，不能再挂单分区那套说明和模式标题（会误导）。
                 HintText.Text = "键盘类型：白光";
                 StatusText.Text = "";
             }
@@ -290,8 +304,8 @@ public partial class LightEditorWindow : Window
         BuildKeyboardExtra();
         if (_whiteBacklightOnly)
         {
-            // ⭐⭐ task-17（宽屏白色背光入口）：白色背光键盘按能力只保留「电源 + 2 档亮度」，
-            //    ⛔ 不显示不支持的 RGB 效果/颜色/速度/七色等控件 ✅
+            //  （宽屏白色背光入口）：白色背光键盘按能力只保留「电源 + 2 档亮度」，
+            //     不显示不支持的 RGB 效果/颜色/速度/七色等控件
             HintText.Text = WpfStrings.LightWhiteKeyboardHint;
             EffectRow.Visibility = Visibility.Collapsed;
             ColorRow.Visibility = Visibility.Collapsed;
@@ -366,27 +380,60 @@ public partial class LightEditorWindow : Window
     internal void PrepareWideInline()
     {
         _inline = true;
+        if (Content is Grid rootElement && rootElement.RowDefinitions.Count > 1)
+        {
+            rootElement.RowDefinitions[1].Height = GridLength.Auto;
+            rootElement.VerticalAlignment = VerticalAlignment.Top;
+        }
         TitleText.Visibility = Visibility.Collapsed;
         HintText.Visibility = Visibility.Collapsed;
         PowerRow.Visibility = Visibility.Collapsed;
         EditorFooter.Visibility = Visibility.Collapsed;
-        EditorRows.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        EditorRows.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        EditorRows.ColumnDefinitions.Clear();
+        EditorRows.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.15, GridUnitType.Star) });
+        EditorRows.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        EditorRows.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.35, GridUnitType.Star) });
+        EditorRows.VerticalAlignment = VerticalAlignment.Top;
         PlaceInlineRow(EffectRow, 0, 0);
         PlaceInlineRow(SpeedRow, 0, 1);
         PlaceInlineRow(BrightnessRow, 0, 2);
+        PlaceInlineRow(_directionRow, 0, 3);
+        Border divider = new()
+        {
+            Width = 1,
+            Background = (System.Windows.Media.Brush)FindResource("CardBorderBrush"),
+            VerticalAlignment = VerticalAlignment.Stretch,
+            Margin = new Thickness(10, 0, 10, 8)
+        };
+        bool whiteKeyboard = _keyboard && (_whiteBacklightOnly || _wmiWhite);
+        if (whiteKeyboard)
+        {
+            divider.Visibility = Visibility.Collapsed;
+            EditorRows.ColumnDefinitions[0].Width = new GridLength(1, GridUnitType.Star);
+            EditorRows.ColumnDefinitions[2].Width = new GridLength(0);
+        }
+        Grid.SetColumn(divider, 1);
+        Grid.SetRow(divider, 0);
+        Grid.SetRowSpan(divider, 3);
+        EditorRows.Children.Add(divider);
         StackPanel colors = new() { Margin = new Thickness(6, 0, 6, 8) };
-        Grid.SetColumn(colors, 1);
-        Grid.SetRowSpan(colors, EditorRows.RowDefinitions.Count);
+        Grid.SetColumn(colors, 2);
+        Grid.SetRowSpan(colors, 3);
         foreach (FrameworkElement row in new FrameworkElement[] { ColorRow, MixRow, KeyboardExtraRow })
         {
             EditorRows.Children.Remove(row);
             colors.Children.Add(row);
         }
         EditorRows.Children.Add(colors);
+        KeyboardExtraRow.Children.Remove(PerKeyPanel);
+        PerKeyPanel.Visibility = Visibility.Collapsed;
+        PlaceInlineRow(PerKeyPanel, 0, 4);
+        EditorRows.Children.Add(PerKeyPanel);
         ColorLabel.Visibility = Visibility.Collapsed;
-        WideColorPresetPanel.Visibility = Visibility.Visible;
-        BuildWideColorPresets();
+        if (_keyboard && !_whiteBacklightOnly && !_wmiWhite)
+        {
+            RefreshKeyboardUi();
+        }
         if (Content is FrameworkElement root)
         {
             root.Margin = new Thickness(0);
@@ -400,40 +447,62 @@ public partial class LightEditorWindow : Window
         element.Margin = new Thickness(6, 0, 6, 8);
     }
 
-    private void BuildWideColorPresets()
+    internal bool PowerOn => PowerCheck.IsChecked == true;
+
+    internal string ConsoleSelectedEffect => SelectedEffect;
+
+    internal bool ConsoleSingleZoneLayout => _keyboard && (WpfBackend.MachineIsBaolongda
+        || _fourZone || _whiteBacklightOnly || _wmiWhite || _nucSingleZone || WpfBackend.IsSingleZoneRgbKeyboard());
+
+    internal Func<System.Windows.Media.Color>? ConsoleSingleZoneColor =>
+        _keyboard && !_whiteBacklightOnly && !_wmiWhite
+        && !_fourZone && (WpfBackend.MachineIsBaolongda || _nucSingleZone || WpfBackend.IsSingleZoneRgbKeyboard())
+            ? ReadSingleZonePreviewColor : null;
+
+    private System.Windows.Media.Color ReadSingleZonePreviewColor()
     {
-        WideColorPresetPanel.Children.Clear();
-        foreach (int index in WideColorPresetIndexes)
+        if (!PowerOn || SelectedEffect is "Off" or "None") return Colors.Black;
+        int argb = SelectedEffect == "Breathing"
+            ? LightChannelSettings.BreathingPalette[Math.Clamp(_breathingIndex, 1, 4) - 1]
+            : _colorArgb;
+        System.Drawing.Color color = System.Drawing.Color.FromArgb(argb);
+        if (SelectedEffect is "Breathing" or "Rainbow" or "Manual")
         {
-            System.Drawing.Color color = ColorPickerWindow.PresetColors[index - 1];
-            Button preset = new()
+            Span<TopLapRgb.Core.RgbColor> palette = stackalloc TopLapRgb.Core.RgbColor[_manualIndexes.Length];
+            for (int i = 0; i < palette.Length; i++)
             {
-                Width = 22,
-                Height = 22,
-                Margin = new Thickness(0, 0, 5, 5),
-                Padding = new Thickness(0),
-                Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(color.A, color.R, color.G, color.B)),
-                BorderBrush = (System.Windows.Media.Brush)FindResource("CardBorderBrush"),
-                BorderThickness = new Thickness(index == _monochromeIndex ? 2 : 1),
-                ToolTip = $"#{color.R:X2}{color.G:X2}{color.B:X2}"
-            };
-            preset.Click += (_, _) =>
+                var entry = System.Drawing.Color.FromArgb(LightChannelSettings.ManualPalette[
+                    Math.Clamp(_manualIndexes[i], 1, LightChannelSettings.ManualPalette.Length) - 1]);
+                palette[i] = new(entry.R, entry.G, entry.B);
+            }
+            string effect = SelectedEffect switch
             {
-                _colorArgb = color.ToArgb();
-                _usePresetColor = true;
-                _monochromeIndex = index;
-                foreach (Button swatch in WideColorPresetPanel.Children.OfType<Button>())
-                {
-                    swatch.BorderThickness = new Thickness(ReferenceEquals(swatch, preset) ? 2 : 1);
-                }
-                UpdateColorButton();
-                ScheduleAutoApply();
+                "Breathing" => "single-breathing", "Manual" => "single-manual", _ => "single-rainbow"
             };
-            WideColorPresetPanel.Children.Add(preset);
+            var sample = SingleZonePreviewEffect.Sample(effect, _singleZonePreviewClock.Elapsed.TotalSeconds,
+                new(color.R, color.G, color.B), palette, _manualInterval);
+            color = System.Drawing.Color.FromArgb(sample.R, sample.G, sample.B);
         }
+        double brightness = Math.Clamp((double)_light / Math.Max(1, _lightMax), 0, 1);
+        return System.Windows.Media.Color.FromRgb((byte)(color.R * brightness),
+            (byte)(color.G * brightness), (byte)(color.B * brightness));
     }
 
-    internal bool PowerOn => PowerCheck.IsChecked == true;
+    internal IReadOnlyList<NativeLightingEffect> ConsoleEffects => _whiteBacklightOnly || _wmiWhite ? [] : _effects
+        .Select(effect => new NativeLightingEffect(effect.Effect, effect.Name, WpfStrings.L("灯效", "Effects"))).ToArray();
+
+    internal void PrepareConsole()
+    {
+        EffectRow.Visibility = Visibility.Collapsed;
+        TitleText.Visibility = Visibility.Collapsed;
+        HintText.Visibility = Visibility.Collapsed;
+    }
+
+    internal void SelectConsoleEffect(string effect)
+    {
+        foreach (ComboBoxItem item in EffectCombo.Items)
+            if (item.Tag as string == effect) { EffectCombo.SelectedItem = item; return; }
+    }
 
     internal void BindPowerIndicator(System.Windows.Controls.Primitives.ToggleButton target)
     {
@@ -465,6 +534,47 @@ public partial class LightEditorWindow : Window
     {
         _powerOwner = owner;
         owner?.ObserveLightPower(_topic, this, ShowPowerFromOwner);
+    }
+
+    internal CheckBox? CreateKeyboardLogoSwitch()
+    {
+        if (!_keyboard || !WpfBackend.MachineIsBaolongda || _powerOwner is not { } owner
+            || WpfBackend.HwOrProgram?.SupportsLogoLight != true
+            || string.Equals(AppConfig.GetString("light_logo_ui"), "hide", StringComparison.OrdinalIgnoreCase))
+            return null;
+        var toggle = new CheckBox
+        {
+            Content = WpfStrings.LightingLogo,
+            Margin = new Thickness(12, 0, 0, 8),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        toggle.SetResourceReference(StyleProperty, "CompactToggleSwitch");
+        owner.ObserveLightPower(LightingTopics.Logo, this, on => toggle.IsChecked = on);
+        toggle.Click += async (_, _) =>
+        {
+            bool requested = toggle.IsChecked == true;
+            toggle.IsEnabled = false;
+            try
+            {
+                bool ok = await owner.WideApplyLightAsync(LightingTopics.Logo, "Single", 4, 0,
+                    System.Drawing.Color.White.ToArgb(), requested);
+                if (ok)
+                {
+                    WpfBackend.SaveLightChannelPower(LightingTopics.Logo, requested, "灯光编辑器");
+                    owner.ShowAppliedLightPower(LightingTopics.Logo, requested);
+                }
+                else toggle.IsChecked = owner.DisplayedLightPower(LightingTopics.Logo) == true;
+                StatusText.Text = ok ? WpfStrings.LightSavedApplied : WpfStrings.LightSavedUnconfirmed;
+            }
+            catch (Exception ex)
+            {
+                toggle.IsChecked = owner.DisplayedLightPower(LightingTopics.Logo) == true;
+                Logger.WriteError("[light-logo] 开关应用失败：" + ex.Message);
+                StatusText.Text = WpfStrings.LightSavedUnconfirmed;
+            }
+            finally { toggle.IsEnabled = true; }
+        };
+        return toggle;
     }
 
     private void ShowPowerFromOwner(bool on)
@@ -524,17 +634,21 @@ public partial class LightEditorWindow : Window
         bool brightnessEnabled = on || (_keyboard && (_wujieWhite || _wmiWhite || _whiteBacklightOnly));
         LightSlider.IsEnabled = brightnessEnabled;
         SpeedSlider.IsEnabled = on;
+        _directionRow.IsEnabled = on;
         EffectRow.IsEnabled = on;
         ColorRow.IsEnabled = on;
         MixRow.IsEnabled = on;
         KeyboardExtraRow.IsEnabled = on;
+        PerKeyPanel.IsEnabled = on;
         double dim = on ? 1.0 : 0.45;
         EffectRow.Opacity = dim;
         BrightnessRow.Opacity = brightnessEnabled ? 1.0 : 0.45;
         SpeedRow.Opacity = dim;
+        _directionRow.Opacity = dim;
         ColorRow.Opacity = dim;
         MixRow.Opacity = dim;
         KeyboardExtraRow.Opacity = dim;
+        PerKeyPanel.Opacity = dim;
     }
 
     private void ManualReset_Click(object sender, RoutedEventArgs e)
@@ -555,6 +669,13 @@ public partial class LightEditorWindow : Window
 
     private void ResetMix_Click(object sender, RoutedEventArgs e)
     {
+        if (_fourZone && SelectedEffect == "Single")
+        {
+            _zoneColors = [_colorArgb, _colorArgb, _colorArgb, _colorArgb];
+            RefreshColorUi();
+            ScheduleAutoApply();
+            return;
+        }
         _mixColors = (int[])LightChannelSettings.DefaultMixColors.Clone();
         try
         {
@@ -621,9 +742,11 @@ public partial class LightEditorWindow : Window
 
     private void RefreshColorUi()
     {
+        _directionRow.Visibility = LightingCatalog.SupportsDirection(_topic, SelectedEffect)
+            ? Visibility.Visible : Visibility.Collapsed;
         if (_whiteBacklightOnly)
         {
-            // ⭐ task-17：白色背光只有开/关 + 2 档亮度，没有任何 RGB 颜色/效果行 ✅
+            // 白色背光只有开/关 + 2 档亮度，没有任何 RGB 颜色/效果行
             ColorRow.Visibility = Visibility.Collapsed;
             MixRow.Visibility = Visibility.Collapsed;
             SpeedRow.Visibility = Visibility.Collapsed;
@@ -631,6 +754,11 @@ public partial class LightEditorWindow : Window
             return;
         }
         string effect = SelectedEffect;
+        if (_fourZone)
+        {
+            RefreshFourZoneColors(effect);
+            return;
+        }
         if (_keyboard)
         {
             MixRow.Visibility = Visibility.Collapsed;
@@ -646,7 +774,7 @@ public partial class LightEditorWindow : Window
                     && (!keyboardBreathing || !firmwareSingleZone)
                     && KeyboardFirmwareEffects.IsSingleColorEffect(effect));
             ColorRow.Visibility = colorVisible ? Visibility.Visible : Visibility.Collapsed;
-            UpdateColorButton();
+            SyncColorPicker();
             RefreshKeyboardUi();
             return;
         }
@@ -658,19 +786,14 @@ public partial class LightEditorWindow : Window
             MixRow.Visibility = mode == 7 ? Visibility.Visible : Visibility.Collapsed;
             if (mode == 7)
             {
+                MixGrid.Columns = 7;
+                MixGrid.HorizontalAlignment = HorizontalAlignment.Left;
                 MixGrid.Children.Clear();
                 for (int i = 0; i < 7; i++)
                 {
                     System.Drawing.Color c = System.Drawing.Color.FromArgb(_mixColors[i]);
-                    Button swatch = new()
-                    {
-                        Height = 26,
-                        Margin = new Thickness(2),
-                        Padding = new Thickness(0),
-                        Tag = i,
-                        Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(c.A, c.R, c.G, c.B)),
-                        ToolTip = $"#{c.R:X2}{c.G:X2}{c.B:X2}"
-                    };
+                    Button swatch = InlineColorPicker.CreatePresetButton(c);
+                    swatch.Tag = i;
                     swatch.Click += Mix_Click;
                     MixGrid.Children.Add(swatch);
                 }
@@ -684,7 +807,7 @@ public partial class LightEditorWindow : Window
                 : Visibility.Collapsed;
             MixRow.Visibility = Visibility.Collapsed;
         }
-        UpdateColorButton();
+        SyncColorPicker();
         RefreshKeyboardUi();
     }
 
@@ -700,15 +823,8 @@ public partial class LightEditorWindow : Window
             int index = i;
             System.Drawing.Color c = System.Drawing.Color.FromArgb(
                 LightChannelSettings.ManualPalette[Math.Clamp(_manualIndexes[i], 1, 29) - 1]);
-            Button button = new()
-            {
-                Height = 26,
-                Margin = new Thickness(2),
-                Padding = new Thickness(0),
-                Tag = index,
-                Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(c.A, c.R, c.G, c.B)),
-                ToolTip = $"#{c.R:X2}{c.G:X2}{c.B:X2}"
-            };
+            Button button = InlineColorPicker.CreatePresetButton(c);
+            button.Tag = index;
             button.Click += ManualColor_Click;
             ManualPaletteGrid.Children.Add(button);
         }
@@ -717,18 +833,39 @@ public partial class LightEditorWindow : Window
         {
             int index = i;
             System.Drawing.Color c = System.Drawing.Color.FromArgb(LightChannelSettings.BreathingPalette[i]);
-            Button button = new()
-            {
-                Height = 26,
-                Margin = new Thickness(2),
-                Padding = new Thickness(0),
-                Tag = index + 1,
-                Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(c.A, c.R, c.G, c.B)),
-                ToolTip = WpfStrings.LightEditorWindow_xaml_ToolTip + (index + 1)
-            };
+            Button button = InlineColorPicker.CreatePresetButton(c);
+            button.Tag = index + 1;
             button.Click += BreathColor_Click;
             BreathGrid.Children.Add(button);
         }
+    }
+
+    private void RefreshFourZoneColors(string effect)
+    {
+        bool fixedColor = KeyboardFirmwareEffects.IsFourZoneSingleColor(WpfBackend.HwOrProgram?.Capabilities?.KeyboardType ?? 0);
+        bool zones = effect == "Single";
+        bool palette = effect is "Wave" or "Mix" or "Flash";
+        ColorRow.Visibility = !fixedColor && effect == "Breathing" ? Visibility.Visible : Visibility.Collapsed;
+        MixRow.Visibility = !fixedColor && (zones || palette) ? Visibility.Visible : Visibility.Collapsed;
+        MixLabel.Text = zones ? WpfStrings.L("分区颜色（从左至右）", "Zone colors (left to right)")
+            : WpfStrings.L("灯效颜色", "Effect colors");
+        MixGrid.Columns = zones ? 4 : 7;
+        MixGrid.Children.Clear();
+        int[] colors = zones ? _zoneColors : _mixColors;
+        for (int i = 0; i < colors.Length; i++)
+        {
+            System.Drawing.Color color = System.Drawing.Color.FromArgb(colors[i]);
+            var swatch = new Button
+            {
+                Height = 28, Margin = new Thickness(2), Padding = new Thickness(0), Tag = i,
+                Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(color.R, color.G, color.B)),
+                ToolTip = zones ? WpfStrings.L("分区 ", "Zone ") + (i + 1) : $"#{color.R:X2}{color.G:X2}{color.B:X2}"
+            };
+            swatch.Click += Mix_Click;
+            MixGrid.Children.Add(swatch);
+        }
+        SyncColorPicker();
+        RefreshKeyboardUi();
     }
 
     private void RefreshKeyboardUi()
@@ -741,6 +878,7 @@ public partial class LightEditorWindow : Window
         KeyboardExtraRow.Visibility = keyboard ? Visibility.Visible : Visibility.Collapsed;
         if (!keyboard)
         {
+            PerKeyPanel.Visibility = Visibility.Collapsed;
             return;
         }
         string effect = SelectedEffect;
@@ -749,7 +887,9 @@ public partial class LightEditorWindow : Window
             && (_nucSingleZone
                 || MROToolkit.Desktop.Services.WpfBackend.IsSingleZoneRgbKeyboard());
         // 单区只有轮播（Manual）有速度概念，单色/彩虹固定速度。
-        SpeedRow.Visibility = _nucSingleZone && manual ? Visibility.Visible : Visibility.Collapsed;
+        SpeedRow.Visibility = _fourZone
+            ? (effect is "Breathing" or "Wave" or "Mix" or "Flash" ? Visibility.Visible : Visibility.Collapsed)
+            : (_nucSingleZone && manual ? Visibility.Visible : Visibility.Collapsed);
         PerKeyPanel.Visibility = manual && !_nucSingleZone ? Visibility.Visible : Visibility.Collapsed;
         ManualPalettePanel.Visibility = manual ? Visibility.Visible : Visibility.Collapsed;
         BreathPanel.Visibility = breathing ? Visibility.Visible : Visibility.Collapsed;
@@ -772,7 +912,9 @@ public partial class LightEditorWindow : Window
         {
             if (BreathGrid.Children[i] is Button button)
             {
-                button.BorderThickness = new Thickness(i + 1 == _breathingIndex ? 2 : 0);
+                bool selected = i + 1 == _breathingIndex;
+                button.BorderThickness = new Thickness(selected ? 2 : 1);
+                button.SetResourceReference(Button.BorderBrushProperty, selected ? "AccentBrush" : "CardBorderBrush");
             }
         }
     }
@@ -866,31 +1008,17 @@ public partial class LightEditorWindow : Window
         return best;
     }
 
-    private void UpdateColorButton()
+    private void SyncColorPicker()
     {
-        System.Drawing.Color c = System.Drawing.Color.FromArgb(_colorArgb);
-        Border swatch = new()
-        {
-            Width = 18,
-            Height = 18,
-            CornerRadius = new CornerRadius(5),
-            BorderBrush = (System.Windows.Media.Brush)FindResource("CardBorderBrush"),
-            BorderThickness = new Thickness(1),
-            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, c.R, c.G, c.B)),
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        TextBlock label = new()
-        {
-            Text = WpfStrings.L("自定义颜色", "Custom color"),
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(8, 0, 0, 0)
-        };
-        ColorButton.Content = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Children = { swatch, label }
-        };
-        ColorButton.ToolTip = $"#{c.R:X2}{c.G:X2}{c.B:X2}";
+        _colorPicker?.SetColor(_colorArgb, _usePresetColor && _monochromeIndex > 0 ? _monochromeIndex : null);
+    }
+
+    private void OnColorPickerChanged(int argb, int? presetIndex)
+    {
+        _colorArgb = argb;
+        _usePresetColor = presetIndex.HasValue;
+        _monochromeIndex = presetIndex ?? 0;
+        ScheduleAutoApply();
     }
 
     private void Effect_Changed(object sender, SelectionChangedEventArgs e)
@@ -909,11 +1037,10 @@ public partial class LightEditorWindow : Window
 
     private void Light_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        // 埋点：拖动滑块到底有没有进到这里（白光键盘常见"拖了没反应"，先分清事件是否到达）。
-        Logger.WriteErrorIfChanged("light-slider-" + (int)Math.Round(e.NewValue),
+        Logger.WriteLineThrottled("light-slider-" + _topic,
             "[light-editor] 亮度滑块=" + (int)Math.Round(e.NewValue) + " · 白光=" + _whiteBacklightOnly
             + " · EC实验=" + _ecExperimentKeyboard + " · 键盘=" + _keyboard
-            + " · 电源勾选=" + (PowerCheck?.IsChecked == true) + " · 已加载=" + IsLoaded);
+            + " · 电源勾选=" + (PowerCheck?.IsChecked == true) + " · 已加载=" + IsLoaded, 30000);
         if (_keyboard)
         {
             _light = Math.Clamp((int)Math.Round(e.NewValue), (int)LightSlider.Minimum, _lightMax);
@@ -969,6 +1096,16 @@ public partial class LightEditorWindow : Window
 
     private void Mix_Click(object sender, RoutedEventArgs e)
     {
+        if (_fourZone && SelectedEffect == "Single")
+        {
+            if (sender is not Button { Tag: int zone } zoneButton || zone < 0 || zone >= 4) return;
+            ColorPickerWindow zonePicker = CreateColorPicker(System.Drawing.Color.FromArgb(_zoneColors[zone]));
+            if (zonePicker.ShowDialog() != true || zonePicker.Result is not System.Drawing.Color zoneColor) return;
+            _zoneColors[zone] = zoneColor.ToArgb();
+            zoneButton.Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(zoneColor.R, zoneColor.G, zoneColor.B));
+            ScheduleAutoApply();
+            return;
+        }
         if (sender is not Button { Tag: int index } button || index < 0 || index >= _mixColors.Length)
         {
             return;
@@ -1025,47 +1162,6 @@ public partial class LightEditorWindow : Window
         StatusText.Text = "欢迎模式灯效已触发";
     }
 
-    private void Color_Click(object sender, RoutedEventArgs e)
-    {
-        if (_inline)
-        {
-            if (ColorPickerWindow.ChooseCustomColor(
-                FindColorPickerOwner(), System.Drawing.Color.FromArgb(_colorArgb)) is not System.Drawing.Color customColor)
-            {
-                return;
-            }
-            _colorArgb = customColor.ToArgb();
-            _usePresetColor = false;
-            _monochromeIndex = 0;
-            for (int slot = 0; slot < WideColorPresetPanel.Children.Count; slot++)
-            {
-                if (WideColorPresetPanel.Children[slot] is Button swatch)
-                    swatch.BorderThickness = new Thickness(1);
-            }
-            UpdateColorButton();
-            ScheduleAutoApply();
-            return;
-        }
-
-        ColorPickerWindow picker = CreateColorPicker(System.Drawing.Color.FromArgb(_colorArgb));
-        if (picker.ShowDialog() == true && picker.Result is System.Drawing.Color picked)
-        {
-            _colorArgb = picked.ToArgb();
-            _usePresetColor = picker.PresetIndex.HasValue;
-            _monochromeIndex = picker.PresetIndex ?? 0;
-            for (int slot = 0; slot < WideColorPresetPanel.Children.Count; slot++)
-            {
-                if (WideColorPresetPanel.Children[slot] is Button swatch)
-                {
-                    swatch.BorderThickness = new Thickness(
-                        _usePresetColor && WideColorPresetIndexes[slot] == _monochromeIndex ? 2 : 1);
-                }
-            }
-            UpdateColorButton();
-            ScheduleAutoApply();
-        }
-    }
-
     private async void Apply_Click(object sender, RoutedEventArgs e)
     {
         _applyTimer.Stop();
@@ -1103,25 +1199,29 @@ public partial class LightEditorWindow : Window
             _powerEditPending = false;
             bool manualKeyboard = string.Equals(_topic, "Keyboard/Ctrl", StringComparison.Ordinal)
                 && string.Equals(effect, "Manual", StringComparison.Ordinal);
-            int applySpeed = _keyboard ? (manualKeyboard ? _manualInterval : 0) : _speed;
+            int applySpeed = _keyboard && !_fourZone ? (manualKeyboard ? _manualInterval : 0) : _speed;
             LightChannelSettings next = _settings with
             {
                 Effect = effect,
+                Direction = LightingCatalog.SupportsDirection(_topic, effect)
+                    ? (_directionCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "None"
+                    : _settings.Direction,
                 Light = _wmiWhite
                     ? _light
                     : ((_wujieWhite || _whiteBacklightOnly)
                         ? (_light >= 2 ? 4 : 2)
                         : (_hidContinuousLight ? MROToolkit.Desktop.Services.WpfBackend.MapPercentToLevel(_light) : _light)),
-                // ⭐ HID 连续机型额外记精确百分比；其它通道原样保留（-1 = 从没记过）。
-                BrightnessPct = _hidContinuousLight ? _light : _settings.BrightnessPct,
+                //  HID 连续机型额外记精确百分比；其它通道原样保留（-1 = 从没记过）。
+                BrightnessPct = _fourZone ? -1 : (_hidContinuousLight ? _light : _settings.BrightnessPct),
                 // 单区（EC）轮播的档位就是 _speed(1~5)；只有 HID 单键 Manual 才是“每键时间 2~10”。
                 Speed = _nucSingleZone
                     ? Math.Clamp(_speed, 1, _speedMax)
-                    : (manualKeyboard ? _manualInterval : (_keyboard ? _settings.Speed : _speed)),
+                    : (manualKeyboard ? _manualInterval : (_keyboard && !_fourZone ? _settings.Speed : _speed)),
                 ColorArgb = _colorArgb,
                 UsePresetColor = _usePresetColor,
                 MonochromeIndex = _monochromeIndex,
                 MixColors = (int[])_mixColors.Clone(),
+                ZoneColors = _fourZone ? (int[])_zoneColors.Clone() : _settings.ZoneColors,
                 ManualIndexes = (int[])_manualIndexes.Clone(),
                 BreathingIndex = _breathingIndex,
                 PowerOn = power
@@ -1136,7 +1236,8 @@ public partial class LightEditorWindow : Window
             {
                 if (applied)
                 {
-                    if (powerEdited || powerChanged)
+                    if (powerEdited || powerChanged || ((_nucSingleZone || _whiteBacklightOnly) && !fromAuto)
+                        || (_topic == LightingTopics.Logo && !saved.PowerExplicit))
                     {
                         WpfBackend.SaveLightChannelPower(_topic, power, "灯光编辑器");
                         _settings = _settings with { PowerOn = power, PowerExplicit = true };
@@ -1155,6 +1256,24 @@ public partial class LightEditorWindow : Window
                     StatusText.Text = applied ? WpfStrings.LightSavedApplied : WpfStrings.LightSavedUnconfirmed;
                 }
                 return Complete(applied);
+            }
+            if (string.Equals(_topic, LightingTopics.Logo, StringComparison.Ordinal))
+            {
+                LogoApplyResult logoResult = await LogoLightControl.ApplyFullAsync(
+                    WpfBackend.Hw,
+                    WpfBackend.Service,
+                    effect,
+                    power,
+                    _light,
+                    _speed,
+                    _colorArgb).ConfigureAwait(false);
+                if (!fromAuto || !logoResult.Ok)
+                {
+                    StatusText.Text = logoResult.Ok
+                        ? WpfStrings.LightSavedApplied
+                        : WpfStrings.LightSavedUnconfirmed;
+                }
+                return Complete(logoResult.Ok);
             }
             var service = WpfBackend.Service;
             if (service == null && !_ecExperimentKeyboard)
@@ -1180,7 +1299,7 @@ public partial class LightEditorWindow : Window
                 }
                 if (_ecExperimentKeyboard && (MROToolkit.Desktop.Services.WpfBackend.EcKbdIsHid || !MROToolkit.Desktop.Services.WpfBackend.EcKbdControllable))
                 {
-                    // HID 单键/四分区由 HidKeyboardWindow 处理；这里不要再落 EC 白光。
+                    // 当前通道不可用时停止下发。
                     return false;
                 }
                 if (_nucSingleZone)
@@ -1206,8 +1325,9 @@ public partial class LightEditorWindow : Window
                             _ => _colorArgb
                         }
                         : _colorArgb;
-                    MROToolkit.Desktop.Services.WpfBackend.NucKbdApply(effect, power, _light, nucSpeed, nucColor, cycleColors);
-                    return Complete(true);
+                    bool singleZoneApplied = MROToolkit.Desktop.Services.WpfBackend.NucKbdApply(
+                        effect, power, _light, nucSpeed, nucColor, cycleColors);
+                    return Complete(singleZoneApplied);
                 }
                 if (_applyIntent != null && !_wujieWhite && !_wmiWhite && !_whiteBacklightOnly)
                 {
@@ -1238,7 +1358,7 @@ public partial class LightEditorWindow : Window
                     }
                     if (_whiteBacklightOnly)
                     {
-                        // task-17：白色背光只有 2 档亮度，硬件协议用 2/4 两档；
+                        // 白色背光只有 2 档亮度，硬件协议用 2/4 两档；
                         // 不下发效果/颜色。
                         ok = await service.SetKeyboardBrightnessPreservingEffect(_light >= 2 ? 4 : 2);
                         return Complete(ok);
@@ -1263,10 +1383,10 @@ public partial class LightEditorWindow : Window
             else if (power)
             {
                 bool nucLightbar = string.Equals(_topic, "HidLightbar/Ctrl", StringComparison.Ordinal)
-                    && WpfBackend.MachineIsNucUmiFamily;
+                    && WpfBackend.MachineUsesUmiLightbar;
                 if (nucLightbar)
                 {
-                    // NUC/UMI 灯带走本地 ACPI 通道；XAML 编辑器原来走 GCU service，
+                    // NUC X15 专用灯带走本地 ACPI 通道；XAML 编辑器原来走 GCU service，
                     // 彩虹/混色的亮度和颜色根本没下发。
                     MROToolkit.Desktop.Services.WpfBackend.NucLightbarSetPower(true);
                     if (!powerWasOn)
@@ -1275,6 +1395,12 @@ public partial class LightEditorWindow : Window
                     }
                     System.Drawing.Color nucColor = System.Drawing.Color.FromArgb(_colorArgb);
                     ok = MROToolkit.Desktop.Services.WpfBackend.NucLightbarSetEffect(effect, nucColor, _light);
+                }
+                else if (WpfBackend.MachineIsNucUmiFamily
+                    && string.Equals(_topic, "HidLightbar/Ctrl", StringComparison.Ordinal))
+                {
+                    // 其它 NUC/UMI 灯带走同方通用通道（USB 7001 或 EC 直连）。
+                    ok = WpfBackend.LocalTongfangLightbarApply(effect, true, _light, _speed, _colorArgb, out _);
                 }
                 else
                 {
@@ -1287,16 +1413,20 @@ public partial class LightEditorWindow : Window
                     System.Drawing.Color? color = KeyboardFirmwareEffects.IsSingleColorEffect(effect)
                         ? System.Drawing.Color.FromArgb(_colorArgb)
                         : null;
-                    ok = await service.SetLightEffect(_topic, effect, _light, _speed, "None", color);
+                    ok = await service.SetLightEffect(_topic, effect, _light, _speed, _settings.Direction, color);
                 }
             }
             else
             {
                 bool nucLightbarOff = string.Equals(_topic, "HidLightbar/Ctrl", StringComparison.Ordinal)
-                    && WpfBackend.MachineIsNucUmiFamily;
+                    && WpfBackend.MachineUsesUmiLightbar;
+                bool umiGeneralLightbarOff = string.Equals(_topic, "HidLightbar/Ctrl", StringComparison.Ordinal)
+                    && WpfBackend.MachineIsNucUmiFamily && !WpfBackend.MachineUsesUmiLightbar;
                 ok = nucLightbarOff
                     ? MROToolkit.Desktop.Services.WpfBackend.NucLightbarSetPower(false)
-                    : service != null && await service.SetLightPower(_topic, false);
+                    : umiGeneralLightbarOff
+                        ? WpfBackend.LocalTongfangLightbarApply("Single", false, 0, 0, _colorArgb, out _)
+                        : service != null && await service.SetLightPower(_topic, false);
             }
             if (ok)
             {

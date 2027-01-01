@@ -86,86 +86,146 @@ internal static class UpdateInstaller
 			return new DownloadResult(null, "服务端未提供有效的体积声明，拒绝下载");
 		}
 		long expectedSize = info.Size.Value;
-		string text = Path.Combine(TempRoot, info.LatestVersion ?? "unknown", "attempt-" + Guid.NewGuid().ToString("N"));
-		string filePath = Path.Combine(text, PackageFileName(info));
-		using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-		timeout.CancelAfter(UpdateHttp.DownloadTimeout);
+		string attemptDirectory = Path.Combine(TempRoot, info.LatestVersion ?? "unknown", "attempt-" + Guid.NewGuid().ToString("N"));
+		string filePath = Path.Combine(attemptDirectory, PackageFileName(info));
 		try
 		{
-			Directory.CreateDirectory(text);
-			CleanStaleTempArtifacts(text);
-			using HttpResponseMessage response = await UpdateHttp.DownloadFollowingRedirectsAsync(uri, timeout.Token).ConfigureAwait(continueOnCapturedContext: false);
-			response.EnsureSuccessStatusCode();
-			long? contentLength = response.Content.Headers.ContentLength;
-			if (contentLength.HasValue)
+			Directory.CreateDirectory(attemptDirectory);
+			CleanStaleTempArtifacts(attemptDirectory);
+		}
+		catch (Exception ex)
+		{
+			Logger.WriteLine("更新包临时目录创建失败：" + ex.GetType().Name + " " + ex.Message);
+			return new DownloadResult(null, "下载失败：" + ex.Message);
+		}
+		DownloadResult? lastFailure = null;
+		foreach (Uri candidate in BuildDownloadCandidates(uri, UpdateChecker.PreferMirror))
+		{
+			if (!UpdatePolicy.TryAcceptDownloadUrl(candidate.AbsoluteUri, out Uri validUri, out string candidateReason))
 			{
-				long valueOrDefault = contentLength.GetValueOrDefault();
-				if (valueOrDefault != expectedSize)
-				{
-					Logger.WriteLine($"更新包 Content-Length 与 JSON size 不符（{valueOrDefault} ≠ {expectedSize}）");
-					return new DownloadResult(null, $"文件大小与服务器声明不符（{valueOrDefault} ≠ {expectedSize}）");
-				}
-				if (!UpdatePolicy.IsAcceptablePackageSize(valueOrDefault))
-				{
-					Logger.WriteLine($"更新包过大（声明 {valueOrDefault} 字节），已放弃");
-					return new DownloadResult(null, $"更新包超过体积上限（声明 {valueOrDefault} 字节）");
-				}
+				lastFailure = new DownloadResult(null, candidateReason);
+				Logger.WriteLine("更新下载线路被拒：" + candidate.AbsoluteUri + " ⇒ " + candidateReason);
+				continue;
 			}
-			DownloadResult result;
-			await using (Stream source = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(continueOnCapturedContext: false))
+			using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+			timeout.CancelAfter(UpdateHttp.DownloadTimeout);
+			try
 			{
-				long total = 0L;
-				bool tooLarge = false;
-				await using (FileStream target = new FileStream(filePath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+				DownloadResult result = await DownloadOneAsync(
+					validUri,
+					filePath,
+					expectedSize,
+					info.Sha256!,
+					progress,
+					timeout.Token).ConfigureAwait(continueOnCapturedContext: false);
+				if (!string.IsNullOrWhiteSpace(result.Path))
 				{
-					byte[] buffer = new byte[81920];
-					int num;
-					while ((num = await source.ReadAsync(buffer, timeout.Token).ConfigureAwait(continueOnCapturedContext: false)) > 0)
+					return result;
+				}
+				lastFailure = result;
+				Logger.WriteLine("更新下载线路失败：" + validUri.Host + " ⇒ " + result.Reason);
+			}
+			catch (OperationCanceledException) when (ct.IsCancellationRequested)
+			{
+				DeleteFileLogged(filePath);
+				return new DownloadResult(null, "下载已取消");
+			}
+			catch (OperationCanceledException)
+			{
+				Logger.WriteLine("更新包下载超时：" + validUri.Host);
+				lastFailure = new DownloadResult(null, "下载超时");
+			}
+			catch (Exception ex2)
+			{
+				Logger.WriteLine("更新包下载失败：" + validUri.Host + " ⇒ " + ex2.GetType().Name + " " + ex2.Message);
+				lastFailure = new DownloadResult(null, "下载失败：" + ex2.Message);
+			}
+			DeleteFileLogged(filePath);
+		}
+		return lastFailure ?? new DownloadResult(null, "下载失败");
+	}
+
+	internal static Uri[] BuildDownloadCandidates(Uri original, bool preferMirror)
+	{
+		bool githubReleaseAsset = string.Equals(original.Host, "github.com", StringComparison.OrdinalIgnoreCase)
+			&& original.AbsolutePath.Contains("/releases/download/", StringComparison.OrdinalIgnoreCase);
+		if (!githubReleaseAsset)
+		{
+			return new[] { original };
+		}
+		Uri mirror = new(UpdateChecker.BuildMirrorUrl(original.AbsoluteUri));
+		return preferMirror ? new[] { mirror, original } : new[] { original, mirror };
+	}
+
+	private static async Task<DownloadResult> DownloadOneAsync(
+		Uri uri,
+		string filePath,
+		long expectedSize,
+		string expectedSha256,
+		IProgress<int>? progress,
+		CancellationToken ct)
+	{
+		using HttpResponseMessage response = await UpdateHttp.DownloadFollowingRedirectsAsync(uri, ct).ConfigureAwait(continueOnCapturedContext: false);
+		response.EnsureSuccessStatusCode();
+		long? contentLength = response.Content.Headers.ContentLength;
+		if (contentLength.HasValue)
+		{
+			long valueOrDefault = contentLength.GetValueOrDefault();
+			if (valueOrDefault != expectedSize)
+			{
+				Logger.WriteLine($"更新包 Content-Length 与 JSON size 不符（{valueOrDefault} ≠ {expectedSize}）");
+				return new DownloadResult(null, $"文件大小与服务器声明不符（{valueOrDefault} ≠ {expectedSize}）");
+			}
+			if (!UpdatePolicy.IsAcceptablePackageSize(valueOrDefault))
+			{
+				Logger.WriteLine($"更新包过大（声明 {valueOrDefault} 字节），已放弃");
+				return new DownloadResult(null, $"更新包超过体积上限（声明 {valueOrDefault} 字节）");
+			}
+		}
+		await using (Stream source = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(continueOnCapturedContext: false))
+		{
+			long total = 0L;
+			bool tooLarge = false;
+			await using (FileStream target = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None))
+			{
+				byte[] buffer = new byte[81920];
+				int num;
+				while ((num = await source.ReadAsync(buffer, ct).ConfigureAwait(continueOnCapturedContext: false)) > 0)
+				{
+					total += num;
+					if (total > expectedSize || total > 419430400)
 					{
-						total += num;
-						if (total > expectedSize || total > 419430400)
+						tooLarge = true;
+						break;
+					}
+					await target.WriteAsync(buffer.AsMemory(0, num), ct).ConfigureAwait(continueOnCapturedContext: false);
+					if (contentLength.HasValue)
+					{
+						long valueOrDefault2 = contentLength.GetValueOrDefault();
+						if (valueOrDefault2 > 0)
 						{
-							tooLarge = true;
-							break;
-						}
-						await target.WriteAsync(buffer.AsMemory(0, num), timeout.Token).ConfigureAwait(continueOnCapturedContext: false);
-						if (contentLength.HasValue)
-						{
-							long valueOrDefault2 = contentLength.GetValueOrDefault();
-							if (valueOrDefault2 > 0)
-							{
-								progress?.Report((int)Math.Clamp(total * 100 / valueOrDefault2, 0L, 100L));
-							}
+							progress?.Report((int)Math.Clamp(total * 100 / valueOrDefault2, 0L, 100L));
 						}
 					}
 				}
-				if (tooLarge || total != expectedSize)
-				{
-					Logger.WriteLine($"更新包体积与 JSON 声明不符（{total} ≠ {expectedSize}），已中止下载");
-					DeleteFileLogged(filePath);
-					result = new DownloadResult(null, $"文件大小与服务器声明不符（{total} ≠ {expectedSize}）");
-				}
-				else
-				{
-					progress?.Report(100);
-					Logger.WriteLine($"更新包已下载：{filePath}（{total} 字节）");
-					result = new DownloadResult(filePath, null);
-				}
 			}
-			return result;
+			if (tooLarge || total != expectedSize)
+			{
+				Logger.WriteLine($"更新包体积与 JSON 声明不符（{total} ≠ {expectedSize}），已中止下载");
+				DeleteFileLogged(filePath);
+				return new DownloadResult(null, $"文件大小与服务器声明不符（{total} ≠ {expectedSize}）");
+			}
 		}
-		catch (OperationCanceledException)
+		string actualSha256 = ComputeSha256(filePath);
+		if (!string.Equals(actualSha256, expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase))
 		{
-			Logger.WriteLine("更新包下载已取消（超时或调用方取消）");
+			Logger.WriteLine("更新包 SHA-256 不匹配：" + uri.Host);
 			DeleteFileLogged(filePath);
-			return new DownloadResult(null, "下载已取消或超时");
+			return new DownloadResult(null, "更新包校验失败（SHA-256 不匹配）");
 		}
-		catch (Exception ex2)
-		{
-			Logger.WriteLine("更新包下载失败：" + ex2.GetType().Name + " " + ex2.Message);
-			DeleteFileLogged(filePath);
-			return new DownloadResult(null, "下载失败：" + ex2.Message);
-		}
+		progress?.Report(100);
+		Logger.WriteLine($"更新包已下载：{filePath}（{expectedSize} 字节，线路={uri.Host}）");
+		return new DownloadResult(filePath, null);
 	}
 
 	internal static bool VerifyExternalArchive(string filePath, string? sha256, long? size, out string reason)
@@ -389,7 +449,7 @@ internal static class UpdateInstaller
 			&& (url.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || url.EndsWith(".7z", StringComparison.OrdinalIgnoreCase));
 	}
 
-	internal static bool VerifyDllPackage(string zipPath, out string reason)
+	internal static bool VerifyDllPackage(string zipPath, out string reason, string? expectedVersion = null)
 	{
 		reason = "";
 		try
@@ -403,6 +463,21 @@ internal static class UpdateInstaller
 			}
 			using StreamReader reader = new(manifestEntry.Open());
 			JObject manifest = JObject.Parse(reader.ReadToEnd());
+			string? manifestVersion = manifest.Value<string>("version")?.Trim();
+			if (!string.IsNullOrWhiteSpace(manifestVersion))
+			{
+				if (!UpdatePolicy.IsSaneVersion(manifestVersion))
+				{
+					reason = "更新包 manifest 版本号无效";
+					return false;
+				}
+				if (!string.IsNullOrWhiteSpace(expectedVersion)
+					&& UpdateVersion.Compare(manifestVersion, expectedVersion) != 0)
+				{
+					reason = "更新包版本与 Release 不一致：" + manifestVersion + " ≠ " + expectedVersion;
+					return false;
+				}
+			}
 			JArray? files = manifest["files"] as JArray;
 			if (files == null || files.Count == 0)
 			{
@@ -443,10 +518,10 @@ internal static class UpdateInstaller
 		}
 	}
 
-	internal static bool PrepareDllUpdater(string zipPath, string installDir, out string reason)
+	internal static bool PrepareDllUpdater(string zipPath, string installDir, out string reason, string? expectedVersion = null)
 	{
 		reason = "";
-		if (!VerifyDllPackage(zipPath, out reason)) return false;
+		if (!VerifyDllPackage(zipPath, out reason, expectedVersion)) return false;
 		try
 		{
 			// 安装目录以当前进程的实际 exe 路径为准，绝不在代码里写死 Program Files 路径。

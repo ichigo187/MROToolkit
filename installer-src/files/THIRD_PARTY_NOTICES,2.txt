@@ -82,5 +82,16 @@ AMD SMU 命令参考：https://github.com/FlyGoat/RyzenAdj (LGPL-3.0)
                    https://github.com/leogx9r/ryzen_smu (GPL-2.0)
 其它 SMU 通路参考：https://github.com/JamesCJ60/Universal-x86-Tuning-Utility (GPL-3.0)
 OpenRevo 项目参考：https://github.com/faintonce/open-revo (GPL-3.0)
+Windows CPU 频率计数器读取参考：https://github.com/Ray-lea/Argus (AGPL-3.0)
+标题栏与部分控件样式参考：https://github.com/lepoco/wpfui (MIT)
+键盘灯效与显示控制参考：https://github.com/Here-is-Daiyu/Mechrevo-control-center-linux/ (GPL-3.0-only)
 英众（IP3）ARN39 平台 EC 协议参考：https://github.com/viewv/mechrevo-wujie14-ec
 蓝牙水冷协议参考：https://github.com/tomups/watercooler-manager (GPL-3.0)
+调校界面与部分硬件协议参考：https://github.com/Motu-Z/Zentwik (Apache-2.0)
+
+灯效算法、颜色运算、键盘布局及预览绘制采用 TopLapRGB 实现
+https://github.com/Motu-Z/TopLapRGB (Apache-2.0)，Copyright 2026 TopLapRGB Contributors。
+灯效图标采用 Lucide (ISC)，Copyright Lucide Contributors。
+Miuix 图标、开关与分段选择样式参考：https://github.com/compose-miuix-ui/miuix (Apache-2.0)，Copyright 2025-2026 compose-miuix-ui contributors。
+
+TopLapRGB 后端运行时与驱动基于 757f7fcc07，按 Apache-2.0 分发于 TopLapRGB 子目录。许可及声明见 TopLapRGB/LICENSE、NOTICE、THIRD_PARTY_NOTICES.md。

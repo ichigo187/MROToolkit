@@ -1,0 +1,8 @@
+{
+  "format": "toplaprgb.layout",
+  "version": 2,
+  "id": "generic-ansi-104",
+  "name": "Generic 104-Key ANSI (Full-Size)",
+  "category": "keyboard",
+  "template": "ansi-104"
+}

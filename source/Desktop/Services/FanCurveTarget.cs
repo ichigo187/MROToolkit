@@ -1,4 +1,4 @@
-using MROToolkit.Hardware;
+﻿using MROToolkit.Hardware;
 using MROToolkit.Hardware.FanCurve;
 
 namespace MROToolkit.Desktop.Services;
@@ -56,11 +56,11 @@ internal static class FanCurveTarget
 	internal static bool TryReadFixedPoints(string modeId, bool preferSaved, out int[] duties, out int count) =>
 		FanCurveReader.TryReadFixedPoints(modeId, preferSaved, out duties, out count);
 	internal static (bool Available, bool On, bool Connected, bool Reported) ReadRespective() => FanCurveReader.ReadRespective(Kind, Hw);
-	internal static bool CanSetRespective => Hw != null && WpfBackend.Service != null;
-	internal static bool RespectiveOn => Hw?.FanRespective == true;
-	internal static Task<bool> SetRespectiveAsync(bool on) => WpfBackend.Service?.SwitchFanRespective(on) ?? Task.FromResult(false);
+	internal static bool CanSetRespective => FanIndependentOutput.Available(Hw);
+	internal static bool RespectiveOn => FanIndependentOutput.Enabled(Hw);
+	internal static Task<bool> SetRespectiveAsync(bool on) => FanIndependentOutput.SetPreferenceAsync(Hw, on);
 
-	/// <summary>该机是否有任何可用的曲线后端（固件/EC/本机闭环）。</summary>
+	/// <summary>该机是否有任何可用的曲线后端（固件/EC/当前设备闭环）。</summary>
 	internal static bool LegacyFanCurve => Hw is { } hw && (hw.IsIp3Mold
 		? hw.Ip3FanControlAvailable
 		: UsesSoftwareCurve || hw.IsGcuConnected || hw.UsesBaolongda || hw.WujieSmuApu || hw.IsNucUmiFamily

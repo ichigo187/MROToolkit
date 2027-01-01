@@ -33,11 +33,11 @@
                     <TextBlock Text="xiaohan (xmsjx)" FontWeight="Bold" Margin="0,0,0,8" />
                     <UniformGrid Columns="2">
                         <StackPanel Margin="8,0" HorizontalAlignment="Center">
-                            <Image Source="Assets/Resources/qrcode3.png" Width="160" Height="160" Stretch="Uniform" />
+                            <Image Source="Assets/Resources/qrcode1.png" Width="160" Height="160" Stretch="Uniform" />
                             <TextBlock Text="{x:Static loc:WpfStrings.SponsorWeChatPay}" HorizontalAlignment="Center" Margin="0,8,0,0" />
                         </StackPanel>
                         <StackPanel Margin="8,0" HorizontalAlignment="Center">
-                            <Image Source="Assets/Resources/qrcode4.png" Width="160" Height="160" Stretch="Uniform" />
+                            <Image Source="Assets/Resources/qrcode2.png" Width="160" Height="160" Stretch="Uniform" />
                             <TextBlock Text="{x:Static loc:WpfStrings.SponsorAlipay}" HorizontalAlignment="Center" Margin="0,8,0,0" />
                         </StackPanel>
                     </UniformGrid>

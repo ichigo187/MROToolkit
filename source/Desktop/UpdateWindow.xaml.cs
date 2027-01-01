@@ -1,6 +1,8 @@
 using System;
 using System.Diagnostics;
+using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
 using MROToolkit.Update;
 
 using MROToolkit.Desktop.Resources;
@@ -11,16 +13,69 @@ public partial class UpdateWindow : Window
 {
     private UpdateInfo? _info;
     private bool _useInstaller;
+    private bool _sourceSelectionReady;
+    private bool _contentRendered;
+    private int _checkGeneration;
 
     internal UpdateWindow()
     {
         InitializeComponent();
+        InitializeUpdateChannel();
         VersionText.Text = WpfStrings.UpdateWindow_xaml_Text + WpfBackend.ReleaseVersion;
     }
 
     private async void UpdateWindow_ContentRendered(object? sender, EventArgs e)
     {
         ContentRendered -= UpdateWindow_ContentRendered;
+        _contentRendered = true;
+        await RunUpdateCheckAsync();
+    }
+
+    private void InitializeUpdateChannel()
+    {
+        UpdateChannelLabel.Text = WpfStrings.L("更新通道", "Update channel");
+        UpdateChannelCombo.Items.Add(new ComboBoxItem
+        {
+            Content = WpfStrings.L("GitHub 主站", "GitHub"),
+            Tag = UpdateChecker.UpdateSourceGitHub,
+        });
+        UpdateChannelCombo.Items.Add(new ComboBoxItem
+        {
+            Content = WpfStrings.L("镜像站", "Mirror"),
+            Tag = UpdateChecker.UpdateSourceMirror,
+        });
+        UpdateChannelCombo.SelectedIndex = UpdateChecker.PreferMirror ? 1 : 0;
+        UpdateChannelCombo.ToolTip = UpdateChecker.GhProxyPrefix.TrimEnd('/');
+        _sourceSelectionReady = true;
+    }
+
+    private void UpdateChannel_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_sourceSelectionReady || UpdateChannelCombo.SelectedItem is not ComboBoxItem item)
+        {
+            return;
+        }
+        bool preferMirror = item.Tag is int mode && mode == UpdateChecker.UpdateSourceMirror;
+        UpdateChecker.SetPreferMirror(preferMirror);
+        if (_contentRendered)
+        {
+            _ = RunUpdateCheckAsync();
+        }
+    }
+
+    private async Task RunUpdateCheckAsync()
+    {
+        int generation = ++_checkGeneration;
+        CheckProgress.IsIndeterminate = true;
+        CheckProgress.Visibility = Visibility.Visible;
+        NotesText.Visibility = Visibility.Collapsed;
+        LinkButtons.Visibility = Visibility.Collapsed;
+        DownloadUpdateButton.Visibility = Visibility.Collapsed;
+        PackageChoicePanel.Visibility = Visibility.Collapsed;
+        HeadingText.Text = WpfStrings.UpdateChecking;
+        VersionText.Text = WpfStrings.UpdateWindow_xaml_Text + WpfBackend.ReleaseVersion;
+        DateText.Text = "";
+        StatusText.Text = "";
         UpdateInfo? info = null;
         string failure = WpfStrings.UpdateCheckNoResult;
         try
@@ -32,7 +87,7 @@ public partial class UpdateWindow : Window
             failure = WpfStrings.UpdateCheckFailedPrefix + ex.Message;
         }
 
-        if (!IsVisible) return;
+        if (!IsVisible || generation != _checkGeneration) return;
         CheckProgress.IsIndeterminate = false;
         CheckProgress.Visibility = Visibility.Collapsed;
         NotesText.Visibility = Visibility.Visible;
@@ -51,7 +106,9 @@ public partial class UpdateWindow : Window
         Title = WpfStrings.UpdateWindow_xaml_Title + (info.LatestVersion ?? WpfBackend.ReleaseVersion);
         VersionText.Text = WpfStrings.UpdateWindow_xaml_Text + (info.CurrentVersion ?? WpfBackend.ReleaseVersion)
             + "    " + WpfStrings.UpdateLatestVersionLabel + (info.LatestVersion ?? WpfStrings.CommonUnknown)
-            + (string.IsNullOrWhiteSpace(info.Channel) ? "" : "    " + WpfStrings.UpdateChannelLabel + info.Channel);
+            + (string.IsNullOrWhiteSpace(info.Channel) || string.Equals(info.Channel, "github", StringComparison.OrdinalIgnoreCase)
+                ? ""
+                : "    " + WpfStrings.UpdateChannelLabel + info.Channel);
         DateText.Text = string.IsNullOrWhiteSpace(info.ReleaseDate) ? "" : WpfStrings.UpdateReleaseDateLabel + info.ReleaseDate;
         NotesText.Text = string.IsNullOrWhiteSpace(info.Notes) ? WpfStrings.UpdateNoNotes : info.Notes;
         PackageChoiceLabel.Text = WpfStrings.L("下载内容：", "Download: ");
@@ -184,12 +241,12 @@ public partial class UpdateWindow : Window
                 StatusText.Text = WpfStrings.L("下载失败：", "Download failed: ") + (result.Reason ?? WpfStrings.L("未知错误", "Unknown error"));
                 return;
             }
-            if (!MROToolkit.Update.UpdateInstaller.VerifyDllPackage(result.Path, out string verifyReason))
+            if (!MROToolkit.Update.UpdateInstaller.VerifyDllPackage(result.Path, out string verifyReason, target.LatestVersion))
             {
                 StatusText.Text = verifyReason;
                 return;
             }
-            if (!MROToolkit.Update.UpdateInstaller.PrepareDllUpdater(result.Path, AppContext.BaseDirectory, out string startReason))
+            if (!MROToolkit.Update.UpdateInstaller.PrepareDllUpdater(result.Path, AppContext.BaseDirectory, out string startReason, target.LatestVersion))
             {
                 StatusText.Text = startReason;
                 return;

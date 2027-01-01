@@ -111,6 +111,22 @@ internal static class QuickIconFactory
 	/// <summary>OSD 专用矢量：风扇 / Windows 四方格，按给定尺寸缩放。</summary>
 	internal static FrameworkElement? CreateForOsd(string? marker, double size)
 	{
+        string? key = marker switch
+        {
+            "\uE701" => "wifi",
+            "\uE702" => "bt",
+            "\uE722" => "webcam",
+            "\uE720" => "micmute",
+            "\uE88E" => "usb",
+            "\uE708" => "deepsleep",
+            "\uE793" => "darktheme",
+            "\uE7F4" => "monitoroff",
+            "\uE945" => "highperf",
+            _ => marker
+        };
+        if (CreateMiuixIcon(key, size) is { } mapped)
+            return mapped;
+
 		FrameworkElement? shape = marker switch
 		{
 			"fanboost" => CreateFanShape(),
@@ -136,6 +152,9 @@ internal static class QuickIconFactory
 
 	private static FrameworkElement CreateInner(string? key, string? glyph)
 	{
+        if (CreateMiuixIcon(key, 16) is { } mapped)
+            return mapped;
+
 		if (string.Equals(key, "fanboost", StringComparison.OrdinalIgnoreCase))
 		{
 			return CreateFanShape();
@@ -209,6 +228,38 @@ internal static class QuickIconFactory
 		icon.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
 		return icon;
 	}
+
+    // Quick tiles, switch rows and OSD share the same vector resource.
+    private static FrameworkElement? CreateMiuixIcon(string? key, double size)
+    {
+        string? resource = key?.ToLowerInvariant() switch
+        {
+            "wifi" => "QuickWifiIcon",
+            "bt" => "QuickBluetoothIcon",
+            "webcam" => "QuickCameraIcon",
+            "micmute" => "QuickMicrophoneIcon",
+            "usb" => "QuickUsbPowerIcon",
+            "deepsleep" => "QuickSleepIcon",
+            "darktheme" => "QuickThemeIcon",
+            "brightness" => "DisplayBrightnessIcon",
+            "monitoroff" => "DisplayCardIcon",
+            "fanboost" => "FanCurveNavigationIcon",
+            "highperf" => "PerformanceModeCardIcon",
+            _ => null
+        };
+        if (resource == null || Application.Current?.TryFindResource(resource) is not Geometry geometry)
+            return null;
+
+        Path icon = new()
+        {
+            Data = geometry,
+            Width = size,
+            Height = size,
+            Stretch = Stretch.Uniform
+        };
+        icon.SetResourceReference(Shape.FillProperty, "TextBrush");
+        return icon;
+    }
 
 	private static FrameworkElement WrapInCanvas(params UIElement[] children)
 	{

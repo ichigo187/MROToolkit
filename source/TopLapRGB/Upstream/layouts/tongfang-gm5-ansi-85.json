@@ -1,0 +1,27 @@
+{
+  "format": "toplaprgb.layout",
+  "version": 2,
+  "id": "tongfang-gm5-ansi-85",
+  "name": "TongFang GM5 85-Key ANSI",
+  "category": "laptop",
+  "template": "laptop-ansi-85",
+  "mirrors": {
+    "5": [
+      29,
+      53
+    ],
+    "345": 321
+  },
+  "slot_overrides": {
+    "Insert": 333,
+    "ScrLk": 357,
+    "CtrlR": 289,
+    "Home": 377,
+    "PgUp": 373,
+    "PgDn": 369,
+    "End": 365,
+    "ShiftR": 317,
+    "Up": 341,
+    "Down": 337
+  }
+}

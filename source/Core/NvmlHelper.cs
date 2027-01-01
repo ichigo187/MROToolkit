@@ -10,20 +10,16 @@ using MROToolkit.Diagnostics;
 using MROToolkit.Gpu;
 
 /// <summary>
-/// NVIDIA GPU 遥测（nvidia-smi 子进程实现）。
-///
-/// 不在 LM 进程内 P/Invoke nvml.dll：NVML 句柄/模块映射失效时会触发
-/// 0xc0000005（CoreCLR P/Invoke 桩），可能直接带走整个进程。
-///
-/// 遥测统一走独立进程 nvidia-smi；超时/失败只让本次快照为空，不影响 LM。
-/// 功耗上限写入也走 nvidia-smi -pl（需要管理员权限）。
+/// NVIDIA 遥测与功耗查询的缓存入口。
+/// 查询与功耗上限写入均由独立的 nvidia-smi 子进程通道执行。
+/// 主进程负责显卡在线门控、快照缓存和失败冷却，不加载 NVML。
 /// </summary>
 public static class NvmlHelper
 {
     internal const string NvmlModuleName = "nvidia-smi.exe";
 
     /// <summary>同一份快照在 TTL 内复用，避免 2 秒采样泵把子进程频率放大。</summary>
-    internal const int SnapshotTtlMs = 1500;
+    internal const int SnapshotTtlMs = 3000;
 
     internal const int FailureThreshold = 4;
     private const int FailureCooldownMs = 60_000;
@@ -78,6 +74,7 @@ public static class NvmlHelper
     private static bool _unavailable;
     private static long _unavailableUntilTicks;
     private static int _consecutiveFailures;
+    private static readonly RepeatedFailureLog FailureLog = new("[gpu-telemetry]");
     private static int _lastError = -1;
     private static int _lastTempError = -1;
     private static int _lastUtilizationError = -1;
@@ -97,6 +94,7 @@ public static class NvmlHelper
     private static int? _snapshotPowerDefaultW;
     private static bool _displaySuspended;
     private static bool _basicQueryOnly;
+    private static bool _noDefaultLimitField;
 
     internal static bool Unavailable
     {
@@ -114,7 +112,7 @@ public static class NvmlHelper
         }
     }
 
-    /// <summary>无 NVIDIA / 无 nvidia-smi 属于“本机不适用”，不是模块丢失；
+    /// <summary>无 NVIDIA / 无 nvidia-smi 属于“当前设备不适用”，不是模块丢失；
     /// 不能触发 LHM 重建/隔离。</summary>
     internal static bool ModuleGone => _disabled && !_notApplicable;
 
@@ -222,6 +220,7 @@ public static class NvmlHelper
             _unavailable = false;
             _unavailableUntilTicks = 0;
             _consecutiveFailures = 0;
+            FailureLog.Reset();
             _lastError = -1;
             _lastTempError = -1;
             _lastUtilizationError = -1;
@@ -396,17 +395,30 @@ public static class NvmlHelper
             return;
         }
         const string fields = "index,temperature.gpu,power.draw,memory.used,memory.total,clocks.gr,clocks.mem,utilization.gpu,power.limit,power.min_limit,power.max_limit,power.default_limit";
+        const string fieldsNoDefaultLimit = "index,temperature.gpu,power.draw,memory.used,memory.total,clocks.gr,clocks.mem,utilization.gpu,power.limit,power.min_limit,power.max_limit";
         const string basicFields = "index,temperature.gpu,power.draw,memory.used,memory.total,clocks.gr,clocks.mem,utilization.gpu,power.limit";
         SensorPollingCounters.Increment(SensorPollingMetric.NvidiaSmiQueryRounds);
-        if (!RunSmi(smi, "--query-gpu=" + (_basicQueryOnly ? basicFields : fields) + " --format=csv,noheader,nounits", 2000, out string output))
+        string queryFields = _basicQueryOnly ? basicFields
+            : _noDefaultLimitField ? fieldsNoDefaultLimit : fields;
+        if (!RunSmi(smi, "--query-gpu=" + queryFields + " --format=csv,noheader,nounits", 2000, out string output))
         {
-            if (_basicQueryOnly || !output.Contains("valid field", StringComparison.OrdinalIgnoreCase)
-                || !RunSmi(smi, "--query-gpu=" + basicFields + " --format=csv,noheader,nounits", 2000, out output))
+            bool unsupportedField = output.Contains("valid field", StringComparison.OrdinalIgnoreCase);
+            if (!_basicQueryOnly && !_noDefaultLimitField && unsupportedField
+                && RunSmi(smi, "--query-gpu=" + fieldsNoDefaultLimit + " --format=csv,noheader,nounits", 2000, out output))
+            {
+                // 个别驱动没有 power.default_limit：保留 min/max 查询，功耗范围仍可推导。
+                _noDefaultLimitField = true;
+            }
+            else if (!_basicQueryOnly && unsupportedField
+                && RunSmi(smi, "--query-gpu=" + basicFields + " --format=csv,noheader,nounits", 2000, out output))
+            {
+                _basicQueryOnly = true;
+            }
+            else
             {
                 NoteFailureLocked("nvidia-smi 查询失败/超时", -1);
                 return;
             }
-            _basicQueryOnly = true;
         }
         string? line = null;
         foreach (string candidate in output.Split('\n'))
@@ -463,6 +475,8 @@ public static class NvmlHelper
         _lastUtilizationError = _snapshotGpuUtilization.HasValue ? 0 : -1;
         _deviceAlive = _snapshotTempCelsius.HasValue || _snapshotPower.HasValue || _snapshotUsedMb.HasValue;
         _snapshotTicks = now;
+        string recovered = FailureLog.Recover(now);
+        if (recovered != null) Logger.WriteInfo(recovered);
         _consecutiveFailures = 0;
         _lastError = 0;
         _unavailable = false;
@@ -488,7 +502,8 @@ public static class NvmlHelper
         {
             _unavailable = true;
             _unavailableUntilTicks = Environment.TickCount64 + FailureCooldownMs;
-            Logger.WriteLine($"[gpu-telemetry] {reason}，连续失败 {_consecutiveFailures} 次，暂停查询 {FailureCooldownMs / 1000}s");
+            string message = FailureLog.Record($"{reason} · 错误码={error} · 暂停查询={FailureCooldownMs / 1000}s", Environment.TickCount64);
+            if (message != null) Logger.WriteError(message);
         }
     }
 
@@ -549,9 +564,42 @@ public static class NvmlHelper
         return null;
     }
 
-    private static bool RunSmi(string executable, string arguments, int timeoutMs, out string output)
+    internal static bool SetClockLimit(int clock)
+    {
+        lock (_lock)
+        {
+            string smi = ResolveSmi();
+            return smi != null && RunSmi(smi, clock > 0 ? "-lgc 0," + clock.ToString(CultureInfo.InvariantCulture) : "-rgc", 3000, out _);
+        }
+    }
+
+    internal static bool RunSmi(string executable, string arguments, int timeoutMs, out string output)
+    {
+        if (GpuWorkerRuntime.IsWorker)
+        {
+            // 原生显卡进程不再创建嵌套通道，SMI 调用由主进程独立调度。
+            output = "";
+            return !GpuWorkerRuntime.IsNativeWorker && RunWorkerSmi(executable, arguments, timeoutMs, out output);
+        }
+        var response = GpuWorkerServices.Smi.Execute(new("smi")
+        {
+            Executable = executable, Arguments = arguments, Value = timeoutMs
+        });
+        output = response.Text ?? "";
+        return response.Success;
+    }
+
+    internal static bool RunWorkerSmi(string executable, string arguments, int timeoutMs, out string output)
     {
         output = "";
+        bool query = arguments?.StartsWith("--query-gpu=", StringComparison.Ordinal) == true
+            && arguments.EndsWith(" --format=csv,noheader,nounits", StringComparison.Ordinal);
+        query |= arguments == "--query-compute-apps=pid,process_name --format=csv,noheader";
+        bool powerWrite = System.Text.RegularExpressions.Regex.IsMatch(arguments ?? "", @"^-i 0 -pl [1-9][0-9]{0,3}$");
+        bool clockWrite = arguments == "-rgc" || System.Text.RegularExpressions.Regex.IsMatch(arguments ?? "", @"^-lgc 0,[1-9][0-9]{0,3}$");
+        if (!GpuWorkerRuntime.IsWorker || Path.GetFileName(executable) != "nvidia-smi.exe"
+            || GpuWorkerRuntime.IsNativeWorker || (!query && !powerWrite && !clockWrite)) return false;
+        timeoutMs = Math.Clamp(timeoutMs, 100, 3000);
         try
         {
             using Process process = new()

@@ -38,7 +38,8 @@ internal sealed record FeatureProbe(
 	FeatureAvailability SilentTurboAvailability = FeatureAvailability.Unknown,
 	bool? MbaLogoSupport = null,
 	bool XingyaoFanCurveAvailable = false,
-	bool Ip3FanControlAvailable = false)
+	bool Ip3FanControlAvailable = false,
+    bool FirmwareDisplayRoute = false)
 	{
 
 	internal static FeatureProbe From(MechrevoHw? hw)
@@ -72,18 +73,19 @@ internal sealed record FeatureProbe(
 			AcpiDisplaySwitch.LocalDimmingSupportCached,
 			AcpiDisplaySwitch.LcdOverdriveSupportCached,
 			// 键盘类型探测过就给出结论（不看 EC 模式开关）；否则 null = 不表态（回退旧判据）。
-			GcuEcKeyboard.KindProbed ? GcuEcKeyboard.ControllableProbed : (bool?)null,
+			TongfangEcKeyboard.KindProbed ? TongfangEcKeyboard.ControllableProbed : (bool?)null,
 			hw.IteCapability,
-			GcuEcKeyboard.KindProbed ? GcuEcKeyboard.Kind.ToString() : "",
-			caps != null && caps.DgpuDirect,
+			TongfangEcKeyboard.KindProbed ? TongfangEcKeyboard.Kind.ToString() : "",
+			hw.SupportsDgpuDirect,
 			caps != null && caps.GpuHotSwap,
-			caps != null && caps.IgpuOnly,
+			hw.SupportsIgpuOnly,
 			caps != null && (caps.CpuPerformanceTuning || caps.FanSettings),
 			caps != null && caps.ProfileAvailable,
 			caps != null && caps.TurboMode,
 			caps?.SilentTurboAvailability ?? FeatureAvailability.Unknown,
 			hw.MbaLogoSupport,
 			XingyaoPmc2.CanControlFans,
-			hw.Ip3FanControlAvailable);
+			hw.Ip3FanControlAvailable,
+            hw.HasFirmwareDisplayRoute);
 	}
 }

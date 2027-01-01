@@ -87,7 +87,7 @@ public sealed class ModelRegistryData
 		ModelRegistryData modelRegistryData = Parse(streamReader.ReadToEnd());
 		try
 		{
-			Logger.WriteLine("[model-manifest] " + modelRegistryData.DescribeManifests());
+			Logger.WriteInfo("[model-manifest] " + modelRegistryData.DescribeManifests());
 		}
 		catch (Exception ex)
 		{
@@ -450,7 +450,7 @@ public sealed class ModelRegistryData
 			{
 				foreach (KeyValuePair<string, ChannelBinding> item3 in readOnlyDictionary)
 				{
-					// 覆盖项要么是档案里已有的功能（改走别的通道），要么是显式写 none（本机型没有这个功能）。
+					// 覆盖项要么是档案里已有的功能（改走别的通道），要么是显式写 none（当前设备型没有这个功能）。
 					// 其余情况多半是功能名拼错，直接报错而不是悄悄多出一个没人读的键。
 					if (value4 != null && !value4.ContainsKey(item3.Key) && !item3.Value.IsNone && item3.Value.DeclaredAsString)
 					{
@@ -486,7 +486,8 @@ public sealed class ModelRegistryData
 			ReadOptionalStringArray(value, "boardPrefixes", id),
 			ReadOptionalStringArray(value, "modelKeywords", id),
 			ReadOptionalStringArray(value, "biosPrefixes", id),
-			ReadOptionalIntArray(value, "ecProjectIds", id));
+			ReadOptionalIntArray(value, "ecProjectIds", id),
+			ReadCpuVendors(value, id));
 		if (manifestMatch.IsEmpty)
 		{
 			throw new ModelRegistryDataException("machineManifests '" + id + "'.match is empty");
@@ -540,21 +541,38 @@ public sealed class ModelRegistryData
 		return list;
 	}
 
+	private static IReadOnlyList<string> ReadCpuVendors(JsonElement match, string id)
+	{
+		IReadOnlyList<string> vendors = ReadOptionalStringArray(match, "cpuVendors", id);
+		if (vendors == null)
+		{
+			return null;
+		}
+		foreach (string vendor in vendors)
+		{
+			if (!Enum.TryParse(vendor, ignoreCase: true, out CpuVendorKind _))
+			{
+				throw new ModelRegistryDataException("machineManifests '" + id + "'.match.cpuVendors contains unknown vendor '" + vendor + "'");
+			}
+		}
+		return vendors;
+	}
+
 	/// <summary>按声明顺序匹配机型；命中返回该条声明（含合并后的通道），未命中返回 null（= 走各功能自己的实时探测）。</summary>
 	public MachineManifest MatchManifest(string board, string model, string platformCode, string bios, out string reason)
-		=> MatchManifest(board, model, platformCode, bios, CpuVendor.IsIntel, -1, out reason);
+		=> MatchManifest(board, model, platformCode, bios, CpuVendor.Kind, -1, tongfang1020Scope: true, out reason);
 
 	private MachineManifest MatchManifest(string board, string model, string platformCode, string bios,
-		bool intelProcessor, int ecProjectId, out string reason)
+		CpuVendorKind vendor, int ecProjectId, bool tongfang1020Scope, out string reason)
 	{
 		reason = null;
 		foreach (MachineManifest manifest in Manifests)
 		{
-			if (manifest.Id == "umi-nuc" && !intelProcessor)
-			{
-				continue;
-			}
-			reason = manifest.Match.Hit(board, model, platformCode, bios, ecProjectId);
+			if (manifest.Id == "wujie-lnl") continue;
+			// 10/16/20 系的项目号区间与其它同方机型重叠，只有机型事实认定属于这一支才参与匹配，
+			// 否则 NUC/UMI 这类自带声明的机型会先被这一条命中，跟着套用 10/16/20 的风扇表与限充声明。
+			if (manifest.Id == "tongfang-1020-ec" && !tongfang1020Scope) continue;
+			reason = manifest.Match.Hit(board, model, platformCode, bios, ecProjectId, vendor);
 			if (reason != null)
 			{
 				return manifest;
@@ -575,6 +593,12 @@ public sealed class ModelRegistryData
 
 	internal MachineManifest? MatchManifest(MachineIdentity identity, out string reason)
 	{
+		if (identity.WujieLnlFamily)
+		{
+			MachineManifest? manifest = Manifests.FirstOrDefault(entry => entry.Id == "wujie-lnl");
+			reason = manifest == null ? "missing-wujie-lnl-manifest" : "wujie-lnl";
+			return manifest;
+		}
 		if (identity.WujieIp3)
 		{
 			MachineManifest? manifest = Manifests.FirstOrDefault(entry => entry.Id == "IP3_ARN39");
@@ -583,12 +607,12 @@ public sealed class ModelRegistryData
 		}
 		int ecProjectId = identity.TongfangFamily ? identity.TongfangEcProjectId : -1;
 		return MatchManifest(identity.Board, identity.Model, identity.ProjectId, identity.Bios,
-			identity.ProcessorVendor == CpuVendorKind.Intel, ecProjectId, out reason);
+			identity.ProcessorVendor, ecProjectId, identity.Tongfang1020ManifestScope, out reason);
 	}
 
 	/// <summary>
-	/// 取本机该用哪份通道定义。
-	/// <para>顺序：先排除宝龙达白名单与非同方产品线（星耀 14/15、无界 LNL）→ 按声明顺序找专门声明
+	/// 取当前设备该用哪份通道定义。
+	/// <para>顺序：先排除宝龙达白名单与非同方产品线 → 按声明顺序找专门声明
 	/// → 同方家族且确实开放本地 EC 才回落到 <c>tongfang.ec.core</c> 通用默认 → 否则 null。</para>
 	/// </summary>
 	public MachineManifest? MatchOrDefault(ManifestQuery query, out string reason)
@@ -605,7 +629,7 @@ public sealed class ModelRegistryData
 		}
 		int ecProjectId = query.TongfangFamily ? query.EcProjectId : -1;
 		MachineManifest machineManifest = MatchManifest(query.Board, query.Model, query.PlatformCode, null,
-			CpuVendor.IsIntel, ecProjectId, out reason);
+			query.ProcessorVendor, ecProjectId, tongfang1020Scope: true, out reason);
 		if (machineManifest != null)
 		{
 			return machineManifest;

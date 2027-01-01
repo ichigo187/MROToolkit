@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
@@ -11,6 +11,7 @@ public partial class MainWindow
     private Pages.HomePageView? _homeView;
     private ScrollViewer HomePage = null!;
     private UniformGrid SensorBlocksGrid = null!;
+    private UniformGrid TrendSensorGrid = null!;
     private ColumnDefinition HomePerfColumn = null!;
     private ColumnDefinition HomeMidColumn = null!;
     private ColumnDefinition HomeGpuColumn = null!;
@@ -44,14 +45,13 @@ public partial class MainWindow
     private CheckBox ScreenCalibrationToggle = null!;
     private ComboBox ScreenCalibrationOptionsCombo = null!;
     private CheckBox CalibrationStartupSwitch = null!;
-    private CheckBox CalibrationCustomSwitch = null!;
     private ComboBox CalibrationIccCombo = null!;
     private Button ScreenPageEventControl1 = null!;
     private Border ScreenFeaturesCard = null!;
     private StackPanel ScreenFeaturesPanel = null!;
     private Border ScreenEffectCard = null!;
     private CheckBox ScreenEffectToggle = null!;
-    private WrapPanel ScreenEffectOptionsPanel = null!;
+    private Panel ScreenEffectOptionsPanel = null!;
     private StackPanel ScreenEffectEditorPanel = null!;
     private Button ScreenPageEventControl2 = null!;
     private StackPanel ScreenEffectSliderPanel = null!;
@@ -62,13 +62,15 @@ public partial class MainWindow
     private TextBlock DisplayParametersHint = null!;
 
     private Pages.LightingPageView? _lightingView;
-    private ScrollViewer LightingPage = null!;
+    private Border LightingTypeBar = null!;
     private ToggleButton LightingOffBatteryToggle = null!;
     private WrapPanel LightingIdlePanel = null!;
     private StackPanel LightingCardsGrid = null!;
 
     private Pages.CustomPageView? _customView;
     private Pages.FanPageView? _fanView;
+    private SettingsWindow? _settingsWindow;
+    private CpuTuningWindow? _tuningWindow;
 
     private void EnsureHomeView()
     {
@@ -76,6 +78,7 @@ public partial class MainWindow
         _homeView = new Pages.HomePageView();
         HomePage = _homeView.HomePage;
         SensorBlocksGrid = _homeView.SensorBlocksGrid;
+        TrendSensorGrid = _homeView.TrendSensorGrid;
         HomePerfColumn = _homeView.HomePerfColumn;
         HomeMidColumn = _homeView.HomeMidColumn;
         HomeGpuColumn = _homeView.HomeGpuColumn;
@@ -113,7 +116,6 @@ public partial class MainWindow
         ScreenCalibrationToggle = _screenView.ScreenCalibrationToggle;
         ScreenCalibrationOptionsCombo = _screenView.ScreenCalibrationOptionsCombo;
         CalibrationStartupSwitch = _screenView.CalibrationStartupSwitch;
-        CalibrationCustomSwitch = _screenView.CalibrationCustomSwitch;
         CalibrationIccCombo = _screenView.CalibrationIccCombo;
         ScreenPageEventControl1 = _screenView.ScreenPageEventControl1;
         ScreenFeaturesCard = _screenView.ScreenFeaturesCard;
@@ -143,13 +145,47 @@ public partial class MainWindow
     {
         if (_lightingView != null) return;
         _lightingView = new Pages.LightingPageView();
-        LightingPage = _lightingView.LightingPage;
+        _lightingView.LightingDevicesChanged += BuildLightingCards;
+        if (MROToolkit.Desktop.Services.WpfBackend.LightingUiPreviewMode)
+        {
+            LightingHost.Content = _lightingView;
+            return;
+        }
+        LightingTypeBar = _lightingView.LightingTypeBar;
         LightingOffBatteryToggle = _lightingView.LightingOffBatteryToggle;
         LightingIdlePanel = _lightingView.LightingIdlePanel;
         LightingCardsGrid = _lightingView.LightingCardsGrid;
         LightingHost.Content = _lightingView;
         BuildLightingCards();
         WireLightingEvents();
+    }
+
+    private void EnsureSettingsView()
+    {
+        if (_settingsWindow != null || _owner == null)
+        {
+            return;
+        }
+        _settingsWindow = new SettingsWindow(_owner, embedded: true);
+        MountWindowContent(_settingsWindow, SettingsHost);
+    }
+
+    private void EnsureTuningView()
+    {
+        if (_tuningWindow != null)
+        {
+            return;
+        }
+        try
+        {
+            _tuningWindow = new CpuTuningWindow(intelPreview: false, embedded: true);
+            _tuningWindow.PrepareWideInline(this);
+            MountWindowContent(_tuningWindow, TuningHost);
+        }
+        catch (Exception ex)
+        {
+            Logger.WriteLine("[wide] 极客调教: " + ex.Message);
+        }
     }
 
     private void EnsureCustomView(string? initialId = null, int? sharedVisualMode = null)
@@ -278,10 +314,10 @@ public partial class MainWindow
     {
         ScreenCalibrationToggle.Click += ScreenCalibrationToggle_Click;
         CalibrationStartupSwitch.Click += CalibrationStartupSwitch_Click;
-        CalibrationCustomSwitch.Click += CalibrationCustomSwitch_Click;
         CalibrationIccCombo.SelectionChanged += CalibrationIccCombo_SelectionChanged;
         ScreenCalibrationOptionsCombo.SelectionChanged += CalibrationOptions_SelectionChanged;
         ScreenPageEventControl1.Click += CalibrationImportIcc_Click;
+        _screenView!.CalibrationDeleteIccButton.Click += CalibrationDeleteIcc_Click;
         ScreenEffectToggle.Click += ScreenEffectToggle_Click;
         ScreenPageEventControl2.Click += ScreenEffectReset_Click;
         DisplayParametersApplyButton.Click += DisplayParametersApply_Click;
@@ -340,6 +376,7 @@ public partial class MainWindow
             }
             else
             {
+                view.CpuCurveCard.Margin = new Thickness(0, 0, 0, 2);
                 view.GpuCurveCard.Visibility = Visibility.Collapsed;
             }
         }
@@ -448,7 +485,9 @@ public partial class MainWindow
         "lighting" => _lightingView != null,
         "custom" => _customView != null,
         "fan" => _fanView != null,
+        "tuning" => _tuningWindow != null,
         "switches" => _switchesView != null,
+        "settings" => _settingsWindow != null,
         _ => false
     };
 
@@ -459,7 +498,7 @@ public partial class MainWindow
     {
         long now = Environment.TickCount64;
         long ttl = WidePageCacheSeconds() * 1000L;
-        foreach (string page in new[] { "screen", "lighting", "custom", "fan", "switches" })
+        foreach (string page in new[] { "screen", "lighting", "custom", "fan", "tuning", "switches", "settings" })
         {
             if (string.Equals(page, _activePage, StringComparison.Ordinal) || !IsPageViewLoaded(page))
             {
@@ -497,7 +536,6 @@ public partial class MainWindow
                 ScreenCalibrationToggle = null!;
                 ScreenCalibrationOptionsCombo = null!;
                 CalibrationStartupSwitch = null!;
-                CalibrationCustomSwitch = null!;
                 CalibrationIccCombo = null!;
                 ScreenPageEventControl1 = null!;
                 ScreenFeaturesCard = null!;
@@ -517,14 +555,12 @@ public partial class MainWindow
                 _displayModes.Clear();
                 break;
             case "lighting":
-                foreach (DispatcherTimer timer in _lightCardApplyTimers) timer.Stop();
-                _lightCardApplyTimers.Clear();
-                foreach (LightEditorWindow editor in _inlineLightEditors) editor.Close();
-                _inlineLightEditors.Clear();
-                if (_inlineLightEditorWindow != null) { _inlineLightEditorWindow.Close(); _inlineLightEditorWindow = null; }
+                ReleaseLightingEditors();
+                _nativeLightingChannels.Clear();
                 LightingHost.Content = null;
                 _lightingView = null;
-                LightingPage = null!;
+                LightingTypeBar = null!;
+                _lightingCardsByTopic.Clear();
                 LightingOffBatteryToggle = null!;
                 LightingIdlePanel = null!;
                 LightingCardsGrid = null!;
@@ -550,9 +586,19 @@ public partial class MainWindow
                 FanHost.Content = null;
                 _fanView = null;
                 break;
+            case "tuning":
+                _tuningWindow?.Close();
+                _tuningWindow = null;
+                TuningHost.Content = null;
+                break;
             case "switches":
                 SwitchesHost.Content = null;
                 _switchesView = null;
+                break;
+            case "settings":
+                _settingsWindow?.DisposeEmbedded();
+                SettingsHost.Content = null;
+                _settingsWindow = null;
                 break;
         }
     }

@@ -74,6 +74,33 @@ internal static class NucFanTable
     };
 
     private static ModeTable _lastDefault = Gaming;
+    private sealed record AppliedCurve(byte[] CpuTemps, int[] CpuDuties, byte[] GpuTemps,
+        int[] GpuDuties, bool IncludeGpu, string ModeId, EcFanTableSnapshot Snapshot);
+    private static AppliedCurve? _appliedCurve;
+
+    internal static void MaintainActiveTable(MechrevoHw hw)
+    {
+        AppliedCurve? curve = _appliedCurve;
+        if (curve == null || !hw.IsSoftwareCustomModeActive || !RuntimeControlMaintenance.EcAllowed(hw)
+            || EcFanFivePoint.InUse || WujieFanEcController.SoftwareFanActive
+            || UefiGpuMux.IsLegacyDualModeConfirmed
+            || !string.Equals(curve.ModeId, Mode.PerfModeStore.ActiveModeId, StringComparison.Ordinal)) return;
+        Mode.PerfModeSettings settings = Mode.PerfModeStore.LoadSettings(curve.ModeId);
+        if (settings.FanCurveOn == false) return;
+        bool includeGpu = curve.IncludeGpu && GpuCurveSupported && FanIndependentOutput.Enabled(hw);
+        if (!AcpiDriverEc.TryReadByte(FanBoostClamp, out byte boost) || (boost & 0x40) != 0) return;
+        bool? matches = curve.Snapshot.MatchesBatch(ReadMaintenanceBytes, includeGpu);
+        if (!matches.HasValue || !AcpiDriverEc.TryReadByte(TableLatch, out byte latch)) return;
+        if (matches.Value && (latch & LatchBit) != 0) return;
+        bool applied = TryApply(curve.CpuTemps, curve.CpuDuties, curve.GpuTemps, curve.GpuDuties,
+            "低频维护", out string detail, includeGpu);
+        // 关闭独立输出期间保留 GPU 目标，重新开启后可按原表核对。
+        _appliedCurve = curve;
+        Logger.WriteErrorIfChanged("fan-table-maintenance", "[fan] 16 点表维护=" + applied + " · " + detail);
+    }
+
+    private static byte[]? ReadMaintenanceBytes(int[] addresses) =>
+        AcpiDriverEc.TryReadMany(addresses, out byte[] values) ? values : null;
 
     internal static bool CaptureDefaultOnce()
     {
@@ -84,14 +111,42 @@ internal static class NucFanTable
     /// <summary>自定义曲线退出/恢复默认时，恢复最近一次应用的模式默认表（不是全 0 快照）。</summary>
     internal static bool TryRestoreDefault(out string detail)
     {
+        EcTransactionGate.Enter();
+        try
+        {
+            return TryRestoreDefaultCore(out detail);
+        }
+        finally
+        {
+            EcTransactionGate.Exit();
+        }
+    }
+
+    private static bool TryRestoreDefaultCore(out string detail)
+    {
         bool ok = ApplyTable(_lastDefault ?? Gaming, out detail);
         bool isolated = TrySetFanIsolated(false, out string isolatedDetail);
         detail += " · " + isolatedDetail;
-        return ok && isolated;
+        bool restored = ok && isolated;
+        if (restored) _appliedCurve = null;
+        return restored;
     }
 
     /// <summary>按模式应用官方默认表：静音=Office、平衡=Gaming、狂暴/极致=Turbo。</summary>
     internal static bool TryApplyDefaultMode(int visualMode, out string detail)
+    {
+        EcTransactionGate.Enter();
+        try
+        {
+            return TryApplyDefaultModeCore(visualMode, out detail);
+        }
+        finally
+        {
+            EcTransactionGate.Exit();
+        }
+    }
+
+    private static bool TryApplyDefaultModeCore(int visualMode, out string detail)
     {
         detail = "";
         ModeTable? table = visualMode switch
@@ -111,6 +166,7 @@ internal static class NucFanTable
         // 切回官方默认表时同时交还 FanIsolated，避免上一次自定义曲线留下独立输出位。
         bool isolated = TrySetFanIsolated(false, out string isolatedDetail);
         detail += " · " + isolatedDetail;
+        if (ok && isolated) _appliedCurve = null;
         return ok && isolated;
     }
 
@@ -121,7 +177,7 @@ internal static class NucFanTable
         if (TryRead(FanBoostClamp, out int clamp) && (clamp & 0x40) != 0)
         {
             detail = "强冷开启，跳过风扇表写入（保持强冷全速）";
-            return true;
+            return false;
         }
 
         // 官方顺序：APExist → latch 预脉冲 → AP Active → 写表 → 写 max/ctrl → latch 提交。
@@ -155,14 +211,16 @@ internal static class NucFanTable
         ok &= TryWrite(GpuMax1, maxDuty);
         ok &= TryWrite(GpuMax2, maxDuty);
         ok &= TryWrite(TableCtrl, ctrl);
-        TryWrite(TableLatch, LatchBit);
+        bool latched = TryWrite(TableLatch, LatchBit);
         // 只置 bit5 提交；bit0-2 是快捷开关命令码、bit4 是 USB 充电脉冲，一律不动。
-        EcTriggerByte.TryApply(EcTriggerByte.Latch, 0);
-
-        bool readMax1 = TryRead(GpuMax1, out int read1);
-        bool ctrlReadOk = TryRead(TableCtrl, out int ctrlReadback);
-        detail = $"{table.Name} 默认表已应用 · maxDuty={maxDuty} ctrl={ctrl}（回读 {ctrlReadback}）";
-        return ok && readMax1 && read1 == maxDuty && ctrlReadOk && ctrlReadback == ctrl;
+        bool triggered = EcTriggerByte.TryApply(EcTriggerByte.Latch, 0);
+        var snapshot = new EcFanTableSnapshot(table.CpuUp, cpuDown, table.CpuDuty,
+            table.GpuUp, gpuDown, table.GpuDuty, maxDuty, ctrl);
+        bool verified = snapshot.MatchesBatch(ReadMaintenanceBytes, includeGpu: true) == true;
+        bool confirmed = ok && latched && triggered && verified;
+        detail = confirmed ? $"{table.Name} 默认表已确认 · maxDuty={maxDuty} ctrl={ctrl}"
+            : $"{table.Name} 默认表未确认 · write={ok} latch={latched} trigger={triggered} readback={verified}";
+        return confirmed;
     }
 
     /// <summary>风扇 Ramp Rate：1927，0x80|步长 或 0x81（关闭）。</summary>
@@ -176,7 +234,7 @@ internal static class NucFanTable
             return false;
         }
         int value = enabled
-            ? 0x80 | (Math.Clamp(speedMs, 100, 12700) / 100)
+            ? 0x80 | (Math.Clamp(speedMs, 100, 1500) / 100)
             : 0x81;
         if (!TryWrite(FanRamp, value))
         {
@@ -191,7 +249,26 @@ internal static class NucFanTable
     /// <summary>Fan Isolated：1989 bit7，读改写保留其它位。</summary>
     internal static bool TrySetFanIsolated(bool enabled, out string detail)
     {
+        EcTransactionGate.Enter();
+        try
+        {
+            return TrySetFanIsolatedCore(enabled, out detail);
+        }
+        finally
+        {
+            EcTransactionGate.Exit();
+        }
+    }
+
+    private static bool TrySetFanIsolatedCore(bool enabled, out string detail)
+    {
         detail = "";
+        if (enabled && !FanIndependentOutput.CanConfigure(true,
+            DeclarationRuntime.Param("fanCurve", "independentOutput")))
+        {
+            detail = "机型声明关闭独立输出";
+            return false;
+        }
         // 强冷进行中不碰隔离位：隔离位属于「启用自定义曲线」的一部分，曲线没写进去就不该留下这半个状态。
         // 只拦「设置」（enabled=true）；交回固件时的清除必须照常执行。
         if (enabled && TryRead(FanBoostClamp, out int boostClamp) && (boostClamp & 0x40) != 0)
@@ -205,6 +282,11 @@ internal static class NucFanTable
             return false;
         }
         int value = enabled ? (current | 0x80) : (current & ~0x80);
+        if (current == value)
+        {
+            detail = $"FanIsolated 已是 0x{value:X2}";
+            return true;
+        }
         if (!TryWrite(FanIsolated, value))
         {
             detail = "FanIsolated 写入失败";
@@ -215,7 +297,7 @@ internal static class NucFanTable
         return ok;
     }
 
-    /// <summary>本机是否有独立 GPU 表：声明表 fanCurve.params.gpuCurve 写 0 表示只有一路 PWM，GPU 表不写。</summary>
+    /// <summary>当前设备是否有独立 GPU 表：声明表 fanCurve.params.gpuCurve 写 0 表示只有一路 PWM，GPU 表不写。</summary>
     internal static bool GpuCurveSupported
         => !string.Equals(DeclarationRuntime.Param("fanCurve", "gpuCurve"), "0", StringComparison.Ordinal);
 
@@ -224,6 +306,19 @@ internal static class NucFanTable
 
     /// <summary>带来源的下发：整表写入串行化，同一张表不重复写，现场一致时直接跳过。</summary>
     internal static bool TryApply(byte[] cpuTemps, int[] cpuDuties, byte[] gpuTemps, int[] gpuDuties, string source, out string detail, bool includeGpu = true)
+    {
+        EcTransactionGate.Enter();
+        try
+        {
+            return TryApplyCore(cpuTemps, cpuDuties, gpuTemps, gpuDuties, source, includeGpu, out detail);
+        }
+        finally
+        {
+            EcTransactionGate.Exit();
+        }
+    }
+
+    private static bool TryApplyCore(byte[] cpuTemps, int[] cpuDuties, byte[] gpuTemps, int[] gpuDuties, string source, bool includeGpu, out string detail)
     {
         if (DeclarationRuntime.FeatureBlocked("fanCurve", "ec", "gcu"))
         {
@@ -250,8 +345,6 @@ internal static class NucFanTable
 
     /// <summary>写表闸门：软件内所有来源（应用/切档/开机重放）共用，避免并发写半截表。</summary>
     private static readonly SemaphoreSlim WriteGate = new SemaphoreSlim(1, 1);
-    private static string _lastSignature = string.Empty;
-    private static DateTime _lastAppliedAt = DateTime.MinValue;
 
     private static bool TryApplyLocked(byte[] cpuTemps, int[] cpuDuties, byte[] gpuTemps, int[] gpuDuties, string source, bool includeGpu, out string detail)
     {
@@ -282,47 +375,55 @@ internal static class NucFanTable
 
         int maxDuty = Math.Max(cpuDuty[15], gpuDuty[15]);
         int ctrl = Math.Max(maxDuty, 160);
-        string signature = Convert.ToBase64String(cpuTemps) + "|" + string.Join(",", cpuDuty)
-            + "|" + Convert.ToBase64String(gpuTemps) + "|" + string.Join(",", gpuDuty);
-        if (signature == _lastSignature && (DateTime.UtcNow - _lastAppliedAt).TotalSeconds < 3)
-        {
-            detail = "3 秒内重复下发同一张表，已跳过（来源=" + source + "）";
-            Logger.WriteLine("[fan] 下发跳过：" + detail);
-            return true;
-        }
-        if (TableMatches(cpuTemps, cpuDown, cpuDuty, gpuTemps, gpuDown, gpuDuty, maxDuty, ctrl))
-        {
-            _lastSignature = signature;
-            _lastAppliedAt = DateTime.UtcNow;
-            detail = "EC 现表与目标表一致，未重写（来源=" + source + "）";
-            Logger.WriteLine("[fan] 下发跳过：" + detail);
-            return true;
-        }
-        if (TryRead(ApOemByte, out int ap)) TryWrite(ApOemByte, ap | 0x81);
+        bool tableMatches = TableMatches(cpuTemps, cpuDown, cpuDuty, gpuTemps, gpuDown, gpuDuty, maxDuty, ctrl, includeGpu);
+
+        if (TryRead(ApOemByte, out int ap)) TryWrite(ApOemByte, ap | 0x01);
+        TryWrite(TableLatch, LatchBit);
         TryWrite(TableLatch, 0x00);
-        for (int i = 0; i < 16; i++) if (!TryWrite(CpuUptBase + i, cpuTemps[i])) { detail = "CPU UpT 写入失败@" + i; return false; }
-        for (int i = 0; i < 16; i++) if (!TryWrite(CpuDowntBase + i, cpuDown[i])) { detail = "CPU DownT 写入失败@" + i; return false; }
-        for (int i = 0; i < 16; i++) if (!TryWrite(CpuDutyBase + i, cpuDuty[i])) { detail = "CPU Duty 写入失败@" + i; return false; }
-        if (includeGpu)
+        if (TryRead(ApOemByte, out ap)) TryWrite(ApOemByte, ap | 0x81);
+
+        if (!tableMatches)
         {
-            for (int i = 0; i < 16; i++) if (!TryWrite(GpuUptBase + i, gpuTemps[i])) { detail = "GPU UpT 写入失败@" + i; return false; }
-            for (int i = 0; i < 16; i++) if (!TryWrite(GpuDowntBase + i, gpuDown[i])) { detail = "GPU DownT 写入失败@" + i; return false; }
-            for (int i = 0; i < 13; i++) if (!TryWrite(GpuDutyBase + i, gpuDuty[i])) { detail = "GPU Duty 写入失败@" + i; return false; }
+            for (int i = 0; i < 16; i++) if (!TryWrite(CpuUptBase + i, cpuTemps[i])) { detail = "CPU UpT 写入失败@" + i; return false; }
+            for (int i = 0; i < 16; i++) if (!TryWrite(CpuDowntBase + i, cpuDown[i])) { detail = "CPU DownT 写入失败@" + i; return false; }
+            for (int i = 0; i < 16; i++) if (!TryWrite(CpuDutyBase + i, cpuDuty[i])) { detail = "CPU Duty 写入失败@" + i; return false; }
+            if (includeGpu)
+            {
+                for (int i = 0; i < 16; i++) if (!TryWrite(GpuUptBase + i, gpuTemps[i])) { detail = "GPU UpT 写入失败@" + i; return false; }
+                for (int i = 0; i < 16; i++) if (!TryWrite(GpuDowntBase + i, gpuDown[i])) { detail = "GPU DownT 写入失败@" + i; return false; }
+                for (int i = 0; i < 13; i++) if (!TryWrite(GpuDutyBase + i, gpuDuty[i])) { detail = "GPU Duty 写入失败@" + i; return false; }
+            }
+            if (!TryWrite(GpuMax1, maxDuty)) { detail = "最大占空比阈值 GpuMax1 写入失败"; return false; }
+            if (!TryWrite(GpuMax2, maxDuty)) { detail = "最大占空比阈值 GpuMax2 写入失败"; return false; }
+            if (!TryWrite(TableCtrl, ctrl)) { detail = "表控制器写入失败"; return false; }
         }
-        // 阈值 / 控制器 / 锁存也要确认写进去了：只写表体、尾部失败仍报成功，会让上层以为曲线已生效。
-        bool tailOk = TryWrite(GpuMax1, maxDuty);
-        tailOk &= TryWrite(GpuMax2, maxDuty);
-        tailOk &= TryWrite(TableCtrl, ctrl);
-        tailOk &= TryWrite(TableLatch, LatchBit);
-        if (!tailOk)
+
+        // 表体一致时跳过重复写表体，但仍重新提交锁存与触发字节：
+        // 切出自定义后固件会切回默认曲线，RAM 表体保留不代表自定义曲线仍处于激活状态。
+        if (!TryWrite(TableLatch, LatchBit))
         {
-            detail = "最大占空比阈值 / 表控制器 / 锁存写入失败";
+            detail = tableMatches ? "风扇表锁存重新提交失败" : "风扇表锁存写入失败";
             return false;
         }
-        _lastSignature = signature;
-        _lastAppliedAt = DateTime.UtcNow;
-        Logger.WriteLine("[fan] 下发来源=" + source);
-        detail = $"CPU={string.Join(',', cpuDuty)} GPU={string.Join(',', gpuDuty)} max={maxDuty} ctrl={ctrl}";
+        if (!EcTriggerByte.TryApply(EcTriggerByte.Latch, 0))
+        {
+            detail = "风扇表触发失败";
+            return false;
+        }
+        if (!TableMatches(cpuTemps, cpuDown, cpuDuty, gpuTemps, gpuDown, gpuDuty, maxDuty, ctrl, includeGpu))
+        {
+            detail = "风扇表回读不一致，应用未确认";
+            return false;
+        }
+        Logger.WriteLine("[fan] 下发来源=" + source + (tableMatches ? "（表体一致，仅重新提交锁存）" : ""));
+        detail = tableMatches
+            ? $"EC 现表与目标表一致，已重新提交锁存 max={maxDuty} ctrl={ctrl}"
+            : $"CPU={string.Join(',', cpuDuty)} GPU={string.Join(',', gpuDuty)} max={maxDuty} ctrl={ctrl}";
+        _appliedCurve = new AppliedCurve((byte[])cpuTemps.Clone(), (int[])cpuDuties.Clone(),
+            (byte[])gpuTemps.Clone(), (int[])gpuDuties.Clone(), includeGpu, Mode.PerfModeService.Instance?.PendingModeId ?? Mode.PerfModeStore.ActiveModeId,
+            new EcFanTableSnapshot(cpuTemps, cpuDown, cpuDuty, includeGpu ? gpuTemps : null,
+                includeGpu ? gpuDown : null, includeGpu ? gpuDuty : null, maxDuty, ctrl));
+        RuntimeControlMaintenance.Start(Program.hw);
         return true;
     }
 
@@ -395,17 +496,20 @@ internal static class NucFanTable
 
     /// <summary>目标表与 EC 现表逐字节比对：全等就不必再写一遍。</summary>
     private static bool TableMatches(byte[] cpuUp, byte[] cpuDown, byte[] cpuDuty, byte[] gpuUp, byte[] gpuDown, byte[] gpuDuty,
-        int maxDuty, int ctrl)
+        int maxDuty, int ctrl, bool includeGpu)
     {
         for (int i = 0; i < 16; i++)
         {
             if (!TryRead(CpuUptBase + i, out int v) || v != cpuUp[i]) return false;
             if (!TryRead(CpuDowntBase + i, out v) || v != cpuDown[i]) return false;
             if (!TryRead(CpuDutyBase + i, out v) || v != cpuDuty[i]) return false;
-            if (!TryRead(GpuUptBase + i, out v) || v != gpuUp[i]) return false;
-            if (!TryRead(GpuDowntBase + i, out v) || v != gpuDown[i]) return false;
+            if (includeGpu)
+            {
+                if (!TryRead(GpuUptBase + i, out v) || v != gpuUp[i]) return false;
+                if (!TryRead(GpuDowntBase + i, out v) || v != gpuDown[i]) return false;
+            }
         }
-        for (int i = 0; i < 13; i++)
+        for (int i = 0; includeGpu && i < 13; i++)
         {
             if (!TryRead(GpuDutyBase + i, out int g) || g != gpuDuty[i]) return false;
         }

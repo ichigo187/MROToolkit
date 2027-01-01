@@ -40,17 +40,26 @@ public static class Logger
 
 	internal const long MaxLogBytes = 10485760L;
 
-	// 2026-10-12 logfix: 每代上限 MaxLogBytes，超限就整代改名成 log.N.txt 往下顺延，最多留
+	//  每代上限 MaxLogBytes，超限就整代改名成 log.N.txt 往下顺延，最多留
 	// RetainedLogGenerations 代（log.1/2/3.txt），最老的一代直接删除 —— 日志总量有界、且永远能继续写。
 	internal const int RetainedLogGenerations = 3;
 
-	// 2026-10-12 logfix2（实测现象「改log」）：内存环形缓冲 64 KB 在真机上只够 ~80 秒
+	// 启动时与持续运行期间清理过期轮转日志。
+	internal const int LogRetentionDays = 14;
+	internal const int TelemetryLogIntervalMs = 30000;
+	private const int CleanupIntervalMs = 60 * 60 * 1000;
+	private static long _nextCleanupTick;
+	private static readonly object CrashFileGate = new();
+	private const int MaxPendingEntries = 4096;
+	private const int CrashFileMaxBytes = 2 * 1024 * 1024;
+
+	//  内存环形缓冲 64 KB 在真机上只够 ~80 秒
 	// （0.291.6 耀世诊断包：日志\内存日志缓冲.txt 224 行、覆盖 80 s）—— 事情一发生就已经滚出去了。
 	// 提到 4 MiB：按实测速率（~0.44 MB/h、~292 B/行）约 9 小时；Write 里是无条件 Ring.Append，
 	// 所以内存/CPU 成本与日志级别无关，磁盘占用 0（只在导出诊断包/崩溃时才落盘）。
 	internal const int CrashRingBufferBytes = 4194304;
 
-	// 2026-10-12 logfix2（「改log」）：崩溃时最多往 crash.txt 追加 1 MiB（尾部、按整行对齐）。
+	//  （「改log」）：崩溃时最多往 crash.txt 追加 1 MiB（尾部、按整行对齐）。
 	// crash.txt 不轮转，缓冲涨到 4 MiB 之后不能让一次崩溃就灌 4 MiB —— 崩溃循环会把磁盘撑爆。
 	internal const int CrashRingFlushBytes = 1048576;
 
@@ -80,7 +89,7 @@ public static class Logger
 
 	public static int ErrorCount => Volatile.Read(ref _errorCount);
 
-	// 2026-10-05 uifix: 本进程有没有落过崩溃现场（FlushCrashBuffer）。
+	//  本进程有没有落过崩溃现场（FlushCrashBuffer）。
 	// CpuCoAutoApplyGuard 用它决定"正常退出标记"到底能不能写 —— 已经崩过一次就宁可不写。
 	internal static bool CrashFlushed => Volatile.Read(ref _crashFlushed) != 0;
 
@@ -180,8 +189,10 @@ public static class Logger
 		Pending = new AutoResetEvent(initialState: false);
 		ThrottleTicks = new ConcurrentDictionary<string, long>();
 		LastMessages = new ConcurrentDictionary<string, string>();
-		Ring = new CrashRingBuffer(CrashRingBufferBytes);
+		Ring = new CrashRingBuffer(MROToolkit.Gpu.GpuWorkerRuntime.IsWorker ? 128 * 1024 : CrashRingBufferBytes);
 		Errors = new CrashRingBuffer(16384);
+		Cleanup();
+		AppDomain.CurrentDomain.ProcessExit += (_, _) => Close();
 		WriterThread = new Thread(WriterLoop)
 		{
 			IsBackground = true,
@@ -208,13 +219,24 @@ public static class Logger
 
 	public static void WriteLineThrottled(string key, string logMessage, int intervalMs = 5000)
 	{
-		long tickCount = Environment.TickCount64;
-		long orAdd = ThrottleTicks.GetOrAdd(key, -4611686018427387904L);
-		if (tickCount - orAdd >= intervalMs && ThrottleTicks.TryUpdate(key, tickCount, orAdd))
+		if (TryAcquireInterval(key, Environment.TickCount64, intervalMs))
 		{
 			WriteLine(logMessage);
 		}
 	}
+
+    /// <summary>连续采样数值每类最多每 30 秒记录一次，进入普通信息日志。</summary>
+    public static void WriteTelemetry(string key, string logMessage)
+    {
+        if (TryAcquireInterval("telemetry/" + key, Environment.TickCount64, TelemetryLogIntervalMs))
+            WriteInfo(logMessage);
+    }
+
+    internal static bool TryAcquireInterval(string key, long now, int intervalMs)
+    {
+        long previous = ThrottleTicks.GetOrAdd(key, long.MinValue / 2);
+        return now - previous >= intervalMs && ThrottleTicks.TryUpdate(key, now, previous);
+    }
 
 	public static void WriteLineIfChanged(string key, string logMessage)
 	{
@@ -223,6 +245,12 @@ public static class Logger
 			WriteLine(logMessage);
 		}
 	}
+
+    public static void WriteInfoIfChanged(string key, string logMessage)
+    {
+        if (TryMarkChanged(key, logMessage))
+            WriteInfo(logMessage);
+    }
 
     /// <summary>错误级日志的内容去重：同一行重复出现（值没变）时只记一次。</summary>
     public static void WriteErrorIfChanged(string key, string logMessage)
@@ -250,7 +278,7 @@ public static class Logger
 
 	private static void Write(string logMessage, LogSeverity severity)
 	{
-		string text = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}: {logMessage}";
+		string text = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [{(severity == LogSeverity.Error ? "ERROR" : "INFO")}] {logMessage}";
 		if (Volatile.Read(in _closed) == 0)
 		{
 			Ring.Append(text);
@@ -269,6 +297,9 @@ public static class Logger
 			if (ShouldWrite(CurrentLevel, severity))
 			{
 				Queue.Enqueue(text);
+				while (Queue.Count > MaxPendingEntries && Queue.TryDequeue(out _))
+				{
+				}
 				Pending.Set();
 			}
 		}
@@ -339,17 +370,19 @@ public static class Logger
 		while (Volatile.Read(in _closed) == 0 || !Queue.IsEmpty)
 		{
 			Pending.WaitOne(500);
+			if (Volatile.Read(in _closed) == 0 && Environment.TickCount64 >= Volatile.Read(ref _nextCleanupTick))
+				Cleanup();
 			if (Queue.IsEmpty)
 			{
 				continue;
 			}
 			try
 			{
-				// 2026-10-12 logfix: 每个批次写完就关掉句柄（不再长期持有），
+				//  每个批次写完就关掉句柄（不再长期持有），
 				// 且追加流绝不 SetLength（追加模式下截断必然抛 IOException）——
 				// 超限只做"整代改名"，失败则退化截断，绝不静默停止记录。
-				// ⚠️ 顺序要紧：必须先把 log.txt 的句柄关掉、再改名、最后重新打开写"已轮转"标记；
-				// 否则改名后我们手里的句柄指向的是 log.1.txt，标记会写进上一代。
+				//  顺序要紧：必须先把 log.txt 的句柄关掉、再改名、最后重新打开写"已轮转"标记；
+				// 否则改名后程序手里的句柄指向的是 log.1.txt，标记会写进上一代。
 				string text;
 				using (StreamWriter streamWriter = OpenLogWriter())
 				{
@@ -398,13 +431,13 @@ public static class Logger
 	private static StreamWriter OpenLogWriter()
 	{
 		Directory.CreateDirectory(appPath);
-		// FileShare.ReadWrite | Delete：别的进程要改名/轮转我们这个 log.txt 时不会被句柄挡住。
+		// FileShare.ReadWrite | Delete：别的进程要改名/轮转程序这个 log.txt 时不会被句柄挡住。
 		FileStream fileStream = new FileStream(logFile, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete, 65536);
 		StreamWriter item = new StreamWriter(fileStream, Utf8NoBom, 65536)
 		{
 			AutoFlush = false
 		};
-		// 2026-10-12 logfix: 不能信 FileStream.Length —— 追加模式下 truncate 之后它可能停在旧的
+		//  不能信 FileStream.Length —— 追加模式下 truncate 之后它可能停在旧的
 		// 追加起点（旧值 10 MiB+），于是每次 flush 都误判"超限"并反复截断。只认磁盘上的真实长度。
 		return item;
 	}
@@ -422,7 +455,7 @@ public static class Logger
 	}
 
 	/// <summary>
-	/// 2026-10-12 logfix: 超限 → 整代改名轮转（log.txt → log.1.txt → log.2.txt …，只留
+	///  超限 → 整代改名轮转（log.txt → log.1.txt → log.2.txt …，只留
 	/// <see cref="RetainedLogGenerations" /> 代）。返回被轮转出去的那一代文件名（如 "log.1.txt"），
 	/// 没超限时返回空串；改名成功后由调用方写一条"已轮转"标记。
 	/// 失败（文件被占用 / 无权限）返回空串，并在内部退化截断，绝不静默停止记录。
@@ -487,7 +520,7 @@ public static class Logger
 	}
 
 	/// <summary>
-	/// 2026-10-12 logfix: <c>File.Move(..., overwrite: true)</c> 在"目标已存在"时是先删目标再改名；
+	///  <c>File.Move(..., overwrite: true)</c> 在"目标已存在"时是先删目标再改名；
 	/// 内部那一步失败会被它吞掉，最后只留一个语义模糊的 IOException。这里改名后复核一次目标是否
 	/// 真的存在，不存在就重新抛一个带 errno 的异常（不外发，只进 crash.txt）。
 	/// </summary>
@@ -502,7 +535,7 @@ public static class Logger
 
 	/// <summary>
 	/// 轮转失败时的退化路径：就地截断，只保留尾巴（保留量取 min(maxBytes, 1 MiB)，且对齐到行首）。
-	/// ⛔ 不能用"追加"句柄做这件事 —— FileMode.Append 下 SetLength / 向后 Seek 必抛 IOException
+	///  不能用"追加"句柄做这件事 —— FileMode.Append 下 SetLength / 向后 Seek 必抛 IOException
 	/// 「无法截断以追加模式打开的文件中的原有数据」，这正是本 bug 的根因。
 	/// 这里用普通 ReadWrite 句柄：把尾巴写到文件开头覆盖，再 SetLength 把后面截掉。
 	/// </summary>
@@ -555,7 +588,7 @@ public static class Logger
 
 	private static string RotationMarker(string rotatedName)
 	{
-		return $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}: === log rotated: {Path.GetFileName(logFile)} 超过 {MaxLogBytes / 1048576} MiB，"
+		return $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [INFO] log rotated: {Path.GetFileName(logFile)} 超过 {MaxLogBytes / 1048576} MiB，"
 			+ $"上一代已改名 {rotatedName}（保留 {RetainedLogGenerations} 代）===";
 	}
 
@@ -578,8 +611,8 @@ public static class Logger
 	}
 
 	/// <summary>
-	/// 2026-10-12 logfix: 日志自己的故障必须留痕（⛔ 不允许静默）。写进 crash.txt —— 那条路径
-	/// 一次只 AppendAllText 几十字节、文件不设上限也没有"超限轮转"，不会自我递归。
+	///  日志自己的故障必须留痕（ 不允许静默）。写进 crash.txt —— 那条路径
+	/// 追加到 crash.txt，由定期清理控制文件大小。
 	/// </summary>
 	private static void MarkWriteFailure(string note)
 	{
@@ -590,7 +623,8 @@ public static class Logger
 			{
 				Directory.CreateDirectory(directoryName);
 			}
-			File.AppendAllText(crashFile, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}: === log write problem: {note} ===" + Environment.NewLine, Utf8NoBom);
+			lock (CrashFileGate)
+				File.AppendAllText(crashFile, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [ERROR] log write problem: {note}" + Environment.NewLine, Utf8NoBom);
 		}
 		catch
 		{
@@ -602,14 +636,17 @@ public static class Logger
 		Interlocked.Exchange(ref _crashFlushed, 1);
 		try
 		{
-			string text = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}: === crash: {reason} (log_level={CurrentLevel}) ===";
+			string text = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [ERROR] crash: {reason} (log_level={CurrentLevel})";
 			string directoryName = Path.GetDirectoryName(crashFile);
 			if (!string.IsNullOrEmpty(directoryName))
 			{
 				Directory.CreateDirectory(directoryName);
 			}
-			File.AppendAllText(crashFile, text + Environment.NewLine, Utf8NoBom);
-			Ring.FlushTo(crashFile, CrashRingFlushBytes);
+			lock (CrashFileGate)
+			{
+				File.AppendAllText(crashFile, text + Environment.NewLine, Utf8NoBom);
+				Ring.FlushTo(crashFile, CrashRingFlushBytes);
+			}
 		}
 		catch
 		{
@@ -628,6 +665,71 @@ public static class Logger
 
 	public static void Cleanup()
 	{
+		CleanupDirectory(appPath, DateTime.UtcNow);
+		Volatile.Write(ref _nextCleanupTick, Environment.TickCount64 + CleanupIntervalMs);
+	}
+
+	internal static void CleanupDirectory(string directory, DateTime utcNow)
+	{
+		try
+		{
+			if (!Directory.Exists(directory)) return;
+			DateTime cutoff = utcNow.AddDays(-LogRetentionDays);
+			foreach (string path in Directory.EnumerateFiles(directory, "log*.txt", SearchOption.TopDirectoryOnly))
+			{
+				string name = Path.GetFileName(path);
+				if (!name.Equals("log.txt", StringComparison.OrdinalIgnoreCase)
+					&& !IsLogGenerationName(name))
+					continue;
+				DateTime lastWrite = File.GetLastWriteTimeUtc(path);
+				if (name.Equals("log.txt", StringComparison.OrdinalIgnoreCase)) continue;
+				if (lastWrite < cutoff || !IsRetainedGeneration(name))
+					TryDelete(path);
+			}
+			lock (CrashFileGate)
+				TrimFileTail(Path.Combine(directory, "crash.txt"), CrashFileMaxBytes);
+		}
+		catch
+		{
+		}
+	}
+
+	private static bool IsRetainedGeneration(string name)
+	{
+		return IsLogGenerationName(name) && int.TryParse(name.Substring(4, name.Length - 8), out int generation)
+			&& generation >= 1 && generation <= RetainedLogGenerations;
+	}
+
+	private static bool IsLogGenerationName(string name)
+	{
+		if (!name.StartsWith("log.", StringComparison.OrdinalIgnoreCase) || !name.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)) return false;
+		return int.TryParse(name.Substring(4, name.Length - 8), out _);
+	}
+
+	private static void TryDelete(string path)
+	{
+		try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+	}
+
+	private static void TrimFileTail(string path, int maxBytes)
+	{
+		if (!File.Exists(path) || new FileInfo(path).Length <= maxBytes) return;
+		string temp = path + ".cleanup";
+		try
+		{
+			using (FileStream input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+			{
+				input.Seek(-maxBytes, SeekOrigin.End);
+				while (input.Position < input.Length && input.ReadByte() != '\n') { }
+				using FileStream output = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None);
+				input.CopyTo(output);
+			}
+			File.Move(temp, path, overwrite: true);
+		}
+		catch
+		{
+			TryDelete(temp);
+		}
 	}
 
 	public static void Close()
@@ -642,7 +744,7 @@ public static class Logger
 			catch
 			{
 			}
-			Pending.Dispose();
+			// 静态通知句柄保留至进程结束，避免尚在收尾的写入线程或日志调用访问已释放句柄。
 		}
 	}
 }

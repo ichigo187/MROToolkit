@@ -9,6 +9,8 @@ namespace MROToolkit.Desktop.Pages;
 
 public partial class SwitchesPageView : UserControl
 {
+    private const double CardBottomSpacing = 14;
+    private const double PageBottomSpacing = 2;
     private readonly Dictionary<string, CheckBox> _settings = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _pending = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _sleepKeys = new(StringComparer.OrdinalIgnoreCase);
@@ -22,6 +24,7 @@ public partial class SwitchesPageView : UserControl
 
     internal event Func<string, bool, Task<bool>>? SwitchRequested;
     internal event Action<bool>? SleepScopeChanged;
+    internal Func<bool?>? BoostState { get; set; }
 
     internal bool HasPendingChanges => _pending.Count > 0;
     private bool HasPendingSleepChanges => _pending.Overlaps(_sleepKeys);
@@ -90,7 +93,27 @@ public partial class SwitchesPageView : UserControl
         }
 
         SleepCard.Visibility = _sleepKeys.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateLastCardSpacing();
         UpdateSleepColumns(SleepSettings.ActualWidth);
+    }
+
+    private void UpdateLastCardSpacing()
+    {
+        Border? lastGroup = SwitchGroups.Children.OfType<Border>().LastOrDefault();
+        if (lastGroup != null)
+        {
+            lastGroup.Margin = new Thickness(0, 0, 0, CardBottomSpacing);
+        }
+
+        SleepCard.Margin = new Thickness(0, 0, 0, CardBottomSpacing);
+        if (SleepCard.Visibility == Visibility.Visible)
+        {
+            SleepCard.Margin = new Thickness(0, 0, 0, PageBottomSpacing);
+        }
+        else if (lastGroup != null)
+        {
+            lastGroup.Margin = new Thickness(0, 0, 0, PageBottomSpacing);
+        }
     }
 
     private CheckBox CreateSwitch(string key, string label, bool on, bool sleep)
@@ -156,6 +179,12 @@ public partial class SwitchesPageView : UserControl
         }
 
         bool target = box.IsChecked == true;
+        if (key == "fanboost" && BoostState?.Invoke() is bool)
+        {
+            await apply(key, target);
+            box.IsChecked = BoostState?.Invoke() ?? false;
+            return;
+        }
         _pending.Add(key);
         box.IsEnabled = false;
         SleepScope.IsEnabled = !HasPendingSleepChanges;

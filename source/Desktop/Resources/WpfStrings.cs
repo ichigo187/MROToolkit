@@ -1,10 +1,29 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Resources;
 
 namespace MROToolkit.Desktop.Resources;
 
 public static class WpfStrings
 {
+    public static string DoublePl4 => Get("DoublePl4");
+    public static string DoublePl4Hint => Get("DoublePl4Hint");
+    public static string EcConfigTab => Get("EcConfigTab");
+    public static string EcConfigHint => Get("EcConfigHint");
+    public static string EcConfigRestartHint => Get("EcConfigRestartHint");
+    public static string EcConfigRead => Get("EcConfigRead");
+    public static string EcConfigExport => Get("EcConfigExport");
+    public static string EcConfigCreateBackup => Get("EcConfigCreateBackup");
+    public static string EcConfigImport => Get("EcConfigImport");
+    public static string EcConfigApply => Get("EcConfigApply");
+    public static string EcConfigReadFirst => Get("EcConfigReadFirst");
+    public static string EcConfigReference => Get("EcConfigReference");
+    public static string CpuVoltageCurveOffset => Get("CpuVoltageCurveOffset");
+    public static string GpuVfSlotLabel => Get("GpuVfSlotLabel");
+    public static string GpuVfFullRange => Get("GpuVfFullRange");
+    public static string GpuVfFullRangeHint => Get("GpuVfFullRangeHint");
+    public static string GpuVfAutoApply => Get("GpuVfAutoApply");
+    public static string GpuVfAutoApplyHint => Get("GpuVfAutoApplyHint");
+    public static string GpuVfBindingLabel => Get("GpuVfBindingLabel");
     private static readonly ResourceManager Manager =
         new("MROToolkit.Desktop.Resources.WpfStrings", typeof(WpfStrings).Assembly);
 
@@ -14,22 +33,150 @@ public static class WpfStrings
     public static string L(string zh, string en)
         => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("zh", System.StringComparison.OrdinalIgnoreCase) ? zh : en;
 
-    public static string ExternalBatteryCard_Title => L("外设电量", "Peripheral battery");
-    public static string ExternalBatteryCard_Description => L("读取已连接蓝牙/HID 键鼠的剩余电量；不支持或读取失败时不显示本卡片。", "Shows remaining battery of connected Bluetooth/HID keyboards and mice; hidden when unsupported or unreadable.");
+    public static string ExternalBatteryCard_Title => Get("ExternalBatteryCard_Title");
+    public static string ArgusHardwareReference => Get("ArgusHardwareReference");
+    public static string WinUiReference => L(
+        "Microsoft Windows UI Library (WinUI) — NavigationView 选择指示动画参考（MIT）",
+        "Microsoft Windows UI Library (WinUI) — NavigationView selection indicator animation reference (MIT)");
+    public static string UiModernReference => L(
+        "iNKORE-NET/UI.WPF.Modern — NavigationView 选择指示动画与 Fluent 控件样式参考",
+        "iNKORE-NET/UI.WPF.Modern — NavigationView selection indicator animation and Fluent control style reference");
+    public static string WpfUiReference => L(
+        "lepoco/wpfui — 透明标题栏、窗口按钮命中测试、部分控件样式与 Windows 11 贴靠布局参考（MIT）",
+        "lepoco/wpfui — Transparent title bar, caption hit testing, selected control styles and Windows 11 Snap Layouts reference (MIT)");
+    public static string LightingDirection => Get("LightingDirection");
+    public static string LightingLeftRight => Get("LightingLeftRight");
+    public static string LightingRightLeft => Get("LightingRightLeft");
+    public static string SettingsIconColor => Get("SettingsIconColor");
+    public static string SettingsIconColorDefault => Get("SettingsIconColorDefault");
+    public static string SettingsIconColorFollowTheme => Get("SettingsIconColorFollowTheme");
+    public static string SettingsIconColorCustom => Get("SettingsIconColorCustom");
+    public static string SettingsIconColorSaved => Get("SettingsIconColorSaved");
+    public static string ExternalBatteryCard_Description => Get("ExternalBatteryCard_Description");
     public static string CloudIcc_Content => L("云端获取", "Get from cloud");
     public static string WujieFanTableLicense => L("Qxingyue/-14XA-Uniwill-EC- — 无界风扇 table 控制协议参考（无 LICENSE 文件）", "Qxingyue/-14XA-Uniwill-EC- - reference for the Wujie fan table control protocol (no LICENSE file)");
     public static string Ip3Arn39ProtocolCredit => L("viewv/mechrevo-wujie14-ec — 英众（IP3）ARN39 平台 EC 协议参考",
         "viewv/mechrevo-wujie14-ec — EC protocol reference for the IP3 ARN39 platform");
-    public static string StartupUpdateCheck => L("启动时检查更新", "Check for updates on startup");
-    public static string Enabled => L("启用", "Enabled");
+    public static string StartupUpdateCheck => Get("StartupUpdateCheck");
+    public static string Enabled => Get("Enabled");
     public static string UpdateServerAddress => L("更新服务器地址", "Update server URL");
     public static string Save => L("保存", "Save");
+    public static string DefaultButton => L("默认", "Default");
+
+    public static string SettingsControlModeTitle => Get("SettingsControlModeTitle");
+    public static string SettingsImportGcu => Get("SettingsImportGcu");
+    public static string SettingsRemoveGcu => Get("SettingsRemoveGcu");
+    public static string SettingsPerformanceOnBattery => Get("SettingsPerformanceOnBattery");
+    public static string SettingsMicaStrengthHint => Get("SettingsMicaStrengthHint");
+    public static string SettingsMiniBackground => Get("SettingsMiniBackground");
+    public static string SettingsWideBackground => Get("SettingsWideBackground");
+    public static string SettingsWideBackgroundBlur => Get("SettingsWideBackgroundBlur");
+    public static string SettingsPerformanceKey => Get("SettingsPerformanceKey");
+    public static string SettingsButtonAction => Get("SettingsButtonAction");
+    public static string SettingsDefaultModeAction => Get("SettingsDefaultModeAction");
+    public static string SettingsQuickSwitch => Get("SettingsQuickSwitch");
+    public static string SettingsLaunchApp => Get("SettingsLaunchApp");
+    public static string SettingsCycleProfiles => Get("SettingsCycleProfiles");
+    public static string SettingsChooseApp => Get("SettingsChooseApp");
+    public static string SettingsOverlayItems => Get("SettingsOverlayItems");
+    public static string SettingsGpuRow => Get("SettingsGpuRow");
+    public static string SettingsFanSpeed => Get("SettingsFanSpeed");
+    public static string SettingsDutyCycle => Get("SettingsDutyCycle");
+    public static string SettingsUsage => Get("SettingsUsage");
+    public static string SettingsVideoMemory => Get("SettingsVideoMemory");
+    public static string SettingsCpuRow => Get("SettingsCpuRow");
+    public static string SettingsMemory => Get("SettingsMemory");
+    public static string SettingsBatteryRow => Get("SettingsBatteryRow");
+    public static string SettingsAutoRestoreBaseline => Get("SettingsAutoRestoreBaseline");
+    public static string SettingsMaxProcessorFrequency => Get("SettingsMaxProcessorFrequency");
+    public static string SettingsCaptureBaseline => Get("SettingsCaptureBaseline");
+    public static string SettingsClearBaseline => Get("SettingsClearBaseline");
+    public static string SettingsDetectAutomatically => Get("SettingsDetectAutomatically");
+    public static string SettingsKeyboardWhite => Get("SettingsKeyboardWhite");
+    public static string SettingsKeyboardSingleRgb => Get("SettingsKeyboardSingleRgb");
+    public static string SettingsKeyboardFourRgb => Get("SettingsKeyboardFourRgb");
+    public static string SettingsKeyboardPerKeyRgb => Get("SettingsKeyboardPerKeyRgb");
+    public static string SettingsBaselineRecapturedFormat => Get("SettingsBaselineRecapturedFormat");
+    public static string SettingsManualOverrides => Get("SettingsManualOverrides");
+    public static string SettingsKeyboardLightingType => Get("SettingsKeyboardLightingType");
+    public static string SettingsSingleLineLayout => Get("SettingsSingleLineLayout");
+    public static string SettingsBackgroundEfficiencyMode => Get("SettingsBackgroundEfficiencyMode");
+    public static string SettingsEfficiencyHint => Get("SettingsEfficiencyHint");
+    public static string SettingsExpandCustomProfiles => Get("SettingsExpandCustomProfiles");
+    public static string SettingsCustomRestoreBaseline => Get("SettingsCustomRestoreBaseline");
+    public static string SettingsBaselineHint => Get("SettingsBaselineHint");
+    public static string SettingsBaselineEnabledHint => Get("SettingsBaselineEnabledHint");
+    public static string SettingsBaselineDisabledHint => Get("SettingsBaselineDisabledHint");
+    public static string SettingsBaselineNotCaptured => Get("SettingsBaselineNotCaptured");
+    public static string SettingsBestEfficiency => Get("SettingsBestEfficiency");
+    public static string SettingsBestPerformance => Get("SettingsBestPerformance");
+    public static string SettingsAcPrefix => Get("SettingsAcPrefix");
+    public static string SettingsDcSeparator => Get("SettingsDcSeparator");
+    public static string SettingsNoLimit => Get("SettingsNoLimit");
+    public static string SettingsRecordedBothUnlimited => Get("SettingsRecordedBothUnlimited");
+    public static string SettingsRecorded => Get("SettingsRecorded");
+    public static string SettingsBaselineUnavailable => Get("SettingsBaselineUnavailable");
+    public static string SettingsStoppingGCUServices => Get("SettingsStoppingGCUServices");
+    public static string SettingsStartingGCUServices => Get("SettingsStartingGCUServices");
+    public static string SettingsControlModeChangedRestarting => Get("SettingsControlModeChangedRestarting");
+    public static string SettingsStartupUpdateChecksEnabled => Get("SettingsStartupUpdateChecksEnabled");
+    public static string SettingsStartupUpdateChecksDisabled => Get("SettingsStartupUpdateChecksDisabled");
+    public static string SettingsLogoLightChannel => Get("SettingsLogoLightChannel");
+    public static string SettingsAutoPerDeclaration => Get("SettingsAutoPerDeclaration");
+    public static string SettingsECLidLogo => Get("SettingsECLidLogo");
+    public static string SettingsUSBHIDLogo => Get("SettingsUSBHIDLogo");
+    public static string SettingsLogoEcHint => Get("SettingsLogoEcHint");
+    public static string SettingsLogoHidHint => Get("SettingsLogoHidHint");
+    public static string SettingsLogoAutoHint => Get("SettingsLogoAutoHint");
+    public static string SettingsLogoChannelPrefix => Get("SettingsLogoChannelPrefix");
+    public static string SettingsPawnRestartRequired => Get("SettingsPawnRestartRequired");
+    public static string SettingsKeyboardOverridePrefix => Get("SettingsKeyboardOverridePrefix");
+    public static string SettingsOverlayLocked => Get("SettingsOverlayLocked");
+    public static string SettingsOverlayUnlocked => Get("SettingsOverlayUnlocked");
+    public static string SettingsAppNotSelected => Get("SettingsAppNotSelected");
+    public static string SettingsPickPerformanceKeyApp => Get("SettingsPickPerformanceKeyApp");
+    public static string SettingsBaselineReadFailed => Get("SettingsBaselineReadFailed");
+    public static string SettingsBaselineCaptureFailed => Get("SettingsBaselineCaptureFailed");
+    public static string SettingsSaveFailed => Get("SettingsSaveFailed");
+    public static string SettingsBaselineCleared => Get("SettingsBaselineCleared");
+    public static string SettingsBaselineClearFailed => Get("SettingsBaselineClearFailed");
+    public static string SettingsGcuImporting => Get("SettingsGcuImporting");
+    public static string SettingsGcuImportFailed => Get("SettingsGcuImportFailed");
+    public static string SettingsGcuRemoveFailed => Get("SettingsGcuRemoveFailed");
+
+    public static string SettingsCategoryGeneral => Get("SettingsCategoryGeneral");
+    public static string SettingsCategoryAppearance => Get("SettingsCategoryAppearance");
+    public static string SettingsCategoryKeysTray => Get("SettingsCategoryKeysTray");
+    public static string SettingsCategorySensorsOverlay => Get("SettingsCategorySensorsOverlay");
+    public static string SettingsSensorCardTitle => Get("SettingsSensorCardTitle");
+    public static string HomeSensorStyle => Get("HomeSensorStyle");
+    public static string HomeSensorStyleBars => Get("HomeSensorStyleBars");
+    public static string HomeSensorStyleTrends => Get("HomeSensorStyleTrends");
+    public static string HomeSensorCpu => Get("HomeSensorCpu");
+    public static string HomeSensorGpu => Get("HomeSensorGpu");
+    public static string HomeSensorMemory => Get("HomeSensorMemory");
+    public static string HomeSensorNetwork => Get("HomeSensorNetwork");
+    public static string HomeSensorDisk => Get("HomeSensorDisk");
+    public static string HomeSensorDiskRead => Get("HomeSensorDiskRead");
+    public static string HomeSensorDiskWrite => Get("HomeSensorDiskWrite");
+    public static string HomeSensorFans => Get("HomeSensorFans");
+    public static string SettingsCategoryAdvanced => Get("SettingsCategoryAdvanced");
+    public static string SettingsCategoryUpdates => Get("SettingsCategoryUpdates");
+    public static string SettingsSoftwareUpdate => Get("SettingsSoftwareUpdate");
+    public static string SettingsUpdateAvailable => Get("SettingsUpdateAvailable");
+    public static string SettingsMicaTintHint => Get("SettingsMicaTintHint");
+    public static string SettingsMicaUnsupported => Get("SettingsMicaUnsupported");
+    public static string SettingsMicaEnabled => Get("SettingsMicaEnabled");
+    public static string SettingsMicaDisabled => Get("SettingsMicaDisabled");
+    public static string SettingsMicaStrengthFormat => Get("SettingsMicaStrengthFormat");
+    public static string SettingsMicaInactiveSuffix => Get("SettingsMicaInactiveSuffix");
 
     public static string LightingKeyboard => Get("LightingKeyboard");
     public static string LightingStrip => Get("LightingStrip");
     public static string LightingLogo => Get("LightingLogo");
     public static string LightingHinge => Get("LightingHinge");
     public static string LightingSync => Get("LightingSync");
+    public static string LightCustomColor => Get("LightCustomColor");
     public static string PowerOn => Get("PowerOn");
     public static string Brightness => Get("Brightness");
     public static string Speed => Get("Speed");
@@ -173,7 +320,6 @@ public static class WpfStrings
     public static string NavScreen_Content => Get("NavScreen_Content");
     public static string NavHome_Content => Get("NavHome_Content");
     public static string NavTitle_Text => Get("NavTitle_Text");
-    public static string MainWindow_Text_5 => Get("MainWindow_Text_5");
     public static string MainWindow_Content => Get("MainWindow_Content");
     public static string MainWindow_Content_2 => Get("MainWindow_Content_2");
     public static string MainWindow_Text_6 => Get("MainWindow_Text_6");
@@ -281,6 +427,7 @@ public static class WpfStrings
     public static string SettingsWindow_Text_17 => Get("SettingsWindow_Text_17");
     public static string PawnStatus_Text => Get("PawnStatus_Text");
     public static string ReinstallPawnButton_Content => Get("ReinstallPawnButton_Content");
+    public static string PawnWebsiteButton_Content => Get("PawnWebsiteButton_Content");
     public static string SettingsWindow_Text_18 => Get("SettingsWindow_Text_18");
     public static string OfficialStatus_Text => Get("OfficialStatus_Text");
     public static string IsolationButton_Content => Get("IsolationButton_Content");
@@ -351,6 +498,7 @@ public static class WpfStrings
     public static string ScreenPageView_Text_3 => Get("ScreenPageView_Text_3");
     public static string ScreenPageView_Content => Get("ScreenPageView_Content");
     public static string CalibrationCustomSwitch_Content => Get("CalibrationCustomSwitch_Content");
+    public static string CalibrationImportTitle => Get("CalibrationImportTitle");
     public static string ScreenCalibrationSettingsButton_Content => Get("ScreenCalibrationSettingsButton_Content");
     public static string ScreenPageView_Text_4 => Get("ScreenPageView_Text_4");
     public static string ScreenCalibrationToggle_Content => Get("ScreenCalibrationToggle_Content");
@@ -441,6 +589,20 @@ public static class WpfStrings
     public static string HotkeySettingsWindow_Text_5 => Get("HotkeySettingsWindow_Text_5");
     public static string HotkeySettingsWindow_Text_6 => Get("HotkeySettingsWindow_Text_6");
     public static string HotkeySettingsWindow_Text_7 => Get("HotkeySettingsWindow_Text_7");
+    public static string HotkeySettingsWindow_EnabledStatus => Get("HotkeySettingsWindow_EnabledStatus");
+    public static string HotkeySettingsWindow_DisabledStatus => Get("HotkeySettingsWindow_DisabledStatus");
+    public static string HotkeySettingsWindow_InUseFormat => Get("HotkeySettingsWindow_InUseFormat");
+    public static string HotkeySettingsWindow_UnavailableFormat => Get("HotkeySettingsWindow_UnavailableFormat");
+    public static string HotkeySettingsWindow_SetFormat => Get("HotkeySettingsWindow_SetFormat");
+    public static string HotkeySettingsWindow_UnavailableSuffix => Get("HotkeySettingsWindow_UnavailableSuffix");
+    public static string HotkeyActionSilent => Get("HotkeyActionSilent");
+    public static string HotkeyActionBalanced => Get("HotkeyActionBalanced");
+    public static string HotkeyActionTurbo => Get("HotkeyActionTurbo");
+    public static string HotkeyActionCustom => Get("HotkeyActionCustom");
+    public static string HotkeyActionOverlay => Get("HotkeyActionOverlay");
+    public static string HotkeyActionSettings => Get("HotkeyActionSettings");
+    public static string HotkeyActionShowMain => Get("HotkeyActionShowMain");
+    public static string HotkeyActionFanBoost => Get("HotkeyActionFanBoost");
     public static string LicensesWindow_xaml_MessageBoxShowthis => Get("LicensesWindow_xaml_MessageBoxShowthis");
     public static string LicensesWindow_xaml_MessageBoxShowthis_2 => Get("LicensesWindow_xaml_MessageBoxShowthis_2");
     public static string LightEditorWindow_xaml_Text => Get("LightEditorWindow_xaml_Text");
@@ -451,7 +613,6 @@ public static class WpfStrings
     public static string MainWindow_xaml_Text_2 => Get("MainWindow_xaml_Text_2");
     public static string MainWindow_xaml_Text_3 => Get("MainWindow_xaml_Text_3");
     public static string MainWindow_xaml_Text_4 => Get("MainWindow_xaml_Text_4");
-    public static string MainWindow_xaml_Text_5 => Get("MainWindow_xaml_Text_5");
     public static string MainWindow_xaml_Text_6 => Get("MainWindow_xaml_Text_6");
     public static string MainWindow_xaml_Text_7 => Get("MainWindow_xaml_Text_7");
     public static string MainWindow_xaml_Text_8 => Get("MainWindow_xaml_Text_8");
@@ -527,7 +688,6 @@ public static class WpfStrings
     public static string OriginalStyleWindow_xaml_Text_46 => Get("OriginalStyleWindow_xaml_Text_46");
     public static string OriginalStyleWindow_xaml_Text_47 => Get("OriginalStyleWindow_xaml_Text_47");
     public static string OriginalStyleWindow_xaml_Text_48 => Get("OriginalStyleWindow_xaml_Text_48");
-    public static string OriginalStyleWindow_xaml_Text_49 => Get("OriginalStyleWindow_xaml_Text_49");
     public static string OriginalStyleWindow_xaml_Text_50 => Get("OriginalStyleWindow_xaml_Text_50");
     public static string OriginalStyleWindow_xaml_Content_3 => Get("OriginalStyleWindow_xaml_Content_3");
     public static string OriginalStyleWindow_xaml_Text_51 => Get("OriginalStyleWindow_xaml_Text_51");
@@ -713,7 +873,7 @@ public static class WpfStrings
     public static string PawnInstallReturn => Get("PawnInstallReturn");
     public static string PawnInstallFailed => Get("PawnInstallFailed");
 
-    // 2026-10-26（task-33）：快捷开关/更多开关动态中文收口（磁贴标签与 开/关/自动/未知 状态、下发结果）。
+    // 快捷开关/更多开关动态中文收口（磁贴标签与 开/关/自动/未知 状态、下发结果）。
     public static string QuickTileToggled => Get("QuickTileToggled");
     public static string QuickTileToggleFailed => Get("QuickTileToggleFailed");
     public static string MoreSwitchToggled => Get("MoreSwitchToggled");
@@ -738,7 +898,7 @@ public static class WpfStrings
     public static string IgpuSavingCurrentUnsupported => Get("IgpuSavingCurrentUnsupported");
     public static string AutoOption => Get("AutoOption");
 
-    // 2026-10-26（task-35）：P2 动态中文收口（页面状态 / 后端状态 / 灯光 / 悬浮窗 / 屏幕与会话状态）。
+    // P2 动态中文收口（页面状态 / 后端状态 / 灯光 / 悬浮窗 / 屏幕与会话状态）。
     public static string PageStatusHome => Get("PageStatusHome");
     public static string PageStatusScreen => Get("PageStatusScreen");
     public static string PageStatusLighting => Get("PageStatusLighting");
@@ -785,7 +945,7 @@ public static class WpfStrings
     public static string StatusLightSavedOffline => Get("StatusLightSavedOffline");
     public static string StatusLightEditFailed => Get("StatusLightEditFailed");
 
-    // 2026-10-26（task-37）：自定义模式/快捷磁贴/首启窗口英文资源收口。
+    // 自定义模式/快捷磁贴/首启窗口英文资源收口。
     public static string CustomUnsetMark => Get("CustomUnsetMark");
     public static string CustomPowerWallUnsetHint => Get("CustomPowerWallUnsetHint");
     public static string CustomConfigSuffixFormat => Get("CustomConfigSuffixFormat");
@@ -798,7 +958,7 @@ public static class WpfStrings
     public static string QuickTilePickerMaxFormat => Get("QuickTilePickerMaxFormat");
     public static string QuickTilePickerMaxCurrentFormat => Get("QuickTilePickerMaxCurrentFormat");
 
-    // task-38: ServiceResult.Detail / remaining interactive status strings
+    // ServiceResult.Detail / remaining interactive status strings
     public static string StatusReadbackSuffix => Get("StatusReadbackSuffix");
     public static string UnitMinutesSuffix => Get("UnitMinutesSuffix");
     public static string UnitDevicesSuffix => Get("UnitDevicesSuffix");
@@ -932,7 +1092,7 @@ public static class WpfStrings
     public static string OverlayUsbCPower => Get("OverlayUsbCPower");
     public static string OverlayExternalPower => Get("OverlayExternalPower");
 
-    // task-38 pass 2
+    //  pass 2
     public static string SettingsLoadExceptionPrefix => Get("SettingsLoadExceptionPrefix");
     public static string OverlayStateToggled => Get("OverlayStateToggled");
     public static string OverlayPositionReset => Get("OverlayPositionReset");
@@ -952,6 +1112,8 @@ public static class WpfStrings
     public static string BackgroundCleared => Get("BackgroundCleared");
     public static string BackupExportedPrefix => Get("BackupExportedPrefix");
     public static string BackupExportedSuffix => Get("BackupExportedSuffix");
+    public static string SettingsOpenUserConfigFolder => Get("SettingsOpenUserConfigFolder");
+    public static string SettingsOpenUserConfigFolderFailed => Get("SettingsOpenUserConfigFolderFailed");
     public static string ExportFailedPrefix => Get("ExportFailedPrefix");
     public static string SettingsImported => Get("SettingsImported");
     public static string ImportFailedPrefix => Get("ImportFailedPrefix");
@@ -970,7 +1132,7 @@ public static class WpfStrings
     public static string PowerSourceChangedReason => Get("PowerSourceChangedReason");
     public static string BatteryInfoDash => Get("BatteryInfoDash");
 
-    // task-38 pass 3
+    //  pass 3
     public static string LightTitleLogo => Get("LightTitleLogo");
     public static string LightTitleLightbar => Get("LightTitleLightbar");
     public static string LightTitleHinge => Get("LightTitleHinge");
@@ -1001,7 +1163,7 @@ public static class WpfStrings
     public static string LightSingleWhiteBacklight => Get("LightSingleWhiteBacklight");
     public static string ClosingParen => Get("ClosingParen");
 
-    // 2026-10-26（task-39）：剩余窗口英文资源收口（CPU 调优/键盘/灯编辑器/反馈/GPU 重启/显示效果/更新/外设来源）。
+    // 剩余窗口英文资源收口（CPU 调优/键盘/灯编辑器/反馈/GPU 重启/显示效果/更新/外设来源）。
     public static string CpuFmaxPrefix => Get("CpuFmaxPrefix");
     public static string CpuAutoApplyConfirm => Get("CpuAutoApplyConfirm");
     public static string CpuAutoApplyOn => Get("CpuAutoApplyOn");
@@ -1037,4 +1199,15 @@ public static class WpfStrings
     public static string PeripheralSourceBluetooth => Get("PeripheralSourceBluetooth");
     public static string PeripheralBluetoothDevice => Get("PeripheralBluetoothDevice");
     public static string PeripheralHidDeviceFormat => Get("PeripheralHidDeviceFormat");
+
+    public static string ControlModeTongfangGcu => Get("ControlModeTongfangGcu");
+    public static string ControlModeTongfangEc => Get("ControlModeTongfangEc");
+    public static string ControlModeHint => Get("ControlModeHint");
+    public static string ControlModeSwitchToEcPrompt => Get("ControlModeSwitchToEcPrompt");
+    public static string ControlModeSwitchToGcuPrompt => Get("ControlModeSwitchToGcuPrompt");
+    public static string ControlModeCurrentFormat => Get("ControlModeCurrentFormat");
+    public static string ControlModeInstallGcuRequired => Get("ControlModeInstallGcuRequired");
+    public static string ControlModeImportFinishedHint => Get("ControlModeImportFinishedHint");
+    public static string ControlModeRemovedSuggestion => Get("ControlModeRemovedSuggestion");
+    public static string ControlModeCustomKeyHint => Get("ControlModeCustomKeyHint");
 }

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
@@ -80,6 +80,9 @@ internal static class DllUpdateHelper
                 try { if (File.Exists(backup)) File.Delete(backup); } catch { }
                 if (File.Exists(target)) File.Move(target, backup);
                 applied.Add((target, backup));
+                // 更新包可能新增子目录（如 runtimes\win-x64\native\），复制前先建好目标目录。
+                string? targetDir = Path.GetDirectoryName(target);
+                if (!string.IsNullOrEmpty(targetDir)) Directory.CreateDirectory(targetDir);
                 File.Copy(source, target, overwrite: true);
                 VerifyFile(target, expectedSize, expectedSha, rel);
                 Log("已替换：" + rel);
@@ -150,7 +153,11 @@ internal static class DllUpdateHelper
         try
         {
             string path = Path.Combine(Path.GetTempPath(), "MROToolkit-dll-update.log");
-            File.AppendAllText(path, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + text + Environment.NewLine, Encoding.UTF8);
+            if (File.Exists(path) && new FileInfo(path).Length > 512 * 1024)
+            {
+                File.Delete(path);
+            }
+            File.AppendAllText(path, "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + "] [INFO] " + text + Environment.NewLine, Encoding.UTF8);
         }
         catch { }
     }

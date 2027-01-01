@@ -8,6 +8,7 @@ namespace PawnIO;
 internal static class IntelMsrPowerLimit
 {
     private const uint MsrPkgPowerLimit = 0x610;
+    private const uint MsrRaplPowerUnit = 0x606;
     private const ulong Pl1Mask = 0x7FFFUL;
     private const ulong Pl2Mask = 0x7FFFUL << 32;
     private const ulong Pl1Enable = 1UL << 15;
@@ -50,12 +51,14 @@ internal static class IntelMsrPowerLimit
         }
     }
 
-    private static bool ReadMsr(out ulong value)
+    private static bool ReadMsr(out ulong value) => ReadMsr(MsrPkgPowerLimit, out value);
+
+    private static bool ReadMsr(uint address, out ulong value)
     {
         value = 0;
         if (!Ensure()) return false;
         ulong[] output = new ulong[1];
-        if (!_pawn!.Execute("ioctl_read_msr", new[] { (ulong)MsrPkgPowerLimit }, output)) return false;
+        if (!_pawn!.Execute("ioctl_read_msr", new[] { (ulong)address }, output)) return false;
         value = output[0];
         return true;
     }
@@ -70,15 +73,29 @@ internal static class IntelMsrPowerLimit
         pl1Watts = 0;
         pl2Watts = 0;
         locked = false;
+        using var transaction = IntelMsrAccess.TryEnter();
+        if (transaction == null)
+        {
+            detail = "MSR 通道忙，请稍后重试";
+            return false;
+        }
+        return TryReadCore(out pl1Watts, out pl2Watts, out locked, out detail);
+    }
+
+    private static bool TryReadCore(out int pl1Watts, out int pl2Watts, out bool locked, out string detail)
+    {
+        pl1Watts = 0;
+        pl2Watts = 0;
+        locked = false;
         detail = "";
-        if (!ReadMsr(out ulong raw))
+        if (!ReadMsr(out ulong raw) || !ReadMsr(MsrRaplPowerUnit, out ulong units))
         {
             detail = "MSR 0x610 读取失败（PawnIO/IntelMSR 不可用）";
             return false;
         }
         locked = (raw & LockBit) != 0;
-        pl1Watts = (int)Math.Round((raw & Pl1Mask) / 8.0);
-        pl2Watts = (int)Math.Round(((raw >> 32) & Pl1Mask) / 8.0);
+        pl1Watts = DecodeWatts(raw & Pl1Mask, units);
+        pl2Watts = DecodeWatts((raw >> 32) & Pl1Mask, units);
         int pl1Time = (int)((raw >> 17) & 0x7F);
         int pl2Time = (int)((raw >> 49) & 0x7F);
         detail = $"0x610=0x{raw:X16} PL1={pl1Watts}W PL2={pl2Watts}W "
@@ -88,6 +105,18 @@ internal static class IntelMsrPowerLimit
     }
 
     internal static bool TryApply(int pl1Watts, int pl2Watts, out bool locked, out string detail)
+    {
+        locked = false;
+        using var transaction = IntelMsrAccess.TryEnter();
+        if (transaction == null)
+        {
+            detail = "MSR 通道忙，请稍后重试";
+            return false;
+        }
+        return TryApplyCore(pl1Watts, pl2Watts, out locked, out detail);
+    }
+
+    private static bool TryApplyCore(int pl1Watts, int pl2Watts, out bool locked, out string detail)
     {
         locked = false;
         detail = "";
@@ -101,7 +130,7 @@ internal static class IntelMsrPowerLimit
         int maxWatts = MROToolkit.Hardware.XingyaoPmc2.IsXingyaoPlatform() ? 100 : MaxWatts;
         int pl1 = has1 ? Math.Clamp(pl1Watts, MinWatts, maxWatts) : 0;
         int pl2 = has2 ? Math.Clamp(pl2Watts, MinWatts, maxWatts) : 0;
-        if (!ReadMsr(out ulong raw))
+        if (!ReadMsr(out ulong raw) || !ReadMsr(MsrRaplPowerUnit, out ulong units))
         {
             detail = "MSR 0x610 读取失败（PawnIO/IntelMSR 不可用）";
             return false;
@@ -113,14 +142,21 @@ internal static class IntelMsrPowerLimit
             return false;
         }
         ulong value = raw;
+        ulong encoded1 = has1 ? EncodeWatts(pl1, units) : 0;
+        ulong encoded2 = has2 ? EncodeWatts(pl2, units) : 0;
+        if ((has1 && encoded1 > Pl1Mask) || (has2 && encoded2 > Pl1Mask))
+        {
+            detail = "功耗目标超出当前 RAPL 单位的可表示范围";
+            return false;
+        }
         if (has1)
         {
-            value = (value & ~Pl1Mask) | ((ulong)(pl1 * 8) & Pl1Mask);
+            value = (value & ~Pl1Mask) | encoded1;
             value |= Pl1Enable;
         }
         if (has2)
         {
-            value = (value & ~Pl2Mask) | (((ulong)(pl2 * 8) & Pl1Mask) << 32);
+            value = (value & ~Pl2Mask) | (encoded2 << 32);
             value |= Pl2Enable;
         }
         if (!WriteMsr(value))
@@ -134,8 +170,8 @@ internal static class IntelMsrPowerLimit
             detail = "MSR 0x610 写后读取失败";
             return false;
         }
-        int got1 = (int)Math.Round((after & Pl1Mask) / 8.0);
-        int got2 = (int)Math.Round(((after >> 32) & Pl1Mask) / 8.0);
+        int got1 = DecodeWatts(after & Pl1Mask, units);
+        int got2 = DecodeWatts((after >> 32) & Pl1Mask, units);
         bool ok = (!has1 || Math.Abs(got1 - pl1) <= 1)
             && (!has2 || Math.Abs(got2 - pl2) <= 1)
             && (!has1 || (after & Pl1Enable) != 0)
@@ -145,4 +181,7 @@ internal static class IntelMsrPowerLimit
             + $"PL1en={(after & Pl1Enable) != 0} PL2en={(after & Pl2Enable) != 0} ok={ok}";
         return ok;
     }
+
+    internal static ulong EncodeWatts(int watts, ulong units) => checked((ulong)watts * (1UL << (int)(units & 0xF)));
+    internal static int DecodeWatts(ulong raw, ulong units) => (int)Math.Round(raw / (double)(1UL << (int)(units & 0xF)));
 }

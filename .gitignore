@@ -30,8 +30,6 @@ node_modules/
 npm-cache/
 # ⭐ 开发用小工具的**发布/下载产物**（含一整套 .NET 运行时 dll + procmon 等第三方工具）
 #    ≈ 200 MB ⚠️ —— 它们是"工具跑出来的"或"下载来的"，⛔ 不是我们的源码
-tools/dev/**/publish/
-tools/dev/procmon/
 tools/**/*.exe
 tools/**/*.zip
 tools/**/*.dll
@@ -40,19 +38,26 @@ tools/**/*.ttf
 # ── 三、厂商载荷与大二进制（随包分发，但不属于源码）────────────────────
 # ⭐ 固件/BIOS 镜像留档：只在本机查证用，⛔ 不入库（32 MB 级二进制，且是厂商东西）。
 #    说明写在同目录 README.md（那个要入库），镜像本身忽略。
-tools/dev/firmware/*.bin
-tools/dev/firmware/*.rom
-tools/dev/firmware/*.fd
 # ⭐ GCU 五个变体 ≈ 67 MB；厂商服务端二进制 ≈ 14 MB/个
 installer-src/files/GCU/payload/
+installer-src/files/GCU/AiStoneService/
 lm_pkg_files/
 *_unpacked.7z
 GCUService_unpacked.7z
 
-# ⭐ `installer-src/files/L-Mechrevo.*` = ⭐ **我们自己的构建产物**（由 tools\merge_and_clean.py
-#    从 `rebuild\lm_fix_build\` 复制进来）⇒ 每次打包都会变、且能从源码重建 ⇒ ⛔ 不纳入。
-#    ⚠️ 其余 `installer-src/files/*.dll` 是**第三方依赖**（随包分发、不是我们生成的）
-#       ⇒ ⚠️ 体积不小（Microsoft.Windows.SDK.NET.dll 24 MB）但**必须能重建出安装包** ⇒ ⭐ 保留 ✅
+# 安装输入由 installer-src/prepare-inputs.ps1 从发布目录生成
+installer-src/files/*.dll
+installer-src/files/fonts/
+installer-src/files/Fonts/
+installer-src/files/Assets/Resources/
+installer-src/files/Resources/qrcode*
+installer-src/files/favicon.ico
+installer-src/files/PawnIO/
+installer-src/files/Install-PawnIO.ps1
+installer-src/files/LICENSES/
+/ci-stage/
+/ci-publish/
+/ci-out/
 installer-src/files/L-Mechrevo.dll
 installer-src/files/MechrevoLite.Core.dll
 installer-src/files/L-Mechrevo.exe
@@ -112,10 +117,6 @@ desktop.ini
 _refs/
 
 
-tools/dev/wpf-p0/bin-alt/
-
-
-tools/dev/nuc-perfkey-probe/perfkey-*.txt
 
 # ── 八、历史诊断包 / 验证截图 / 一次性开发脚本（不进仓库）────────────────
 # 这些是跑出来的证据或一次性 patch/log 脚本，历史价值由 git 提交记录保留；
@@ -125,29 +126,11 @@ docs/screenshots/
 docs/notes/downloads-*/
 docs/MainWindow-After2-*.txt
 
-tools/dev/__pycache__/
-tools/dev/*.pyc
-tools/dev/_*.py
-tools/dev/append_log_*.py
-tools/dev/append_changelog_*.py
-tools/dev/write_log_*.py
-tools/dev/write_logs_*.py
-tools/dev/*marker*.txt
-tools/dev/reg_*.json
-tools/dev/*_dump.txt
-tools/dev/mojibake*.txt
-tools/dev/wpf-p0/preview*.png
 
 
 # GCU 载荷只放 Release，不进代码仓库
 installer-src/files/GCU/GCU.7z
 
-# 临时脚本与一次性工具不入库（应用源码与棘轮自测见下方例外）
-# 例外：tools/dev/wpf-p0/（WPF 工程）· tools/dev/layer-guard/ · tools/dev/route-probe/ 属源码，照旧提交
-tools/_*.ps1
-tools/dgpu-silence/
-
-# 仓库只放 LM 软件本体：源码(source) · 界面工程(tools/dev/wpf-p0) · 自测(tools/dev/layer-guard, route-probe) · 安装脚本(installer-src) · 许可 · CI
 # 以下目录/文件不入库（本地保留即可）
 docs/*
 !docs/images/
@@ -157,10 +140,6 @@ lm_pkg_files/
 UWACPIDriver/
 抓包工具-宝龙达/
 tools/*
-!tools/dev/
-!tools/dev/wpf-p0/
-!tools/dev/layer-guard/
-!tools/dev/route-probe/
 
 # 根级临时文件与本地工作目录不入库
 _*
@@ -190,7 +169,6 @@ tmp_*.ps1
 !docs/refs/**/LICENSE.*
 !docs/refs/**/NOTICE*
 !docs/refs/**/license.txt
-!tools/dev/innoextract/license/
 
 # GCU.7z 仍不入库（打包时本地放置）；7za.exe 随仓库走：installer-src/files/7za.exe，安装器把它装到软件根目录
 
@@ -215,7 +193,12 @@ AGENTS.md
 
 # 本机查证材料（2026-11-29）：厂商源码/驱动二进制、固件镜像、临时探针输出，一律不入库
 tmp-vm-probe1.txt
-tools/dev/acpi-dump/
 docs/refs/InpOut32-1501/*
 !docs/refs/InpOut32-1501/LICENSE*
 !docs/refs/InpOut32-1501/license*
+
+# local publish staging
+ci-publish/
+
+# PresentMon is downloaded from its pinned release by the build workflow.
+source/Dependencies/PresentMon/PresentMon.exe

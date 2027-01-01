@@ -1,0 +1,12 @@
+{
+  "format": "toplaprgb.layout",
+  "version": 2,
+  "id": "tongfang-ansi-101",
+  "name": "TongFang 101-Key ANSI",
+  "category": "laptop",
+  "template": "laptop-ansi-101",
+  "mirrors": {
+    "5": 29,
+    "341": 317
+  }
+}

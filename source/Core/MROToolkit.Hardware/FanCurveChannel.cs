@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -7,10 +7,10 @@ using MROToolkit.Hardware.FanCurve;
 namespace MROToolkit.Hardware
 {
     /// <summary>
-    /// 风扇曲线下发请求。温度轴是**可空**的：
+    /// 风扇曲线下发请求。温度轴是可空的：
     /// <list type="bullet">
     /// <item>EC 整表类（NUC·UMI / 同方 EC 直连）必须给，否则用 EC 当前表的轴兜底；</item>
-    /// <item>无界只写占空比，缺轴时用固定阶梯；</item>
+    /// <item>无界写入 16 点风扇表，缺轴时使用默认温度轴；</item>
     /// <item>同方 GCU 由固件表管轴、宝龙达换算 RPM，给了也不用。</item>
     /// </list>
     /// </summary>
@@ -27,10 +27,10 @@ namespace MROToolkit.Hardware
     internal readonly record struct FanCurveOutcome(bool Applied, string Writer, string Detail);
 
     /// <summary>
-    /// 风扇曲线的**单一入口**：调用方只说"按这份曲线下发"，由本类按
+    /// 风扇曲线的单一入口：调用方只说"按这份曲线下发"，由本类按
     /// <see cref="FanCurveBackendFactory" /> 的分类选通道，不再各自判断机型。
     /// <para>四个写手：无界 EC 表（只写占空比 + 锁存/隔离/心跳）、EC 整表（NucFanTable）、
-    /// 同方 GCU（Fan/Control 曲线）、宝龙达（由档位应用侧走本机 RPM 闭环，本类只如实回报）。</para>
+    /// 同方 GCU（Fan/Control 曲线）、宝龙达（由档位应用侧走当前设备 RPM 闭环，本类只如实回报）。</para>
     /// </summary>
     internal static class FanCurveChannel
     {
@@ -64,22 +64,28 @@ namespace MROToolkit.Hardware
                 switch (kind)
                 {
                     case FanCurveBackendKind.Baolongda:
-                        // 宝龙达没有固件风扇表：曲线是"占空比→RPM 存本机 + 3 秒闭环"，由档位应用侧负责。
+                        // 宝龙达没有固件风扇表：曲线是"占空比→RPM 存当前设备 + 3 秒闭环"，由档位应用侧负责。
                         return NotHandled;
 
                     case FanCurveBackendKind.Wujie:
                     {
-                        // 无界只写 EC 表前 8 字节（EC 取前 8 字节最大值），温度轴只用于软件侧选点。
+                        // 无界统一写入 16 点温度轴和占空比表，由 EC 根据表内容调速。
                         byte[] axis = cpuTemps is { Length: 16 } ? cpuTemps : WujieFanEcController.DefaultTemperatures();
                         byte[] gpuAxis = gpuTemps is { Length: 16 } ? gpuTemps : axis;
                         WujieFanEcController controller = new WujieFanEcController();
-                        bool ok = controller.Start(axis, cpuDuty, request.Independent, gpuAxis, gpuDuty, out string detail);
+                        bool ok = controller.Start(axis, cpuDuty, false, gpuAxis, gpuDuty, out string detail);
                         return new FanCurveOutcome(ok, "无界 EC 表", detail);
                     }
 
                     case FanCurveBackendKind.NucUmi:
                     case FanCurveBackendKind.Ec:
                     {
+                        if (EcFanFivePoint.InUse)
+                        {
+                            int[] five = EcFanFivePoint.Sample(cpuTemps ?? Array.Empty<byte>(), cpuDuty);
+                            bool applied = EcFanFivePoint.TrySet(five, out string fiveDetail);
+                            return new FanCurveOutcome(applied, "五点 EC 表", fiveDetail);
+                        }
                         if (cpuTemps is not { Length: 16 } || gpuTemps is not { Length: 16 })
                         {
                             // 没存过温度轴 ⇒ 用 EC 当前表的轴（重启后是固件默认轴）。
@@ -100,11 +106,11 @@ namespace MROToolkit.Hardware
                             return new FanCurveOutcome(false, "同方 EC 表", "温度轴缺失（既没保存也读不到当前表）");
                         }
                         bool ok = NucFanTable.TryApply(cpuTemps, cpuDuty, gpuTemps, gpuDuty, out string detail);
-                        bool isolated = NucFanTable.TrySetFanIsolated(true, out _);
+
                         bool ramp = NucFanTable.TrySetFanRamp(request.RampEnabled, request.RampMs, out _);
                         // NUC/UMI 与同方 EC 直连写的是同一张同方 EC 表（同一份实现），这里不按家族分名。
                         string writer = "同方 EC 表";
-                        return new FanCurveOutcome(ok && isolated, writer,
+                        return new FanCurveOutcome(ok, writer,
                             detail + (ramp ? "" : " · 切换速度未写入"));
                     }
 

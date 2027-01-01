@@ -18,7 +18,7 @@ internal static class EcLogoCapability
     private static bool _supported;
     private static string _detail = "未采集";
 
-    /// <summary>本机是否有独立 A 面 EC Logo（10 秒缓存：界面线程会反复问）。</summary>
+    /// <summary>当前设备是否有独立 A 面 EC Logo（10 秒缓存：界面线程会反复问）。</summary>
     internal static bool Supported
     {
         get { Resolve(); lock (Gate) { return _supported; } }
@@ -45,7 +45,7 @@ internal static class EcLogoCapability
             }
             _checkedAt = DateTime.UtcNow;
             _supported = Evaluate(out _detail);
-            Logger.WriteErrorIfChanged("ec-logo-capability", "[ec-logo] 通道判定：" + _detail);
+            Logger.WriteLineIfChanged("ec-logo-capability", "[ec-logo] 通道判定：" + _detail);
         }
     }
 

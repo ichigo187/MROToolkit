@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+
 namespace MROToolkit.Hardware;
 
 public static class PowerInputDecoder
@@ -76,10 +79,10 @@ public static class PowerInputDecoder
 			56 => 40,
 			64 => 280,
 			88 => 420,
-			// ⭐⭐ 2026-10-18（本机实抓 EC 编码）：圆口 210W 适配器报 `0x49F = 0x4A`
-			//   ⇒ 掩码 0x78 后 = **0x48（72）**，原表没有这一档 ⇒ 显示「未知」❌
-			//   ⭐ 实测确认该机为 **210W 适配器** ⇒ 补映射 72 => 210 ✅
-			//   ⚠️ 若将来发现同一编码对应别的瓦数，改这一行即可（单一事实来源）
+			//  （当前设备实抓 EC 编码）：圆口 210W 适配器报 `0x49F = 0x4A`
+			//   ⇒ 掩码 0x78 后 = 0x48（72），原表没有这一档 ⇒ 显示「未知」
+			//    实测确认该机为 210W 适配器 ⇒ 补映射 72 => 210
+			//    若将来发现同一编码对应别的瓦数，改这一行即可（单一事实来源）
 			72 => 210,
 			// 实测确认：蛟龙 / 极光（EC 0x49F=0x52，掩码后 0x50）为 250W 适配器。
 			80 => 250,
@@ -88,12 +91,18 @@ public static class PowerInputDecoder
 		return watts > 0;
 	}
 
-	public static string DisplayAdapterWatts(int watts)
-	{
-		if (watts == 230)
-		{
-			return "230/240";
-		}
-		return watts.ToString();
-	}
+    private static readonly Regex Adapter240WBoards = new(
+        @"GM[A-Z0-9](?:AR|IR|IX|HG)|GM[A-Z0-9]{2}Q",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    public static string DisplayAdapterWatts(int watts) =>
+        DisplayAdapterWatts(watts, watts == 230 ? BoardWhitelist.ReadBoardProduct() : null);
+
+    /// <summary>相同电源编码按板号显示额定功率，原始解码值保持一致。</summary>
+    public static string DisplayAdapterWatts(int watts, string? board) =>
+        (watts == 230 && Adapter240WBoards.IsMatch(board ?? string.Empty) ? 240 : watts)
+        .ToString(CultureInfo.InvariantCulture);
+
+	/// <summary>0x49F bit1：官方 30 系控制台判 TurboModeSupport（是否显示狂暴档）。</summary>
+	public static bool TurboModeSupport(int raw) => raw >= 0 && (raw & 0x02) != 0;
 }

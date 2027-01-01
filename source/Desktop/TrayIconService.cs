@@ -86,8 +86,8 @@ internal sealed class TrayIconService : IDisposable
 {
     private readonly NotifyIcon _icon;
     private readonly ContextMenuStrip _menu = new();
-    private Icon? _lightIcon;
-    private Icon? _darkIcon;
+    private Icon? _appearanceIcon;
+    private string? _iconAppearanceKey;
     private bool _rebuilding;
     private long _lastTrayActionTick;
     private bool _disposed;
@@ -106,6 +106,13 @@ internal sealed class TrayIconService : IDisposable
     internal event Action<int>? GpuModeRequested;
     internal event Action<string>? CustomModeRequested;
     internal event Action? SilentTurboRequested;
+
+    internal void ShowNotification(string title, string message)
+    {
+        if (_disposed) return;
+        try { _icon.ShowBalloonTip(5000, title, message, ToolTipIcon.Warning); }
+        catch (Exception ex) { Logger.WriteLineThrottled("tray-notification", "[tray] Windows 通知发送失败：" + ex.Message); }
+    }
 
     internal TrayIconService(bool dark)
     {
@@ -128,9 +135,11 @@ internal sealed class TrayIconService : IDisposable
         _menu.ImageScalingSize = new Size(16, 16);
         _menu.Padding = new Padding(5);
         _menu.DropShadowEnabled = true;
-        // 2026-10-26（P0-5）：托盘菜单渲染器迁到 WPF 项目内（TrayMenuRenderer），不再依赖旧 UI 的渲染器类型。
+        // 托盘菜单渲染器迁到 WPF 项目内（TrayMenuRenderer），不再依赖旧 UI 的渲染器类型。
         _menu.Renderer = new TrayMenuRenderer();
         SetTheme(dark);
+        AppTheme.ShellIconChanged += RefreshIcon;
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
         _icon.Visible = true;
         RebuildMenu();
     }
@@ -164,13 +173,11 @@ internal sealed class TrayIconService : IDisposable
     {
         try
         {
-            Icon? icon = dark
-                ? (_darkIcon ??= LoadIcon("Assets/app-dark.ico"))
-                : (_lightIcon ??= LoadIcon("Assets/app.ico"));
-            _icon.Icon = icon ?? SystemIcons.Application;
+            AppTheme.RefreshShellIcon();
+            RefreshIcon();
             _menu.BackColor = dark ? Color.FromArgb(22, 27, 35) : Color.FromArgb(248, 249, 251);
             _menu.ForeColor = dark ? Color.FromArgb(243, 245, 248) : Color.FromArgb(28, 32, 38);
-            // 2026-10-26（P0-5）：字体由 WPF 项目内的 TrayMenuRenderer 提供（内嵌 HarmonyOS Sans SC，9pt；
+            // 字体由 WPF 项目内的 TrayMenuRenderer 提供（内嵌 HarmonyOS Sans SC，9pt；
             // 加载/回退/缓存判据与迁移前旧 UI 字体工具一致）。
             _menu.Font = TrayMenuRenderer.MenuFont(9f);
             _menu.Renderer = new TrayMenuRenderer();
@@ -333,25 +340,41 @@ internal sealed class TrayIconService : IDisposable
         return new ToolStripMenuItem(text) { Enabled = false };
     }
 
-    private static Icon? LoadIcon(string path)
+    private void RefreshIcon()
     {
+        if (_disposed || _iconAppearanceKey == TaskbarIcon.AppearanceKey) return;
+        Icon? next = null;
         try
         {
-            var resource = System.Windows.Application.GetResourceStream(new Uri($"/MROToolkit;component/{path}", UriKind.Relative));
-            if (resource == null)
-                return null;
-
-            using var stream = resource.Stream;
-            return new Icon(stream, SystemInformation.SmallIconSize);
+            using var stream = new System.IO.MemoryStream(TaskbarIcon.IconBytes);
+            using Icon loaded = new(stream, SystemInformation.SmallIconSize);
+            next = (Icon)loaded.Clone();
+            _icon.Icon = next;
+            Icon? previous = _appearanceIcon;
+            _appearanceIcon = next;
+            _iconAppearanceKey = TaskbarIcon.AppearanceKey;
+            next = null;
+            previous?.Dispose();
         }
-        catch
+        catch (Exception ex)
         {
+            next?.Dispose();
+            global::Logger.WriteLine("[tray-icon] " + ex.Message);
         }
-        return null;
+    }
+
+    private void OnUserPreferenceChanged(object sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+    {
+        System.Windows.Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (!_disposed) SetTheme(AppTheme.IsDark);
+        }));
     }
 
     public void Dispose()
     {
+        AppTheme.ShellIconChanged -= RefreshIcon;
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
         if (_disposed)
         {
             return;
@@ -368,8 +391,7 @@ internal sealed class TrayIconService : IDisposable
         }
         finally
         {
-            _lightIcon?.Dispose();
-            _darkIcon?.Dispose();
+            _appearanceIcon?.Dispose();
         }
     }
 }

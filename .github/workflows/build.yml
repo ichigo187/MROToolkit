@@ -43,6 +43,11 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
+      - name: Download PresentMon
+        shell: pwsh
+        run: |
+          & ./source/Build/Prepare-PresentMon.ps1
+
       - name: Publish WPF app
         shell: pwsh
         run: |
@@ -61,27 +66,46 @@ jobs:
           $stage = "ci-out/update"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           $files = @(
-            "MROToolkit.exe",
-            "MROToolkit.dll",
-            "MROToolkit.deps.json",
-            "MROToolkit.runtimeconfig.json",
-            "MROToolkit.Core.dll",
-            "MROToolkit.Contracts.dll",
-            "Language/zh-CN/MROToolkit.resources.dll",
-            "Language/zh-CN/MROToolkit.Core.resources.dll",
-            "Language/en-US/MROToolkit.resources.dll",
-            "Language/en-US/MROToolkit.Core.resources.dll"
+            @{ Src = "MROToolkit.exe"; Dst = "MROToolkit.exe" },
+            @{ Src = "MROToolkit.dll"; Dst = "MROToolkit.dll" },
+            @{ Src = "MROToolkit.deps.json"; Dst = "MROToolkit.deps.json" },
+            @{ Src = "MROToolkit.runtimeconfig.json"; Dst = "MROToolkit.runtimeconfig.json" },
+            @{ Src = "MROToolkit.Core.dll"; Dst = "MROToolkit.Core.dll" },
+            @{ Src = "MROToolkit.Contracts.dll"; Dst = "MROToolkit.Contracts.dll" },
+            @{ Src = "MROToolkit.GpuSensorControl.exe"; Dst = "MROToolkit.GpuSensorControl.exe" },
+            @{ Src = "MROToolkit.GpuSmiQuery.exe"; Dst = "MROToolkit.GpuSmiQuery.exe" },
+            @{ Src = "MROToolkit.GpuWorker.dll"; Dst = "MROToolkit.GpuWorker.dll" },
+            @{ Src = "MROToolkit.GpuWorker.deps.json"; Dst = "MROToolkit.GpuWorker.deps.json" },
+            @{ Src = "MROToolkit.GpuWorker.runtimeconfig.json"; Dst = "MROToolkit.GpuWorker.runtimeconfig.json" },
+            @{ Src = "PresentMon/PresentMon.exe"; Dst = "PresentMon/PresentMon.exe" },
+            @{ Src = "LICENSES/MIT-PresentMon.txt"; Dst = "LICENSES/MIT-PresentMon.txt" },
+            @{ Src = "Assets/Resources/qrcode1.png"; Dst = "Assets/Resources/qrcode1.png" },
+            @{ Src = "Assets/Resources/qrcode2.png"; Dst = "Assets/Resources/qrcode2.png" },
+            @{ Src = "Language/zh-CN/MROToolkit.resources.dll"; Dst = "Language/zh-CN/MROToolkit.resources.dll" },
+            @{ Src = "Language/zh-CN/MROToolkit.Core.resources.dll"; Dst = "Language/zh-CN/MROToolkit.Core.resources.dll" },
+            @{ Src = "Language/en-US/MROToolkit.resources.dll"; Dst = "Language/en-US/MROToolkit.resources.dll" },
+            @{ Src = "Language/en-US/MROToolkit.Core.resources.dll"; Dst = "Language/en-US/MROToolkit.Core.resources.dll" }
           )
+          $lightingRoot = Join-Path "ci-publish" "TopLapRGB"
+          if (-not (Test-Path -LiteralPath (Join-Path $lightingRoot "MROToolkit.TopLapRGB.dll"))) {
+            throw "publish output missing: TopLapRGB/MROToolkit.TopLapRGB.dll"
+          }
+          foreach ($component in Get-ChildItem -LiteralPath $lightingRoot -File -Recurse) {
+            $relative = "TopLapRGB/" + [IO.Path]::GetRelativePath($lightingRoot, $component.FullName).Replace('\','/')
+            $files += @{ Src = $relative; Dst = $relative }
+          }
           $manifestFiles = @()
-          foreach ($rel in $files) {
-            $src = Join-Path "ci-publish" $rel
-            if (-not (Test-Path $src)) { throw "publish output missing: $rel" }
-            $dst = Join-Path $stage $rel
+          foreach ($item in $files) {
+            $srcRel = $item.Src
+            $dstRel = $item.Dst
+            $src = Join-Path "ci-publish" $srcRel
+            if (-not (Test-Path $src)) { throw "publish output missing: $srcRel" }
+            $dst = Join-Path $stage $dstRel
             New-Item -ItemType Directory -Force -Path (Split-Path $dst) | Out-Null
             Copy-Item $src $dst -Force
             $hash = (Get-FileHash $src -Algorithm SHA256).Hash.ToLowerInvariant()
             $size = (Get-Item $src).Length
-            $manifestFiles += [ordered]@{ path = $rel.Replace('\','/'); sha256 = $hash; size = $size }
+            $manifestFiles += [ordered]@{ path = $dstRel.Replace('\','/'); sha256 = $hash; size = $size }
           }
 
           $notes = $env:BUILD_NOTES
@@ -98,44 +122,76 @@ jobs:
 
           $zip = "ci-out/MRT-$version-update.zip"
           Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -CompressionLevel Optimal -Force
+          $zipItem = Get-Item -LiteralPath $zip
+          $zipSha = (Get-FileHash -LiteralPath $zipItem.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $appInfo = [System.Diagnostics.FileVersionInfo]::GetVersionInfo("ci-publish/MROToolkit.dll")
+          $versionMetadata = [ordered]@{
+            version = $version
+            tag = "v$version"
+            artifact = [ordered]@{
+              name = $zipItem.Name
+              size = [long]$zipItem.Length
+              sha256 = $zipSha
+            }
+            app = [ordered]@{
+              fileVersion = $appInfo.FileVersion
+              informationalVersion = $appInfo.ProductVersion
+            }
+          }
+          $versionMetadata | ConvertTo-Json -Depth 5 | Set-Content -Path "ci-out/version.json" -Encoding utf8
           Get-FileHash $zip -Algorithm SHA256 | Format-List
 
+      - name: Upload update package
+        uses: actions/upload-artifact@v4
+        with:
+          name: MRT-${{ steps.version.outputs.version }}-update
+          path: |
+            ci-out/*.zip
+            ci-out/version.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Prepare installer inputs
+        id: installer
+        shell: pwsh
+        env:
+          DRIVER_URL: ${{ secrets.MRT_UWACPI_URL }}
+        run: |
+          if (!$env:DRIVER_URL) {
+            Write-Host '::warning::Installer skipped. Configure MRT_UWACPI_URL with the UWACPIDriver 10.48.11.331 ZIP URL.'
+            exit 0
+          }
+          if ($env:DRIVER_URL -notmatch '^https://') { throw 'MRT_UWACPI_URL requires HTTPS.' }
+          Invoke-WebRequest -Uri $env:DRIVER_URL -OutFile "$env:RUNNER_TEMP/uwacpi.zip"
+          Expand-Archive "$env:RUNNER_TEMP/uwacpi.zip" -DestinationPath "$env:RUNNER_TEMP/uwacpi"
+          ./installer-src/prepare-inputs.ps1 -PublishDir ci-publish -StageDir ci-stage -DriverDir "$env:RUNNER_TEMP/uwacpi"
+          'ready=true' >> $env:GITHUB_OUTPUT
+
       - name: Install Inno Setup
+        if: steps.installer.outputs.ready == 'true'
         shell: pwsh
         run: |
-          choco install innosetup 7zip --no-progress -y
+          choco install innosetup --no-progress -y
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $langDir = "${env:ProgramFiles(x86)}\Inno Setup 6\Languages"
           New-Item -ItemType Directory -Force -Path $langDir | Out-Null
           Copy-Item "installer-src/ChineseSimplified.isl" (Join-Path $langDir "ChineseSimplified.isl") -Force
 
       - name: Build setup
+        if: steps.installer.outputs.ready == 'true'
         shell: pwsh
         run: |
-          Copy-Item "ci-publish/*" "installer-src/files" -Recurse -Force
-
-          $sevenZip = "${env:ProgramFiles}\7-Zip\7z.exe"
-          if (-not (Test-Path $sevenZip)) { throw "7z.exe not found" }
-          & $sevenZip x "installer-src/files/GCU/GCU.7z" "-oinstaller-src/files/GCU" -y
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $sevenZa = "${env:ProgramFiles}\7-Zip\7za.exe"
-          if (-not (Test-Path $sevenZa)) {
-            $sevenZa = $sevenZip
-          }
-          if (-not (Test-Path $sevenZa)) { throw "7za.exe/7z.exe not found" }
-          Copy-Item $sevenZa "installer-src/files/GCU/7za.exe" -Force
-
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { throw "ISCC.exe not found" }
-          & $iscc "installer-src/install_script.iss"
+          & $iscc "ci-stage/installer-src/install_script_nogcu.iss"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path 'ci-stage/dist/update/*.exe')) { throw 'Installer output missing' }
 
-      - name: Upload artifacts
+      - name: Upload installer
+        if: steps.installer.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: MRT-${{ steps.version.outputs.version }}-ci
-          path: |
-            ci-out/*.zip
-            installer-src/Output/*.exe
+          name: MRT-${{ steps.version.outputs.version }}-setup
+          path: ci-stage/dist/update/*.exe
           if-no-files-found: error
           retention-days: 14

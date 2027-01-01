@@ -1,10 +1,11 @@
-// ⭐ task-23：P0 启动恢复补齐（与旧 Program deferredInitialization 对齐）。
+// P0 启动恢复补齐（与旧 Program deferredInitialization 对齐）。
 // 只做后端就绪后的启动恢复调度；不创建/不修改任何窗口，不改 MainWindow/OriginalStyleWindow。
 using System;
 using System.Threading;
 using System.Threading.Tasks;
 using MROToolkit;
 using MROToolkit.Hardware;
+using MROToolkit.Desktop.Resources;
 
 namespace MROToolkit.Desktop.Services;
 
@@ -14,7 +15,7 @@ internal static class StartupRecoveryService
 
     /// <summary>
     /// 启动后等待后端就绪，再依次执行旧 Program 的启动恢复项。
-    /// ⚠️ 全部 try/catch 独立处理：某一项失败不阻塞其它项；每项都有日志。
+    ///  全部 try/catch 独立处理：某一项失败不阻塞其它项；每项都有日志。
     /// </summary>
     internal static void Schedule()
     {
@@ -53,10 +54,62 @@ internal static class StartupRecoveryService
 		}
 	}
 
+	private static async Task ApplyGpuVfCurveAtStartupAsync()
+	{
+		if (!AppConfig.Is("gpu_vf_curve_auto_apply")) return;
+		try
+		{
+			CpuCoShutdownVerdict verdict = CpuCoAutoApplyGuard.EvaluateForThisBoot();
+			if (verdict == CpuCoShutdownVerdict.Abnormal)
+			{
+				Logger.WriteLine("[gpu-vf] startup auto-apply skipped: previous shutdown was not clean");
+				try { ToastService.Show(WpfStrings.L("显卡曲线：上次异常退出，本次未自动下发。请确认曲线稳定后手动读取并应用。", "GPU curve: The previous MRT session ended unexpectedly, so automatic apply was skipped. Check stability before applying the curve manually."), failure: true); }
+				catch { }
+				return;
+			}
+			string detail;
+			if (MROToolkit.Gpu.GpuTuningConfig.HasOffsetStartupContent)
+			{
+				int core = MROToolkit.Gpu.GpuTuningConfig.StartupCoreOffsetMhz;
+				int memory = MROToolkit.Gpu.GpuTuningConfig.StartupMemoryOffsetMhz;
+				bool ok = WpfBackend.EnsurePerfModeService()
+					&& MROToolkit.Mode.PerfModeService.Instance is { } perf
+					&& await perf.ApplyGpuTuningOffsetsAsync(core != 0 || memory != 0, core, memory)
+						.ConfigureAwait(false);
+				detail = ok ? "已应用显卡偏移快照" : "显卡偏移快照应用失败";
+			}
+			else
+			{
+				if (MROToolkit.Gpu.NvapiVfCurve.TryReadStartupSlot(out var slot, out detail))
+				{
+					// 复用槽位应用事务，按曲线模式恢复显存偏移并回读确认。
+					var result = await WpfBackend.ApplyGpuSlotAsync(slot).ConfigureAwait(false);
+					detail = result.Detail;
+					if (!result.Ok) Logger.WriteError("[gpu-vf] 启动恢复失败：" + detail);
+				}
+			}
+			Logger.WriteLine("[gpu-vf] startup auto-apply verdict=" + CpuCoAutoApplyGuard.Name(verdict) + " · " + detail);
+		}
+		catch (Exception ex)
+		{
+			Logger.WriteLine("[gpu-vf] startup auto-apply failed: " + ex.GetType().Name + " " + ex.Message);
+		}
+	}
+
     private static async Task RunAsync()
     {
-        Try("IsolationGuard", GcuEcMode.RefreshIsolationGuard);
+        await MROToolkit.Hardware.EcTransactionGate.RunStartupReplayAsync(RunAsyncCore).ConfigureAwait(false);
+    }
+
+    private static async Task RunAsyncCore()
+    {
+        Try("IsolationGuard", TongfangControlModeService.RefreshIsolationGuard);
         MechrevoHw? hw = await WaitForConnectedHwAsync(TimeSpan.FromSeconds(60)).ConfigureAwait(false);
+        if (hw != null && TopLapLightingService.Enabled)
+        {
+            try { await TopLapLightingService.StartAsync().ConfigureAwait(false); }
+            catch (Exception ex) { Logger.WriteError("[tlr] 灯光初始化失败 " + ex.Message); }
+        }
         if (hw == null)
         {
             Logger.WriteLine("[startup-recovery] 后端 60s 内未连接 ⇒ 跳过启动恢复（不重试）");
@@ -65,20 +118,20 @@ internal static class StartupRecoveryService
         Logger.WriteLine("[startup-recovery] 后端已连接 ⇒ 开始启动恢复");
 
         // 隔离对齐放在最前面：EC 模式下如果官方 GCU 还开着，先关掉再继续后面的恢复与就绪。
-        // GCU 模式下已开启隔离则只关界面，不动 GCU 服务。
+        // TongfangGCU下已开启隔离则只关界面，不动 GCU 服务。
         Try("OfficialConsoleIsolation.AlignBeforeReady", () =>
         {
-            if (WpfBackend.EcModeActive)
+            if (MROToolkit.Helpers.OfficialConsoleIsolation.UsesLocalControl)
             {
                 (bool ok, string detail) = MROToolkit.Helpers.OfficialConsoleIsolation.EnsureEcModeIsolation();
-                Logger.WriteLine("[startup-recovery] EC 模式隔离对齐 ⇒ " + (ok ? "完成" : "未完全生效")
+                Logger.WriteLine("[startup-recovery] TongfangEC 隔离对齐 ⇒ " + (ok ? "完成" : "未完全生效")
                     + " · " + detail);
-                Logger.WriteLine("[startup-recovery] 按键上报=" + MROToolkit.Hardware.GcuEcExperimental.TryEnableHotkeyNotify());
+                Logger.WriteLine("[startup-recovery] 按键上报=" + MROToolkit.Hardware.TongfangEcControl.TryEnableHotkeyNotify());
             }
             else
             {
                 (bool ok, string detail) = MROToolkit.Helpers.OfficialConsoleIsolation.EnsureGcuModeUiIsolation();
-                Logger.WriteLine("[startup-recovery] GCU 模式界面隔离 ⇒ " + (ok ? "完成" : "未完成") + " · " + detail);
+                Logger.WriteLine("[startup-recovery] TongfangGCU 界面隔离 ⇒ " + (ok ? "完成" : "未完成") + " · " + detail);
             }
         });
 
@@ -94,100 +147,98 @@ internal static class StartupRecoveryService
             }
         });
 
-        Try("BatteryLimitRestore.RunOnce", () =>
-        {
-            // 宝龙达：正常启动时的限充核对（旧 Program.ScheduleIdleBackendWarmup 路径）；
-            // 非宝龙达在 BatteryLimitPlatform 内部 0 读 0 写直接返回。
-            BatteryLimitRestore.RunOnce("WPF 启动恢复");
-
+        Try("BatteryLimitRestore.RunOnce", () => BatteryLimitRestore.RunOnce("WPF 启动恢复"));
         Try("ChargeGateKeepAlive.ResumeIfPinned", () =>
         {
-            // 上次退出时门控仍处于钉住状态 ⇒ 接着守（只在开关打开时才会真的启动）。
             MROToolkit.Hardware.ChargeGatePin.ReleaseIfDisabled();
             MROToolkit.Hardware.ChargeGateKeepAlive.ResumeIfPinned();
         });
-        });
+        Try("RunDeferredFanStartupCleanup", () => hw.RunDeferredFanStartupCleanup());
+        await WujieFanCurveAutoApply.ScheduleAsync().ConfigureAwait(false);
+        Try("PowerWallRestore.RunOnce", () => PowerWallRestore.RunOnce());
+        Try("Pl4UnitAutoApply.ApplyIfNeeded", () => Pl4UnitAutoApply.ApplyIfNeeded("启动"));
 
-        Try("RunDeferredFanStartupCleanup", () =>
+        _ = Task.Run(async () =>
         {
-            // 旧 Program 启动 deferred 段的同一调用：宝龙达首次初始化风扇闸门/交回固件。
-            hw.RunDeferredFanStartupCleanup();
-        });
-
-
-        Try("WujieFanCurveAutoApply.Schedule", () =>
-        {
-            // 无界 APU 自定义档开机自动曲线（内部等 4s 并判 WujieSmuApu/自定义档）。
-            WujieFanCurveAutoApply.Schedule();
-        });
-
-        Try("EcFanCurveAutoApply.Schedule", () =>
-        {
-            // 同方 EC 模式的自定义档曲线：EC 风扇表重启会回固件默认，这里补一次重写（内部判 EC 模式/自定义档/开关）。
-            EcFanCurveAutoApply.Schedule();
-        });
-
-        Try("DisplayToggleRestore.RunOnceAsync", () =>
-        {
-            // 分区控光 / LCD Overdrive 没有回读通道（苍龙 GCU 连该字段都不回），
-            // 按硬件层记住的选择重放一次；等后端/显示器就绪再发，避免开机瞬间下发失败。
-            _ = Task.Run(async () =>
+            try
             {
                 await Task.Delay(2500).ConfigureAwait(false);
                 await DisplayToggleRestore.RunOnceAsync().ConfigureAwait(false);
-            });
+            }
+            catch (Exception ex)
+            {
+                Logger.WriteLine("[startup-recovery] 显示恢复失败：" + ex.Message);
+            }
         });
-
-        Try("LightingStartupRestore.RunOnce", () =>
+        _ = Task.Run(async () =>
         {
-            // 固件开机态与本机保存态不一致时补下发一次（等键盘灯固件初始化完再比对）。
-            _ = Task.Run(async () =>
+            try
+            {
+                await Task.Delay(3000).ConfigureAwait(false);
+                await CalibrationStartupRestore.RunOnceAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Logger.WriteLine("[startup-recovery] 校色恢复失败：" + ex.Message);
+            }
+            await DisplayEffectStartupRestore.RunOnceAsync(hw).ConfigureAwait(false);
+        });
+        _ = Task.Run(async () =>
+        {
+            try
             {
                 await Task.Delay(3000).ConfigureAwait(false);
                 await LightingStartupRestore.RunOnceAsync(hw).ConfigureAwait(false);
-            });
-        });
-
-        Try("PowerWallRestore.RunOnce", () =>
-        {
-            // 自定义档的 PL1/PL2/fPPT 随档位保存，但开机回档不重写功耗墙；这里补一次重放。
-            PowerWallRestore.RunOnce();
-        });
-
-        Try("WaterCoolerRestore.RunOnce", () =>
-        {
-            // 水冷档位固件不保存：把用户最后选的档位在开机后补发一次（没有保存值则跳过）。
-            if (!WaterCoolerRestore.HasSaved())
-            {
-                return;
             }
+            catch (Exception ex)
+            {
+                Logger.WriteLine("[startup-recovery] 灯光恢复失败：" + ex.Message);
+            }
+        });
+        if (WaterCoolerRestore.HasSaved())
+        {
             _ = Task.Run(async () =>
             {
                 try
                 {
                     await Task.Delay(4000).ConfigureAwait(false);
                     WaterCoolerRoutingService? routing = WpfBackend.CreateWaterCoolerRouting();
-                    if (routing == null)
+                    if (routing != null)
                     {
-                        return;
+                        await routing.InitializeAsync().ConfigureAwait(false);
+                        await WaterCoolerRestore.RunOnce(routing).ConfigureAwait(false);
                     }
-                    await routing.InitializeAsync().ConfigureAwait(false);
-                    await WaterCoolerRestore.RunOnce(routing).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
-                    Logger.WriteError("[water-cooler] 启动重放异常：" + ex.Message);
+                    Logger.WriteLine("[startup-recovery] 水冷恢复失败：" + ex.Message);
                 }
             });
-        });
-
-        Try("Pl4UnitAutoApply.ApplyIfNeeded", () =>
-        {
-            // 用户记录过 PL4 判据时，开机对齐一次 EC；EC 已一致则不重复下发。
-            Pl4UnitAutoApply.ApplyIfNeeded("启动");
-        });
+        }
 
         Logger.WriteLine("[startup-recovery] 启动恢复调度结束");
+    }
+
+    internal static Task ApplyGpuVfCurveAtStartupBeforePerfReplayAsync()
+    {
+        return ApplyGpuVfCurveAtStartupAsync();
+    }
+
+    private static async Task RunSequentialAsync(params (string Name, Func<Task> Action)[] steps)
+    {
+        foreach ((string name, Func<Task> action) in steps)
+        {
+            try
+            {
+                await action().ConfigureAwait(false);
+                Logger.WriteLine("[startup-recovery] " + name + " ⇒ 已执行（成功/由内部判据跳过）");
+            }
+            catch (Exception ex)
+            {
+                Logger.WriteLine("[startup-recovery] " + name + " 失败（已吞掉，不重试）："
+                    + ex.GetType().Name + " " + ex.Message);
+            }
+        }
     }
 
     private static async Task<MechrevoHw?> WaitForConnectedHwAsync(TimeSpan timeout)
@@ -200,7 +251,7 @@ internal static class StartupRecoveryService
             {
                 return hw;
             }
-            // ⭐ 同方 EC 直连（GCU 服务没起来）机型 hw.IsConnected 恒为 false，
+            //  同方 EC 直连（GCU 服务没起来）机型 hw.IsConnected 恒为 false，
             //   但 EC 通道可用 ⇒ 这里判死会把整段启动恢复（屏幕开关 / 键盘灯 / 限充 / 负压 / 风扇）全部跳过。
             //   实测苍龙 EC 直连就是这样：只有一行“后端 60s 内未连接 ⇒ 跳过启动恢复”。
             if (hw != null && WpfBackend.EcModeActive)

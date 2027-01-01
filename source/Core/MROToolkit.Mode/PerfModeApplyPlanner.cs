@@ -17,14 +17,16 @@ public static class PerfModeApplyPlanner
 		List<PerfApplyStep> list = new List<PerfApplyStep>(16);
 		PerfModeSettings settings = mode.Settings;
 		PerfModeRoute perfModeRoute = routeOverride ?? mode.Route;
-		// ⭐⭐ 2026-10-16（宝龙达 · 自定义档诚实性）：⭐ 本后端【写不了固件自定义档】时，不生成那两步 ✅
-		//   ⭐ 依据见 PerfModeCapabilities.SupportsFirmwareSlot 的长注释 ——
+		// 极客调教显卡调节启用时由极客页统一控制显卡超频，档位配置里的旧超频字段不再下发。
+		bool allowProfileGpuOc = !MROToolkit.Gpu.GpuTuningConfig.TuningActive;
+		//  （宝龙达 · 自定义档诚实性）：本后端【写不了固件自定义档】时，不生成那两步
+		//    依据见 PerfModeCapabilities.SupportsFirmwareSlot 的长注释 ——
 		//      档位步 `SwitchFirmwareSlot` 会经 `MechrevoService.SwitchCustomProfile*` 的两道 `!IsGcuConnected` 闸
-		//      而【恒失败】❌；⭐ 而 Runner 一见档位步失败就 `break` ⇒ ⭐ 把后面【所有】步骤（含本该能用的
-		//      电源计划/覆盖层/睿频/处理器最大频率）一起废掉 ❌。
-		//   ⇒ ⭐ 所以宝龙达下退化为「只做后端无关的那些步骤」＝ 配置保存在本机（⭐ `perf_custom*_` 键本来就存得下 ✅）。
-		//   ⚠️ 非 FirmwareSlot 路由 ⇒ 恒 true ⇒ ⭐ 内置档路径【逐位不变】✅；
-		//   ⚠️ `caps.SupportsFirmwareSlot` 默认 true ⇒ ⭐ 所有既有后端（GCU/老接口）【逐位不变】✅。
+		//      而【恒失败】；而 Runner 一见档位步失败就 `break` ⇒ 把后面【所有】步骤（含本该能用的
+		//      电源计划/覆盖层/睿频/处理器最大频率）一起废掉。
+		//   ⇒ 所以宝龙达下退化为「只做后端无关的那些步骤」＝ 配置保存在当前设备（ `perf_custom*_` 键本来就存得下 ）。
+		//    非 FirmwareSlot 路由 ⇒ 恒 true ⇒ 内置档路径【逐位不变】；
+		//    `caps.SupportsFirmwareSlot` 默认 true ⇒ 所有既有后端（GCU/老接口）【逐位不变】。
 		bool canWriteFirmwareSlot = perfModeRoute != PerfModeRoute.FirmwareSlot || caps.SupportsFirmwareSlot;
 		if (perfModeRoute == PerfModeRoute.FirmwareSlot)
 		{
@@ -67,7 +69,7 @@ public static class PerfModeApplyPlanner
 			// 不再逐字段写 GpuCoreClockOffsetOC/GpuMemoryClockOffsetOC —— 旧字段路径在
 			// GCU 上只发 MQTT，OC 开关/偏移经常不生效。下面仍保留字段路径给非 GCU 后端。
 			bool gcuGpuOverclockStep = !caps.SupportsGpuOverclock;
-			if (settings.GpuOverclockOn.HasValue && gcuGpuOverclockStep)
+			if (settings.GpuOverclockOn.HasValue && gcuGpuOverclockStep && allowProfileGpuOc)
 			{
 				list.Add(Field("OverClockingSwitch", settings.GpuOverclockOn.Value ? 1 : 0));
 			}
@@ -75,11 +77,11 @@ public static class PerfModeApplyPlanner
 			{
 				list.Add(Field("FanSwitchSpeedEnabled", settings.FanSwitchSpeedOn.Value ? 1 : 0));
 			}
-			// ⭐⭐ 2026-10-16（宝龙达 · 功耗墙真下发）：⭐ 下面这三项（PL1 / PL2 / CpuTccOffset）
-			//   ⭐ 在"能用 WMI 写功耗墙"的后端（宝龙达 ✅）下【改到本方法末尾单独生成】✅
-			//   ⭐ 原因：⭐ 它们在宝龙达上**不走固件槽**、而是走 WMI 功能号 23 ✅
-			//      ⇒ ⭐ 所以这里加反向条件、避免与那一支重复生成 ✅
-			//   ⚠️ `SupportsWmiPowerFields` 默认 false ⇒ ⭐ 所有既有后端【逐位不变】✅
+			//  （宝龙达 · 功耗墙真下发）：下面这三项（PL1 / PL2 / CpuTccOffset）
+			//    在"能用 WMI 写功耗墙"的后端（宝龙达 ）下【改到本方法末尾单独生成】
+			//    原因：它们在宝龙达上不走固件槽、而是走 WMI 功能号 23
+			//      ⇒ 所以这里加反向条件、避免与那一支重复生成
+			//    `SupportsWmiPowerFields` 默认 false ⇒ 所有既有后端【逐位不变】
 			if (!caps.SupportsWmiPowerFields && caps.SupportsPl1 && settings.Pl1.HasValue)
 			{
 				list.Add(Field("PL1", settings.Pl1.Value, PerfApplyVerify.CpuPackagePower));
@@ -92,7 +94,7 @@ public static class PerfModeApplyPlanner
 			{
 				list.Add(Field("PL4", settings.Pl4.Value, PerfApplyVerify.CpuPackagePower));
 			}
-			// 2026-10-21：慢速功率/时间窗是独立字段（无界可能没有 PL4）⇒ 不能嵌在 PL4 块里，否则切档重放整段被跳过
+			// 慢速功率/时间窗是独立字段（无界可能没有 PL4）⇒ 不能嵌在 PL4 块里，否则切档重放整段被跳过
 			if (!caps.SupportsWmiPowerFields && caps.SupportsTcc && settings.TccTarget.HasValue)
 			{
 				list.Add(Field("CpuTccOffset", settings.TccTarget.Value));
@@ -105,11 +107,11 @@ public static class PerfModeApplyPlanner
 			{
 				list.Add(Field("GpuDynamicBoost", settings.GpuDynamicBoost.Value, PerfApplyVerify.GpuPowerLimit));
 			}
-			if (settings.GpuCoreOffset.HasValue && gcuGpuOverclockStep)
+			if (settings.GpuCoreOffset.HasValue && gcuGpuOverclockStep && allowProfileGpuOc)
 			{
 				list.Add(Field("GpuCoreClockOffsetOC", settings.GpuCoreOffset.Value, PerfApplyVerify.GpuClockOffset));
 			}
-			if (settings.GpuMemoryOffset.HasValue && gcuGpuOverclockStep)
+			if (settings.GpuMemoryOffset.HasValue && gcuGpuOverclockStep && allowProfileGpuOc)
 			{
 				list.Add(Field("GpuMemoryClockOffsetOC", settings.GpuMemoryOffset.Value, PerfApplyVerify.GpuClockOffset));
 			}
@@ -153,22 +155,23 @@ public static class PerfModeApplyPlanner
 			{
 				list.Add(Field("FanSwitchSpeed", settings.FanSwitchSpeedMs.Value));
 			}
-			if (caps.SupportsGpuOverclock && (settings.GpuOverclockOn.HasValue || settings.GpuCoreOffset.HasValue || settings.GpuMemoryOffset.HasValue))
+			if (caps.SupportsGpuOverclock && allowProfileGpuOc
+				&& (settings.GpuOverclockOn.HasValue || settings.GpuCoreOffset.HasValue || settings.GpuMemoryOffset.HasValue))
 			{
 				bool flag3 = settings.GpuOverclockOn ?? true;
 				list.Add(new PerfApplyStep(PerfApplyStepKind.ApplyGpuOverclock, null, null, flag3 ? 1 : 0, IsCpuCurve: false, null, PerfApplyVerify.GpuClockOffset, flag3 ? (settings.GpuCoreOffset.GetValueOrDefault(), settings.GpuMemoryOffset.GetValueOrDefault()) : (0, 0)));
 			}
 		}
-		// ⭐⭐ 2026-10-16（宝龙达 · 自定义档 · 功耗墙真下发）：⭐ 把 CPU 功耗墙三项【单独生成】✅
-		//   ⭐ 为什么单独：⭐ 它们与"固件槽"无关 —— 后端在 `MechrevoService.SetCustomDetail` 开头
-		//      就把这几个键就地摘出来、改写 WMI 功能号 23 ✅
-		//      （⭐ 见 `PerfModeCapabilities.SupportsWmiPowerFields` 的注释 ⚠️）
-		//   ⭐ 为什么仍要求 `NeedsParameterWrite`：⭐ 那是"⭐ 本次应用确实要改参数"⭐ 的语义 ⚠️
-		//      ⇒ ⭐ 只读 / 守卫场景（⭐ `NeedsParameterWrite = false` ✅）**不会**真去写功耗墙 ✅
-		//   ⭐ 为什么放这里（if/else 链之外）：⭐ 宝龙达下 `canWriteFirmwareSlot = false` ⇒
-		//      上面那个 FirmwareSlot 大块整块跳过（⭐ 连同那些**只走 MQTT**的字段一起 ✅）
-		//      ⇒ ⭐ 而功耗墙这三项**另有 WMI 通路**、不该被一起关掉 ✅ —— 这就是本次修的东西 ✅
-		//   ⚠️ `SupportsWmiPowerFields` 默认 false ⇒ ⭐ 所有既有后端【逐位不变】✅
+		//  （宝龙达 · 自定义档 · 功耗墙真下发）：把 CPU 功耗墙三项【单独生成】
+		//    为什么单独：它们与"固件槽"无关 —— 后端在 `MechrevoService.SetCustomDetail` 开头
+		//      就把这几个键就地摘出来、改写 WMI 功能号 23
+		//      （ 见 `PerfModeCapabilities.SupportsWmiPowerFields` 的注释 ）
+		//    为什么仍要求 `NeedsParameterWrite`：那是" 本次应用确实要改参数" 的语义
+		//      ⇒ 只读 / 守卫场景（ `NeedsParameterWrite = false` ）不会真去写功耗墙
+		//    为什么放这里（if/else 链之外）：宝龙达下 `canWriteFirmwareSlot = false` ⇒
+		//      上面那个 FirmwareSlot 大块整块跳过（ 连同那些只走 MQTT的字段一起 ）
+		//      ⇒ 而功耗墙这三项另有 WMI 通路、不该被一起关掉 —— 这就是本次修的东西
+		//    `SupportsWmiPowerFields` 默认 false ⇒ 所有既有后端【逐位不变】
 		if (caps.SupportsWmiPowerFields && perfModeRoute == PerfModeRoute.FirmwareSlot && slotPlan != null && slotPlan.NeedsParameterWrite)
 		{
 			if (caps.SupportsPl1 && settings.Pl1.HasValue)
@@ -203,16 +206,21 @@ public static class PerfModeApplyPlanner
 					list.Add(Field("SmuFastTimeSeconds", settings.SmuFastTimeSeconds.Value));
 				}
 			}
-			if (caps.SupportsTcc && settings.TccTarget.HasValue)
+			if (caps.SupportsTccSwitch && caps.SupportsTcc && settings.TccOn == false)
+			{
+				list.Add(Field("CpuTccOffsetSwitch", 0));
+			}
+            if (ShouldWriteTccTarget(caps.SupportsTcc, settings.TccTarget.HasValue, caps.SupportsTccSwitch,
+                settings.TccOn, MROToolkit.Hardware.CustomModeRoute.DeclaredIntelMsr))
 			{
 				list.Add(Field("CpuTccOffset", settings.TccTarget.Value));
 			}
 		}
-		// ⭐⭐ 2026-10-17（宝龙达 · 自定义档风扇曲线本地化）：⭐ 无固件槽的后端**不产生** GCU 的
-		//   `WriteFanCurve`（上面那个大块整块跳过），但风扇曲线**能**走本机软件闭环（功能号 20/21）✅
-		//   ⇒ ⭐ 这里单独生成步骤；执行侧（`PerfModeBackend.WriteFanCurveAsync`）在宝龙达下改为
-		//      把"占空比 %"换算成 RPM、存进 `BaolongdaFanCurveStore` 并启用 ✅
-		//   ⚠️ 仅 `SupportsWmiPowerFields`（=宝龙达）且确实要改参数时生成 ⇒ GCU/老接口逐位不变 ✅
+		//  （宝龙达 · 自定义档风扇曲线本地化）：无固件槽的后端不产生 GCU 的
+		//   `WriteFanCurve`（上面那个大块整块跳过），但风扇曲线能走当前设备软件闭环（功能号 20/21）
+		//   ⇒ 这里单独生成步骤；执行侧（`PerfModeBackend.WriteFanCurveAsync`）在宝龙达下改为
+		//      把"占空比 %"换算成 RPM、存进 `BaolongdaFanCurveStore` 并启用
+		//    仅 `SupportsWmiPowerFields`（=宝龙达）且确实要改参数时生成 ⇒ GCU/老接口逐位不变
 		if (!caps.WujieSmuLocalOnly && caps.SupportsWmiPowerFields && perfModeRoute == PerfModeRoute.FirmwareSlot && slotPlan != null && slotPlan.NeedsParameterWrite)
 		{
 			bool fanCurveOn = settings.FanCurveOn != false;
@@ -227,13 +235,13 @@ public static class PerfModeApplyPlanner
 				list.Add(new PerfApplyStep(PerfApplyStepKind.WriteFanCurve, null, null, 0, IsCpuCurve: false, settings.GpuFanDuty, PerfApplyVerify.FanDuty));
 			}
 		}
-		// （显卡功耗上限 · 本机 NVML）： 只有"能写厂商 WMI 的本机后端"（宝龙达）才生成该步
+		// （显卡功耗上限 · 当前设备 NVML）：只有"能写厂商 WMI 的当前设备后端"（宝龙达）才生成该步
 		if (!caps.WujieSmuLocalOnly && caps.SupportsWmiPowerFields && perfModeRoute == PerfModeRoute.FirmwareSlot && slotPlan != null && slotPlan.NeedsParameterWrite && settings.GpuPowerLimitW.HasValue)
 		{
 			list.Add(new PerfApplyStep(PerfApplyStepKind.ApplyGpuPowerLimit, null, null, settings.GpuPowerLimitW.Value, IsCpuCurve: false, null, PerfApplyVerify.ServiceEcho));
 		}
-		// 规划结果（生成/未生成 + 原因）由 **PerfModeService**（唯一有 route/slotPlan/日志上下文的地方）
-		if (caps.SupportsDirectGpuOverclock && perfModeRoute == PerfModeRoute.FirmwareSlot && slotPlan != null && slotPlan.NeedsParameterWrite
+		// 规划结果（生成/未生成 + 原因）由 PerfModeService（唯一有 route/slotPlan/日志上下文的地方）
+		if (caps.SupportsDirectGpuOverclock && allowProfileGpuOc && perfModeRoute == PerfModeRoute.FirmwareSlot && slotPlan != null && slotPlan.NeedsParameterWrite
 			&& (settings.GpuOverclockOn.HasValue || settings.GpuCoreOffset.HasValue || settings.GpuMemoryOffset.HasValue))
 		{
 			bool gpuOcOn = settings.GpuOverclockOn ?? true;
@@ -251,7 +259,7 @@ public static class PerfModeApplyPlanner
 		}
 		// GCU 自定义档：走专用 ApplyGpuOverclock 步骤（MechrevoService.ApplyGcuGpuOverclock）。
 		// 原字段路径只在 BuiltIn 分支生成该步，FirmwareSlot 自定义档因此“保存了但不下发”。
-		if (perfModeRoute == PerfModeRoute.FirmwareSlot && canWriteFirmwareSlot
+		if (perfModeRoute == PerfModeRoute.FirmwareSlot && allowProfileGpuOc && canWriteFirmwareSlot
 			&& slotPlan != null && slotPlan.NeedsParameterWrite
 			&& caps.SupportsGpuOverclock
 			&& (settings.GpuOverclockOn.HasValue || settings.GpuCoreOffset.HasValue || settings.GpuMemoryOffset.HasValue))
@@ -275,52 +283,23 @@ public static class PerfModeApplyPlanner
 		{
 			list.Add(powerStep);
 		}
-		// 声明表说本机没有强冷通道 ⇒ 不生成步骤（否则每次切档都会去写一次，注定失败）。
+		// 声明表说当前设备没有强冷通道 ⇒ 不生成步骤（否则每次切档都会去写一次，注定失败）。
 		if (caps.SupportsFanBoost && settings.FanBoost.HasValue
 			&& !MROToolkit.Hardware.DeclarationRuntime.FeatureBlocked("fanBoost", "ec", "gcu", "wmi-mailbox"))
 		{
 			list.Add(new PerfApplyStep(PerfApplyStepKind.ApplyFanBoost, null, null, settings.FanBoost.Value ? 1 : 0));
 		}
-		// 「高性能电源」开关开着时，非自定义档的 Windows 电源模式由开关按档位决定 ⇒
-		// 本档不再下发（也不生成步骤，所以不会被判失败）。
-		bool overlayHeldBySwitch = !mode.IsCustom && AppConfig.Get("bd_power_overlay", 0) != 0;
-		list.AddRange(BuildSystemSettings(settings, overlayHeldBySwitch,
-			() => Logger.WriteLineIfChanged("overlay-held-" + mode.Id,
-				"[power] 高性能电源开关已开 ⇒ " + mode.Id + " 的 Windows 电源模式不下发（由开关按档位决定）")));
 		return list;
 	}
 
+	internal static bool ShouldWriteTccTarget(bool supportsTcc, bool hasTarget, bool supportsSwitch,
+		bool? enabled, bool intelMsr) => supportsTcc && hasTarget
+		&& (!supportsSwitch || enabled != false)
+		&& (!intelMsr || enabled != false);
+
+	/// <summary>系统电源项已移到「极客调教 → 电源计划调节」，模式切换不再下发这些项。</summary>
 	internal static IReadOnlyList<PerfApplyStep> BuildSystemSettings(PerfModeSettings settings) =>
-		BuildSystemSettings(settings, overlayHeldBySwitch: false, logOverlayHeld: null);
-
-	private static IReadOnlyList<PerfApplyStep> BuildSystemSettings(
-		PerfModeSettings settings, bool overlayHeldBySwitch, Action? logOverlayHeld)
-	{
-		List<PerfApplyStep> steps = new(4);
-		bool hasPlan = !string.IsNullOrEmpty(settings.PowerPlanGuid);
-		if (hasPlan)
-			steps.Add(new PerfApplyStep(PerfApplyStepKind.ApplyPowerPlan, null, settings.PowerPlanGuid, 0,
-				IsCpuCurve: false, null, PerfApplyVerify.PowerPlan));
-
-		if (settings.WindowsPowerMode.HasValue && overlayHeldBySwitch)
-			logOverlayHeld?.Invoke();
-		if (settings.WindowsPowerMode.HasValue && (!hasPlan || IsBalancedPlan(settings.PowerPlanGuid)) && !overlayHeldBySwitch)
-			steps.Add(new PerfApplyStep(PerfApplyStepKind.ApplyPowerOverlay, null, null, settings.WindowsPowerMode.Value,
-				IsCpuCurve: false, null, PerfApplyVerify.PowerOverlay));
-		if (settings.CpuBoost.HasValue && !ModeSystemSnapshot.ApuGuardOwnsBoost())
-			steps.Add(new PerfApplyStep(PerfApplyStepKind.ApplyCpuBoost, null, null, settings.CpuBoost.Value,
-				IsCpuCurve: false, new[] { settings.CpuBoost.Value }, PerfApplyVerify.CpuBoost));
-		else if (settings.CpuBoost.HasValue)
-			Logger.WriteLineIfChanged("apuboost-held-cpuboost", "[power] AMD APU 防缩缸已开启 ⇒ 跳过自定义档 CPU 睿频设置");
-		if (settings.ProcessorMaxFreqAc.HasValue || settings.ProcessorMaxFreqDc.HasValue)
-		{
-			int acFreq = settings.ProcessorMaxFreqAc ?? -1;
-			int dcFreq = settings.ProcessorMaxFreqDc ?? -1;
-			steps.Add(new PerfApplyStep(PerfApplyStepKind.ApplyProcessorMaxFreq, null, null, acFreq,
-				IsCpuCurve: false, new[] { dcFreq }, PerfApplyVerify.ProcessorMaxFreq));
-		}
-		return steps;
-	}
+		Array.Empty<PerfApplyStep>();
 
 	internal static PerfApplyStep? LinkedGpuPowerStep(PerfModeSettings settings) =>
 		settings.GpuTgp.HasValue || settings.GpuDynamicBoost.HasValue || settings.GpuDynamicBoostOn.HasValue
@@ -346,15 +325,6 @@ public static class PerfModeApplyPlanner
 		}
 		steps.AddRange(parameters);
 		return steps;
-	}
-
-	internal static bool IsBalancedPlan(string? guid)
-	{
-		if (Guid.TryParse(guid, out var result))
-		{
-			return result == new Guid("381b4222-f694-41f0-9685-ff5bb260df2e");
-		}
-		return false;
 	}
 
 	private static PerfApplyStep Field(string wireKey, int value, PerfApplyVerify verify = PerfApplyVerify.ServiceEcho)

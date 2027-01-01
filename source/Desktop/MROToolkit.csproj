@@ -11,10 +11,10 @@
     <AssemblyName>MROToolkit</AssemblyName>
     <Product>MROToolkit</Product>
     <Description>MROToolkit</Description>
-    <Version>0.1.0</Version>
-    <AssemblyVersion>0.1.0.0</AssemblyVersion>
-    <FileVersion>0.1.0.0</FileVersion>
-    <InformationalVersion>0.1.0</InformationalVersion>
+    <Version>0.2.0</Version>
+    <AssemblyVersion>0.2.0.0</AssemblyVersion>
+    <FileVersion>0.2.0.0</FileVersion>
+    <InformationalVersion>0.2.0</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <RootNamespace>MROToolkit.Desktop</RootNamespace>
     <StartupObject>MROToolkit.Desktop.App</StartupObject>
@@ -23,13 +23,16 @@
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
   </PropertyGroup>
 
-  <!-- 截图预览版：-p:LightPreview=true 时打开 LIGHT_PREVIEW，强制显示灯光通道并把开关显示为开且不下发。正常构建不含该符号。 -->
-  <PropertyGroup Condition="'$(Configuration)' == 'Debug' and '$(LightPreview)' == 'true'">
-    <DefineConstants>$(DefineConstants);LIGHT_PREVIEW</DefineConstants>
-  </PropertyGroup>
-
   <PropertyGroup Condition="'$(Configuration)' == 'Debug' and '$(Tongfang30Preview)' == 'true'">
     <DefineConstants>$(DefineConstants);TONGFANG30_PREVIEW</DefineConstants>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(BatterySummaryPreview)' == 'true'">
+    <DefineConstants>$(DefineConstants);BATTERY_SUMMARY_PREVIEW</DefineConstants>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(LightingUiPreview)' == 'true'">
+    <DefineConstants>$(DefineConstants);LIGHTING_UI_PREVIEW</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
@@ -38,17 +41,21 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Core\MROToolkit.Core.csproj" />
+    <ProjectReference Include="..\GpuWorker\MROToolkit.GpuWorker.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\TopLapRGB\MROToolkit.TopLapRGB.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <ItemGroup>
     <Content Include="Assets\Fonts\HarmonyOS_Sans_SC_Regular.ttf" Link="Fonts\HarmonyOS_Sans_SC_Regular.ttf" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\Fonts\HarmonyOS_Sans_SC_Bold.ttf" Link="Fonts\HarmonyOS_Sans_SC_Bold.ttf" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\LICENSES\**\*" Link="LICENSES\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="Assets\Resources\qrcode3.png" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="Assets\Resources\qrcode4.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\Resources\qrcode1.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\Resources\qrcode2.png" CopyToOutputDirectory="PreserveNewest" />
     <Resource Include="Assets\mrotoolkit-mini-overlay.png;Assets\mrotoolkit-wide-overlay.png" />
-    <Resource Include="Assets\app.ico;Assets\app-dark.ico" />
+    <Resource Include="Assets\app.ico;Assets\mark-light.ico;Assets\mark-dark.ico" />
     <Resource Include="Assets\Icons\*.png" />
+    <EmbeddedResource Include="Assets\KeyboardLayouts\*.json"
+                      LogicalName="MROToolkit.KeyboardLayouts.%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>
@@ -57,15 +64,13 @@
   </ItemGroup>
   <ItemGroup>
     <Reference Include="System.Management">
-      <HintPath>..\..\lm_pkg_files\{app}\System.Management.dll</HintPath>
+      <HintPath>..\Dependencies\System.Management.dll</HintPath>
     </Reference>
   </ItemGroup>
 
   <!-- UI / 后端分层门禁（默认不跑）：dotnet build -p:RunLayerGuard=true 时校验界面层是否新增硬件直连。 -->
   <Target Name="LayerGuard" AfterTargets="Build" Condition="'$(RunLayerGuard)' == 'true'">
-    <Exec Command="dotnet run --project &quot;$(MSBuildThisFileDirectory)..\Build\LayerGuard\LayerGuard.csproj&quot; -c Release"
-
-          ConsoleToMSBuild="true" />
+    <Exec Command="dotnet run --project &quot;$(MSBuildThisFileDirectory)..\Build\LayerGuard\LayerGuard.csproj&quot; -c Release" ConsoleToMSBuild="true" />
   </Target>
 
   <Target Name="MoveSatelliteAssembliesAfterBuild" AfterTargets="Build" Condition="'$(OS)' == 'Windows_NT'">
@@ -74,5 +79,38 @@
 
   <Target Name="MoveSatelliteAssembliesAfterPublish" AfterTargets="Publish" Condition="'$(OS)' == 'Windows_NT'">
     <Exec Command="powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)../Build/Move-SatelliteAssemblies.ps1&quot; -Root &quot;$([System.String]::Copy('$(PublishDir)').TrimEnd('\'))&quot;" />
+  </Target>
+  <ItemGroup>
+    <Content Include="../Dependencies/PresentMon/PresentMon.exe" Link="PresentMon/PresentMon.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="PreparePresentMon" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true' and '$(OS)' == 'Windows_NT'">
+    <Exec Command="powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)../Build/Prepare-PresentMon.ps1&quot;" />
+  </Target>
+  <Import Project="../Build/TopLapRgb.targets" />
+  <Target Name="CollectGpuWorkerFiles" DependsOnTargets="ResolveProjectReferences">
+    <MSBuild Projects="$(MSBuildProjectDirectory)/../GpuWorker/MROToolkit.GpuWorker.csproj" Targets="GetTargetPath" BuildInParallel="false">
+      <Output TaskParameter="TargetOutputs" ItemName="GpuWorkerAssembly" />
+    </MSBuild>
+    <ItemGroup>
+      <GpuWorkerFiles Include="@(GpuWorkerAssembly)" />
+      <GpuWorkerFiles Include="@(GpuWorkerAssembly->'%(RootDir)%(Directory)MROToolkit.GpuWorker.exe')" />
+      <GpuWorkerFiles Include="@(GpuWorkerAssembly->'%(RootDir)%(Directory)MROToolkit.GpuSensorControl.exe')" />
+      <GpuWorkerFiles Include="@(GpuWorkerAssembly->'%(RootDir)%(Directory)MROToolkit.GpuSmiQuery.exe')" />
+      <GpuWorkerFiles Include="@(GpuWorkerAssembly->'%(RootDir)%(Directory)MROToolkit.GpuWorker.deps.json')" />
+      <GpuWorkerFiles Include="@(GpuWorkerAssembly->'%(RootDir)%(Directory)MROToolkit.GpuWorker.runtimeconfig.json')" />
+    </ItemGroup>
+  </Target>
+  <Target Name="CopyGpuWorkerAfterBuild" AfterTargets="Build" DependsOnTargets="CollectGpuWorkerFiles">
+    <Copy SourceFiles="@(GpuWorkerFiles)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="PublishGpuWorker" AfterTargets="ComputeFilesToPublish" BeforeTargets="_HandleFileConflictsForPublish" DependsOnTargets="CollectGpuWorkerFiles">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+                             Condition="'%(ResolvedFileToPublish.RelativePath)' == 'MROToolkit.GpuWorker.exe' or '%(ResolvedFileToPublish.RelativePath)' == 'MROToolkit.GpuWorker.dll' or '%(ResolvedFileToPublish.RelativePath)' == 'MROToolkit.GpuWorker.deps.json' or '%(ResolvedFileToPublish.RelativePath)' == 'MROToolkit.GpuWorker.runtimeconfig.json'" />
+      <ResolvedFileToPublish Include="@(GpuWorkerFiles)">
+        <RelativePath>%(Filename)%(Extension)</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+    </ItemGroup>
   </Target>
 </Project>

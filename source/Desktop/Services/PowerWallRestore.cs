@@ -50,9 +50,30 @@ internal static class PowerWallRestore
 	{
 		try
 		{
+			if (MROToolkit.Mode.PerfModeService.Instance?.EcCustomPowerIssuedThisSession == true)
+			{
+				LastDetail = "custom power wall handled by mode replay";
+				Logger.WriteLine("[power-wall] startup restore skipped: " + LastDetail);
+				return true;
+			}
+            if (!WpfBackend.TongfangEcActive || WpfBackend.MachineGcuConnected)
+            {
+                LastDetail = "local EC restore is not active";
+                Logger.WriteLine("[power-wall] startup restore skipped: " + LastDetail);
+                return false;
+            }
 			if (!HasSaved())
 			{
 				LastDetail = "no saved power walls";
+				Logger.WriteLine("[power-wall] startup restore skipped: " + LastDetail);
+				return false;
+			}
+			string? intentId = MROToolkit.Mode.PerfModeStore.BootIntentId
+				?? MROToolkit.Mode.PerfModeStore.ActiveModeId;
+			if (string.IsNullOrWhiteSpace(intentId)
+				|| !intentId.StartsWith("custom", StringComparison.OrdinalIgnoreCase))
+			{
+				LastDetail = "active mode is not custom (" + intentId + ")";
 				Logger.WriteLine("[power-wall] startup restore skipped: " + LastDetail);
 				return false;
 			}

@@ -12,6 +12,7 @@ internal static class MachineProbeReadOnly
 
     internal static void LogOnce()
     {
+        if (Program.UiAuditMode || Program.LightingUiPreviewMode) return;
         if (Interlocked.Exchange(ref _logged, 1) != 0)
         {
             return;
@@ -20,13 +21,17 @@ internal static class MachineProbeReadOnly
         {
             string board = ReadRegistryString(@"HARDWARE\DESCRIPTION\System\BIOS", "BaseBoardProduct");
             string model = ReadRegistryString(@"HARDWARE\DESCRIPTION\System\BIOS", "SystemProductName");
-            bool acpi = AcpiDriverEc.TryReadByte(1963, out byte mode);
+            bool emdoor = CpuVendor.Kind == CpuVendorKind.Intel && EcChargeLimit.IsLunarLakeCpu()
+                && MachineIdentity.IsEmdoorWujieLnlPlatform(model, board,
+                    ReadRegistryString(@"HARDWARE\DESCRIPTION\System\BIOS", "BIOSVersion"));
+            byte mode = 0;
+            bool acpi = !emdoor && AcpiDriverEc.TryReadByte(1963, out mode);
             bool nvram = UefiGpuMux.TryRead(out int nvramRaw, out string nvramVariable, out _);
             bool uwacpi = ServiceExists("UWACPIDriver");
             bool gcu = ServiceExists("GCUBridge") || ServiceExists("GCUService") || ServiceExists("AiStoneService");
             bool nvidia = HasNvidiaDgpu();
-            bool mulong = TurboSubModeWmi.IsSupported();
-            Logger.WriteError("[machine-probe] board=" + board
+            bool mulong = !emdoor && TurboSubModeWmi.IsSupported();
+            Logger.WriteInfo("[machine-probe] board=" + board
                 + " model=" + model
                 + " acpi=" + acpi
                 + " nvram=" + (nvram ? nvramVariable + ":0x" + nvramRaw.ToString("X2") : "absent")

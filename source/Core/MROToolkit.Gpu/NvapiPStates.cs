@@ -4,10 +4,10 @@ using System.Text;
 using System.Threading;
 
 namespace MROToolkit.Gpu;
-// 字段下发必然失败。NVAPI 的 <c>NvAPI_GPU_SetPstates20</c> 是驱动级接口，**不依赖 GCU**。</para>
+/// <summary>显卡 P0 偏移入口，原生调用仅在原生显卡子进程执行。</summary>
 internal static class NvapiPStates
 {
-	// （UI 范围）：宝龙达下 UI 取「驱动读到的范围」与这个区间的**交集**。
+	// （UI 范围）：宝龙达下 UI 取「驱动读到的范围」与这个区间的交集。
 	internal const int UiOffsetMinimumMhz = -900;
 
 	internal const int UiOffsetMaximumMhz = 2000;
@@ -28,19 +28,13 @@ internal static class NvapiPStates
 
 	// NVAPI 的函数不是 nvapi64.dll 的直接导出，必须走 nvapi_QueryInterface(functionId)。
 	// 下面这些 ID 是 NVAPI 公开接口编号（与官方头文件 / NvAPIWrapper 的 FunctionId 表一致）：
-	//   NvAPI_Initialize            0x0150E828
-	//   NvAPI_GetErrorMessage       0x6C2D048C
-	//   NvAPI_EnumPhysicalGPUs      0xE5AC921F
-	//   NvAPI_GPU_GetPstates20      0x6FF81213
-	//   NvAPI_GPU_SetPstates20      0x0F4DAE6B
+	//   NvAPI_Initialize 0x0150E828
+	//   NvAPI_GetErrorMessage 0x6C2D048C
+	//   NvAPI_EnumPhysicalGPUs 0xE5AC921F
+	//   NvAPI_GPU_GetPstates20 0x6FF81213
+	//   NvAPI_GPU_SetPstates20 0x0F4DAE6B
 	//
-	// ⛔⛔ 2026-10-18（本机实测崩溃，**别再改回去**）：**正常路径绝不调用 NvAPI_Unload**。
-	//   LM 进程里 NvAPIWrapper（`NvidiaGpuControl`）也调 P-States20，它把 `nvapi_QueryInterface`
-	//   返回的函数指针**缓存**起来且**从不 Initialize**。只要本类 Unload 一次，wrapper 下一次
-	//   `GPUApi.EnumPhysicalGPUs()` 就直接 0xC0000005（本机 `nvapi-p0-probe --interop` 已复现，
-	//   dump：crash at NvAPIWrapper.Native.GPUApi.EnumPhysicalGPUs）。
-	//   ⇒ 本类改成「进程内只 Initialize 一次（静态标志、失败可重试）+ 永不 Unload」；
-	//     进程退出由系统回收 NVAPI 状态。互操作实测 10/10 一致、无崩溃（同一探针的 --interop）。
+	// 原生显卡子进程内共享 NVAPI 会话，保持初始化状态直到进程退出，避免缓存函数失效。
 	private const uint FunctionIdInitialize = 0x0150E828u;
 
 	private const uint FunctionIdGetErrorMessage = 0x6C2D048Cu;
@@ -53,25 +47,55 @@ internal static class NvapiPStates
 
 	private static readonly object Gate = new object();
 
-	// ⭐ 进程内只 Initialize 一次：0=未初始化 / 1=已初始化。失败不置 1（下次调用可重试）。
-	//   ⛔ 配套纪律：绝不 Unload（原因见文件上方 FunctionId 注释里的崩溃实测）。
+	internal static object SyncRoot => Gate;
+
+    private static GpuWorkerResponse ExecuteRemote(GpuWorkerRequest request)
+    {
+        lock (Gate) return GpuWorkerServices.Native.Execute(request);
+    }
+
+	internal static bool TryOpenPhysicalGpu(out IntPtr gpu, out string error)
+	{
+        if (!GpuWorkerRuntime.IsNativeWorker)
+        {
+            gpu = IntPtr.Zero;
+            error = "原生显卡句柄仅供原生显卡子进程使用";
+            return false;
+        }
+		lock (Gate)
+		{
+			bool opened = TryOpen(out NvapiApi api, out gpu, out error);
+			Close(api);
+			return opened;
+		}
+	}
+
+	//  进程内只 Initialize 一次：0=未初始化 / 1=已初始化。失败不置 1（下次调用可重试）。
+	// 会话由原生显卡子进程生命周期管理。
 	private static int _initialized;
 
-	// ⚠️ ThreadStatic：UI 线程（读范围）与后台应用线程（写偏移）可能同时调用 NVAPI；
-	//    用线程本地错误串，避免 A 线程刚失败、B 线程读到 A 的原因（只影响日志，不影响控制流）。
+	// 调用方线程分别保存请求错误，避免并发读取范围与应用偏移时混用失败原因。
 	[ThreadStatic]
 	private static string _lastError;
 
-	/// <summary>最近一次失败的中文原因（成功时为空串）。⛔ 只用于日志/探针，不参与控制流。</summary>
+	/// <summary>最近一次失败的中文原因（成功时为空串）。只用于日志/探针，不参与控制流。</summary>
 	internal static string LastError => _lastError ?? string.Empty;
 
 	/// <summary>
-	/// ⭐ 读 P0 的 core / memory 频率偏移（MHz）。P0 缺 core 或 memory 时钟域、NVAPI 不可用、无管理员权限时返回 false。
+	///  读 P0 的 core / memory 频率偏移（MHz）。P0 缺 core 或 memory 时钟域、NVAPI 不可用、无管理员权限时返回 false。
 	/// </summary>
 	internal static bool TryGetP0Offsets(out int coreMhz, out int memMhz)
 	{
 		coreMhz = 0;
 		memMhz = 0;
+        if (!GpuWorkerRuntime.IsWorker)
+        {
+            var response = ExecuteRemote(new("p0-read"));
+            _lastError = response.Error;
+            coreMhz = response.Value;
+            memMhz = response.OtherValue;
+            return response.Success;
+        }
 		lock (Gate)
 		{
 			_lastError = string.Empty;
@@ -105,7 +129,7 @@ internal static class NvapiPStates
 	}
 
 	/// <summary>
-	/// ⭐ 读 P0 的 core / memory 偏移范围（MHz，已按 kHz→MHz 取整：min 向上、max 向下）。
+	///  读 P0 的 core / memory 偏移范围（MHz，已按 kHz→MHz 取整：min 向上、max 向下）。
 	/// 返回 false 表示范围不可用（P0 缺失 / 时钟域缺失 / 驱动给的范围无效）。
 	/// </summary>
 	internal static bool TryGetP0OffsetRange(out int coreMinMhz, out int coreMaxMhz, out int memMinMhz, out int memMaxMhz)
@@ -114,6 +138,17 @@ internal static class NvapiPStates
 		coreMaxMhz = 0;
 		memMinMhz = 0;
 		memMaxMhz = 0;
+        if (!GpuWorkerRuntime.IsWorker)
+        {
+            var response = ExecuteRemote(new("p0-range"));
+            _lastError = response.Error;
+            if (!response.Success || response.Values?.Length != 4) return false;
+            coreMinMhz = response.Values[0];
+            coreMaxMhz = response.Values[1];
+            memMinMhz = response.Values[2];
+            memMaxMhz = response.Values[3];
+            return true;
+        }
 		lock (Gate)
 		{
 			_lastError = string.Empty;
@@ -156,15 +191,23 @@ internal static class NvapiPStates
 	}
 
 	/// <summary>
-	/// ⭐ 一次写入 P0 的 core + memory 偏移（MHz），随后**回读**；只有两者都与请求一致时才返回 true。
-	/// <para>⚠️ 请求超出驱动范围 ⇒ 直接拒绝（不夹取、不硬写）。</para>
-	/// <para>⚠️ 写入已被驱动接受但回读不一致 ⇒ 返回 false，并通过 <paramref name="appliedCoreMhz" /> /
-	/// <paramref name="appliedMemMhz" /> 如实带回实际读到的值（⛔ 不假装成功）。</para>
+	///  一次写入 P0 的 core + memory 偏移（MHz），随后回读；只有两者都与请求一致时才返回 true。
+	/// <para> 请求超出驱动范围 ⇒ 直接拒绝（不夹取、不硬写）。</para>
+	/// <para> 写入已被驱动接受但回读不一致 ⇒ 返回 false，并通过 <paramref name="appliedCoreMhz" /> /
+	/// <paramref name="appliedMemMhz" /> 如实带回实际读到的值（ 不假装成功）。</para>
 	/// </summary>
 	internal static bool TrySetP0Offsets(int coreMhz, int memMhz, out int appliedCoreMhz, out int appliedMemMhz)
 	{
 		appliedCoreMhz = 0;
 		appliedMemMhz = 0;
+        if (!GpuWorkerRuntime.IsWorker)
+        {
+            var response = ExecuteRemote(new("p0-set") { Value = coreMhz, OtherValue = memMhz });
+            _lastError = response.Error;
+            appliedCoreMhz = response.Value;
+            appliedMemMhz = response.OtherValue;
+            return response.Success;
+        }
 		lock (Gate)
 		{
 			_lastError = string.Empty;
@@ -205,6 +248,7 @@ internal static class NvapiPStates
 				// 0/0（关闭超频）或本来就是要写的值：不产生无意义的驱动写。
 				if (coreMhz == currentCoreMhz && memMhz == currentMemMhz)
 				{
+					Logger.WriteLine($"[gpu-oc] 驱动当前 P0 偏移已是目标值（core={currentCoreMhz} mem={currentMemMhz} MHz）⇒ 跳过写入");
 					return true;
 				}
 				NvapiPstatesInfo request = NewInfo();
@@ -214,7 +258,7 @@ internal static class NvapiPStates
 				request.NumBaseVoltages = 0u;
 				request.Pstates[0].PstateId = PstateIdP0;
 				request.Pstates[0].IsEditable = p0.IsEditable;
-				// ⭐ 只改 freqDelta，其余字段（clockType / 频率/电压 data / 可编辑位）按驱动读回的原样带回，
+				//  只改 freqDelta，其余字段（clockType / 频率/电压 data / 可编辑位）按驱动读回的原样带回，
 				//    避免把 P0 的固定频率或电压信息一起改掉。
 				request.Pstates[0].Clocks[0] = coreEntry;
 				request.Pstates[0].Clocks[0].FreqDelta.DeltaValue = ToKhz(coreMhz);
@@ -226,7 +270,7 @@ internal static class NvapiPStates
 					_lastError = "NvAPI_GPU_SetPstates20 返回 " + api.Error(status);
 					return false;
 				}
-				// ⭐ 驱动回读有滞后（实测通常 <120ms，偶发到秒级）：短重试，但**只认完全一致**。
+				//  驱动回读有滞后（实测通常 <120ms，偶发到秒级）：短重试，但只认完全一致。
 				for (int attempt = 0; attempt < 6; attempt++)
 				{
 					Thread.Sleep((attempt == 0) ? 80 : 250);
@@ -301,8 +345,8 @@ internal static class NvapiPStates
 	}
 
 	/// <summary>
-	/// 进程内只调一次 <c>NvAPI_Initialize</c>；成功后永久置位，**永不 Unload**
-	/// （与 NvAPIWrapper 共用同一份 nvapi64 状态，Unload 会让 wrapper 后续调用 0xC0000005，已复现）。
+	/// 进程内只调一次 <c>NvAPI_Initialize</c>；成功后永久置位，永不 Unload
+	/// 原生显卡子进程内共用 NVAPI 状态，由系统在进程退出时回收。
 	/// <para>初始化失败时不置位，下一次调用可重试；错误通过 <paramref name="error" /> 如实返回。</para>
 	/// </summary>
 	private static bool EnsureInitialized(NvapiApi api, out string error)
@@ -323,7 +367,7 @@ internal static class NvapiPStates
 	}
 
 	/// <summary>
-	/// ⚠️ 只是释放本类的托管句柄，**不做 Unload**（见 <see cref="EnsureInitialized" /> 的说明）。
+	///  只是释放本类的托管句柄，不做 Unload（见 <see cref="EnsureInitialized" /> 的说明）。
 	/// </summary>
 	private static void Close(NvapiApi api)
 	{
@@ -417,7 +461,7 @@ internal static class NvapiPStates
 	}
 
 	// NVAPI 的 MAKE_NVAPI_VERSION(type, 1) = sizeof(type) | (1 << 16)。结构体大小 7316 = 0x1C94，
-	// 所以版本字是 0x00011C94；⛔ 不是常见的 0x00010001（那会让驱动报 INCOMPATIBLE_STRUCT_VERSION）。
+	// 所以版本字是 0x00011C94；不是常见的 0x00010001（那会让驱动报 INCOMPATIBLE_STRUCT_VERSION）。
 	private static readonly uint PstatesInfoVersion = (uint)Marshal.SizeOf<NvapiPstatesInfo>() | (1u << 16);
 
 	private static int ToMhz(int khz)
@@ -499,8 +543,9 @@ internal static class NvapiPStates
 		}
 	}
 
-	private static T GetDelegate<T>(uint functionId) where T : Delegate
+	internal static T GetDelegate<T>(uint functionId) where T : Delegate
 	{
+        if (!GpuWorkerRuntime.IsNativeWorker) throw new InvalidOperationException("NVAPI is restricted to the native GPU worker.");
 		IntPtr pointer = NvapiQueryInterface(functionId);
 		if (pointer == IntPtr.Zero)
 		{
@@ -512,7 +557,7 @@ internal static class NvapiPStates
 	[DllImport("nvapi64.dll", EntryPoint = "nvapi_QueryInterface", CallingConvention = CallingConvention.Cdecl)]
 	private static extern IntPtr NvapiQueryInterface(uint functionId);
 
-	// ⚠️ 结构体顺序必须严格按官方 nvapi.h 的 P-States 20 定义（Pack=8）：
+	//  结构体顺序必须严格按官方 nvapi.h 的 P-States 20 定义（Pack=8）：
 	//   NV_GPU_PERF_PSTATES20_INFO_V1
 	//     version, bIsEditable, numPstates, numClocks, numBaseVoltages
 	//     pstates[16]
@@ -522,7 +567,7 @@ internal static class NvapiPStates
 	//     domainId, typeId, bIsEditable, freqDelta_kHz{value,min,max}, data[20 bytes]
 	//   NV_GPU_PERF_PSTATE20_BASE_VOLTAGE_ENTRY_V1
 	//     domainId, bIsEditable, volt_uV, voltDelta_uV{value,min,max}
-	// ⛔ 不要凭记忆改字段顺序/大小；版本字由 Marshal.SizeOf 计算，结构体一旦改动会立刻在驱动侧报版本不兼容。
+	//  不要凭记忆改字段顺序/大小；版本字由 Marshal.SizeOf 计算，结构体一旦改动会立刻在驱动侧报版本不兼容。
 	[StructLayout(LayoutKind.Sequential, Pack = 8)]
 	private struct NvapiParamDelta
 	{

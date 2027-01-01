@@ -151,6 +151,11 @@ public static class PerfModeStore
 		return "perf_" + id + "_" + field;
 	}
 
+	private static string BoundPowerPlanKey(string id)
+	{
+		return "perf_bind_plan_" + id;
+	}
+
 	private static int? GetInt(string id, string field)
 	{
 		string name = FieldKey(id, field);
@@ -332,7 +337,7 @@ public static class PerfModeStore
 			GpuOverclockOn = GetBool(id, "ocon"),
 			GpuCoreOffset = GetInt(id, "occore"),
 			GpuMemoryOffset = GetInt(id, "ocmem"),
-			// 强冷只有快捷开关一个入口（2026-11-27 已定）：任何档位都不再读写这一项，旧存档值一律忽略。
+			// 强冷只有快捷开关一个入口（ 已定）：任何档位都不再读写这一项，旧存档值一律忽略。
 			FanBoost = null,
 			FanSwitchSpeedOn = GetBool(id, "fsson"),
 			FanSwitchSpeedMs = GetInt(id, "fss"),
@@ -387,6 +392,32 @@ public static class PerfModeStore
 		PutInt(id, "freqac", settings.ProcessorMaxFreqAc);
 		PutInt(id, "freqdc", settings.ProcessorMaxFreqDc);
 		AppConfig.Flush();
+	}
+
+	public static string? GetBoundPowerPlan(string id)
+	{
+		ArgumentException.ThrowIfNullOrEmpty(id, "id");
+		string text = AppConfig.GetString(BoundPowerPlanKey(id));
+		return Guid.TryParse(text, out Guid guid) ? guid.ToString("D") : null;
+	}
+
+	public static bool SetBoundPowerPlan(string id, string? guid)
+	{
+		ArgumentException.ThrowIfNullOrEmpty(id, "id");
+		string key = BoundPowerPlanKey(id);
+		if (string.IsNullOrWhiteSpace(guid))
+		{
+			AppConfig.Remove(key);
+			AppConfig.Flush();
+			return true;
+		}
+		if (!Guid.TryParse(guid, out Guid parsed))
+		{
+			return false;
+		}
+		AppConfig.Set(key, parsed.ToString("D"));
+		AppConfig.Flush();
+		return true;
 	}
 
 	public static void ResetSettings(string id)
@@ -501,6 +532,7 @@ public static class PerfModeStore
 		SaveCustomOrdinals(list);
 		ResetSettings(id);
 		AppConfig.Remove(NameKey(id));
+		SetBoundPowerPlan(id, null);
 		SaveSlots(Release(LoadSlots(5), id));
 		if (string.Equals(ActiveModeId, id, StringComparison.Ordinal))
 		{

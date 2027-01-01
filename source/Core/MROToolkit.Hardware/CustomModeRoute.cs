@@ -4,22 +4,22 @@ namespace MROToolkit.Hardware;
 
 /// <summary>
 /// 自定义档走哪条路：只看声明表 <c>customMode</c> 通道。
-/// <para>声明值：<c>none</c> = 本机没有自定义档；<c>ec</c> / <c>tongfang</c> / <c>firmware-slot</c> / <c>gcu</c> / <c>mqtt</c>
+/// <para>声明值：<c>none</c> = 当前设备没有自定义档；<c>ec</c> / <c>tongfang</c> / <c>firmware-slot</c> / <c>gcu</c> / <c>mqtt</c>
 /// = 自定义档由固件档位承担，交给原有 EC / GCU 路径；其余通道（<c>wmi-mailbox</c> / <c>wmi</c> / <c>smu</c> / <c>local</c> 等）
-/// = 自定义档由本机参数承担，没有固件档位。</para>
-/// <para>未声明 ⇒ 由调用方沿用同方通用判据。⚠️ 只读声明表，不写 EC、不写配置。</para>
+/// = 自定义档由当前设备参数承担，没有固件档位。</para>
+/// <para>未声明 ⇒ 由调用方沿用同方通用判据。只读声明表，不写 EC、不写配置。</para>
 /// </summary>
 internal static class CustomModeRoute
 {
     internal const string Feature = "customMode";
 
-    /// <summary>声明表里写明的通道名（小写）；未声明返回空串。</summary>
+    /// <summary>按处理器解析后的声明通道名（小写）；未声明返回空串。</summary>
     internal static string Declared
     {
         get
         {
             string channel = DeclarationRuntime.ChannelOf(Feature);
-            return (channel ?? string.Empty).Trim().ToLowerInvariant();
+            return ResolveProcessorChannel(channel, DeclarationRuntime.Param(Feature, "intelChannel"), CpuVendor.IsIntel);
         }
     }
 
@@ -28,6 +28,15 @@ internal static class CustomModeRoute
 
     /// <summary>声明自定义档的功耗走 SMU（宝龙达 30 系 / T14，无界与星耀 APU）。</summary>
     internal static bool DeclaredSmu => string.Equals(Declared, "smu", StringComparison.Ordinal);
+
+    /// <summary>按处理器选择声明的本地功耗后端，其余平台保留原声明。</summary>
+    internal static string ResolveProcessorChannel(string? channel, string? intelChannel, bool isIntel)
+    {
+        string selected = isIntel && !string.IsNullOrWhiteSpace(intelChannel) ? intelChannel : channel ?? string.Empty;
+        return selected.Trim().ToLowerInvariant();
+    }
+
+    internal static bool DeclaredIntelMsr => string.Equals(Declared, "intel-msr", StringComparison.Ordinal);
 
     /// <summary>自定义档由固件档位承担（EC 档位 / GCU 固件槽 / 同方通用路子）⇒ 不短路，交给原路径。</summary>
     internal static bool DeclaredFirmwareSlot
@@ -45,7 +54,7 @@ internal static class CustomModeRoute
         }
     }
 
-    /// <summary>已声明且不是固件档位 ⇒ 自定义档由本机参数承担（没有固件档位）。</summary>
+    /// <summary>已声明且不是固件档位 ⇒ 自定义档由当前设备参数承担（没有固件档位）。</summary>
     internal static bool DeclaredLocalOnly
     {
         get

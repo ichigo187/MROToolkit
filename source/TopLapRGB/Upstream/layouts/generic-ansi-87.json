@@ -1,0 +1,8 @@
+{
+  "format": "toplaprgb.layout",
+  "version": 2,
+  "id": "generic-ansi-87",
+  "name": "Generic 87-Key ANSI (TKL)",
+  "category": "keyboard",
+  "template": "ansi-87"
+}
