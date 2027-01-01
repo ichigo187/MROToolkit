@@ -90,4 +90,23 @@ public class GpuSmartSourceTests
         Assert.Equal(coarseVal, afterOneTau, 3);
         Assert.InRange(coarseVal, 60.0, 67.0);
     }
+
+    [Fact]
+    public void Pp1RailNameMatchesOnlyPp1Instances()
+    {
+        Assert.True(SmartGpuArbiter.IsPp1RailName("RAPL_Package0_PP1"));
+        Assert.True(SmartGpuArbiter.IsPp1RailName("rapl_package1_pp1"));
+        Assert.False(SmartGpuArbiter.IsPp1RailName("_Total"));
+        Assert.False(SmartGpuArbiter.IsPp1RailName("RAPL_Package0_PKG"));
+        Assert.False(SmartGpuArbiter.IsPp1RailName("RAPL_Package0_PP0"));
+        Assert.False(SmartGpuArbiter.IsPp1RailName(""));
+    }
+
+    [Fact]
+    public void SumValidPowerMilliwattsFiltersInvalidAndAllowsIdleZero()
+    {
+        double mW = SmartGpuArbiter.SumValidPowerMilliwatts(new float[] { 450f, 0f, float.NaN, -10f, float.PositiveInfinity });
+        Assert.Equal(450.0, mW, 3);
+        Assert.Equal(0.0, SmartGpuArbiter.SumValidPowerMilliwatts(new float[] { 0f }), 3);
+    }
 }

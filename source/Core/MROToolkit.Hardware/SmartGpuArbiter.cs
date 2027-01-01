@@ -111,7 +111,10 @@ internal sealed class GpuSourceSwitchPolicy
 /// 适用范围与硬约束：
 ///  - 仅在 Intel CPU、存在独显、且配置 gpu_smart_source_switch 未设为 0 时生效；其它平台返回 null，完全走原逻辑。
 ///  - 绝不调用任何会唤醒独显的接口；独显占用只读取 NvmlHelper 已缓存/已确认 D0 的快照（NvmlHelper 自身先用 PnP 电源态判断 D0）。
-///  - 核显占用来自 Windows GPU Engine 的核显 LUID 3D 引擎计数器，频率来自 Level Zero；核显功耗来自修正偏移后的 L0 能量计数器，
+///  - 核显占用来自 Windows GPU Engine 的核显 LUID 3D 引擎计数器，频率来自 Level Zero；
+///    核显功耗取 RAPL PP1 域（Windows 自带 Energy Meter 的 *_PP1 功率计数器，mW 换算为 W）——PP1 专属于处理器核显，
+///    不用 L0/IGCL 功耗域是因为 L0 功耗域在多数混合显卡 Intel 平台上覆盖整个 CPU 封装而非纯核显；
+///    闲时 PP1 物理值较小（0.05~0.6W 级）属正常，负载上升时随之爬升；若本机无 PP1 计数器则显示空值而不伪造。
 ///    核显温度优先取 L0 温度传感器（部分 Core Ultra/Arc 核显提供），缺失时退回同片封装 CPU 温度作物理代理并明确注释；
 ///    核显显存占用取 Windows GPU Adapter Memory 的核显共享显存占用。
 ///  - 占用/频率/功耗/温度/显存按源分别做 EMA 平滑，切换数据源时不跨卡混算。
@@ -176,22 +179,23 @@ internal static class SmartGpuArbiter
 		if (igpuLoad.HasValue) _lastIgpuUsage = igpuLoad;
 		int iEff = igpuLoad ?? _lastIgpuUsage ?? 0;
 
-		double? l0Freq = null, l0Power = null, l0Temp = null;
+		// L0 只取频率与可选温度；其功耗域在多数平台上覆盖整个 CPU 封装，不能当作纯核显功耗显示。
+		double? l0Freq = null, l0Temp = null;
 		try
 		{
-			if (IntelLevelZeroTelemetry.TryRead(out var f, out var p, out var t, out _))
+			if (IntelLevelZeroTelemetry.TryRead(out var f, out _, out var t, out _))
 			{
 				l0Freq = f;
-				l0Power = p;
 				l0Temp = t;
 			}
 		}
 		catch { }
+		float? igpuPp1Power = TryReadIgpuPp1PowerWatts();
 
 		bool iUseL0Temp = l0Temp is > 0 and < 150;
 		double iLoadS = IgpuLoadEma.Update(igpuLoad ?? (double?)iEff, now);
 		double iFreqS = IgpuFreqEma.Update(l0Freq is > 0 and < 6000 ? l0Freq : null, now);
-		double iPwrS = IgpuPowerEma.Update(l0Power is >= 0 and < 200 ? l0Power : null, now);
+		double iPwrS = IgpuPowerEma.Update(igpuPp1Power is >= 0 and <= 200 ? (double)igpuPp1Power.Value : null, now);
 		double iTempS = IgpuTempEma.Update(iUseL0Temp ? l0Temp : (HardwareControl.cpuTemp > 0 ? HardwareControl.cpuTemp : (double?)null), now);
 		int? vramMb = SampleIgpuSharedVramMb();
 		double iVramS = IgpuVramEma.Update(vramMb is > 0 ? vramMb.Value : null, now);
@@ -226,6 +230,73 @@ internal static class SmartGpuArbiter
 		HardwareControl.vramUsedMb = IgpuVramEma.HasValue ? (int)Math.Round(iVramS) : (int?)null;
 		HardwareControl.vramUsage = null;
 		return true;
+	}
+
+
+	private static readonly object EnergyMeterGate = new();
+	private static List<PerformanceCounter>? _pp1Counters;
+
+	internal static bool IsPp1RailName(string instanceName) =>
+		!string.IsNullOrEmpty(instanceName)
+		&& !instanceName.Equals("_Total", StringComparison.OrdinalIgnoreCase)
+		&& instanceName.EndsWith("_PP1", StringComparison.OrdinalIgnoreCase);
+
+	internal static double SumValidPowerMilliwatts(IEnumerable<float> values)
+	{
+		double sum = 0;
+		foreach (float v in values)
+		{
+			if (float.IsNaN(v) || float.IsInfinity(v) || v < 0) continue;
+			sum += v;
+		}
+		return sum;
+	}
+
+	/// <summary>
+	/// 读取 Windows 自带 Energy Meter 的 RAPL PP1 功率计数器（NextValue() 返回 PDH 格式化的 mW 值，除以 1000 得 W）。
+	/// 纯性能计数器，不加载内核驱动、不访问 NVML，绝不唤醒独显。首次调用用于建立计数基线，下一轮返回数值。
+	/// </summary>
+	private static float? TryReadIgpuPp1PowerWatts()
+	{
+		lock (EnergyMeterGate)
+		{
+			try
+			{
+				if (_pp1Counters == null)
+				{
+					var list = new List<PerformanceCounter>();
+					try
+					{
+						var cat = new PerformanceCounterCategory("Energy Meter");
+						foreach (string inst in cat.GetInstanceNames())
+						{
+							if (!IsPp1RailName(inst)) continue;
+							var pc = new PerformanceCounter("Energy Meter", "Power", inst, true);
+							pc.NextValue();
+							list.Add(pc);
+						}
+					}
+					catch
+					{
+						foreach (var c in list) c.Dispose();
+						return null;
+					}
+					_pp1Counters = list;
+					return null;
+				}
+				if (_pp1Counters.Count == 0) return null;
+				var values = new List<float>(_pp1Counters.Count);
+				foreach (var c in _pp1Counters) values.Add(c.NextValue());
+				double watts = SumValidPowerMilliwatts(values) / 1000.0;
+				return watts >= 0 && watts <= 200 ? (float)watts : null;
+			}
+			catch
+			{
+				try { if (_pp1Counters != null) foreach (var c in _pp1Counters) c.Dispose(); } catch { }
+				_pp1Counters = null;
+				return null;
+			}
+		}
 	}
 
 	private static int? SampleIgpuSharedVramMb()
