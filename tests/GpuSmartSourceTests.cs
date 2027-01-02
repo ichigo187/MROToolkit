@@ -109,4 +109,21 @@ public class GpuSmartSourceTests
         Assert.Equal(450.0, mW, 3);
         Assert.Equal(0.0, SmartGpuArbiter.SumValidPowerMilliwatts(new float[] { 0f }), 3);
     }
+
+    [Fact]
+    public void ValidatedMhzKeepsNormalClocksAndRejectsGarbage()
+    {
+        Assert.Equal(0, CpuFrequencySampler.ValidatedMhz(0));
+        Assert.Equal(0, CpuFrequencySampler.ValidatedMhz(-5));
+        Assert.Equal(0, CpuFrequencySampler.ValidatedMhz(50));
+        Assert.Equal(0, CpuFrequencySampler.ValidatedMhz(99000));
+        Assert.Equal(3200, CpuFrequencySampler.ValidatedMhz(3200));
+    }
+
+    [Fact]
+    public void ValidatedMhzAllowsBoostAboveNominalCpuidCeiling()
+    {
+        // 短时单核睿频可高于 CPUID 标称上限（旧上限 *1.1 会误杀）；放宽后常见 4.5~6GHz 睿频值不应被清零。
+        Assert.Equal(5100, CpuFrequencySampler.ValidatedMhz(5100));
+    }
 }

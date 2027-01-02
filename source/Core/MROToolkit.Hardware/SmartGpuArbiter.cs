@@ -172,7 +172,9 @@ internal static class SmartGpuArbiter
 		double dTempS = DgpuTempEma.Update(rawDgpuTemp > 0 ? rawDgpuTemp : null, now);
 		double dFreqS = DgpuFreqEma.Update(rawDgpuFreq > 0 ? rawDgpuFreq : null, now);
 		double dPwrS = DgpuPowerEma.Update(rawDgpuPower is > 0 ? rawDgpuPower.Value : null, now);
-		double dVramS = DgpuVramEma.Update(rawDgpuVram is > 0 ? rawDgpuVram.Value : null, now);
+		long? smiVramMb = nvidia.Awake ? nvidia.MemoryUsedMb : null;
+		double? dVramInput = smiVramMb is >= 0 ? (double)smiVramMb.Value : (rawDgpuVram is >= 0 ? rawDgpuVram.Value : null);
+		double dVramS = DgpuVramEma.Update(dVramInput, now);
 
 		int? igpuLoad = null;
 		try { igpuLoad = IgpuUsageSampler.Sample(); } catch { }
@@ -198,7 +200,7 @@ internal static class SmartGpuArbiter
 		double iPwrS = IgpuPowerEma.Update(igpuPp1Power is >= 0 and <= 200 ? (double)igpuPp1Power.Value : null, now);
 		double iTempS = IgpuTempEma.Update(iUseL0Temp ? l0Temp : (HardwareControl.cpuTemp > 0 ? HardwareControl.cpuTemp : (double?)null), now);
 		int? vramMb = SampleIgpuSharedVramMb();
-		double iVramS = IgpuVramEma.Update(vramMb is > 0 ? vramMb.Value : null, now);
+		double iVramS = IgpuVramEma.Update(vramMb is >= 0 ? vramMb.Value : null, now);
 
 		bool useDgpu = Policy.Decide(nvidia.Awake, dEff, igpuLoad, now);
 
